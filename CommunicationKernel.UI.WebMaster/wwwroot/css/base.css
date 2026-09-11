@@ -2424,6 +2424,34 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-mes .dt-ft { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--border); flex: none; }
 
 
+/* -------------------------------------------------- 启动重试提示条 */
+/* 常驻可见：后台每几秒就往设备发一次启动指令，而操作员可能已经走开。
+   用琥珀而不是红：这不是故障，是一个正在进行、随时可以踩刹车的动作。 */
+.page-mes .retry-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.page-mes .retry-strip > span:nth-of-type(2) { flex: 1; min-width: 0; }
+
+/* 转圈：静止的文字看久了分不清是正在重试还是卡住了 */
+.page-mes .retry-strip .spin {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 2px solid rgba(245, 158, 11, .35);
+    border-top-color: var(--warning-ink);
+    border-radius: 50%;
+    animation: retry-spin .9s linear infinite;
+}
+@keyframes retry-spin { to { transform: rotate(360deg); } }
+
+/* 无障碍：关掉动效时不转，但仍要看得出在进行中 */
+@media (prefers-reduced-motion: reduce) {
+    .page-mes .retry-strip .spin { animation: none; border-top-color: var(--warning-ink); }
+}
+
 /* -------------------------------------------------- 暂停徽标 */
 /* 与 .live 同一个位置、同一个尺寸，但不脉动也不用强调色：
    它表达的是「这里停了」，不该比运行中的状态更抢眼。

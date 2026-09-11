@@ -69,6 +69,22 @@
         <span class="meta">周期 <b>@snap.PollText</b> · 上次 <b>@snap.LastUpdate</b></span>
     </div>
 
+    @* 正在重试启动。这一条<b>必须常驻可见</b>：后台每几秒就往设备发一次启动，
+       而操作员可能已经走开了。旁边那个「中止」是他随时能踩的刹车。 *@
+    @foreach (MesRetry r in Control.Retries) {
+        <div class="status-msg banner-strip status-warn retry-strip" @key="r.LineId">
+            <span class="spin"></span>
+            <span>
+                <b>@r.LineName</b> 正在重试启动（第 @r.Round 轮，还剩 @r.SecondsLeft 秒）
+                @if (r.Pending.Count > 0) {
+                    <text> · 未启动：@string.Join("、", r.Pending)</text>
+                }
+            </span>
+            <button class="btn-sm danger" type="button"
+                    @onclick="() => Control.CancelRetry(r.LineId)">中止重试</button>
+        </div>
+    }
+
     @* 下发结果。放在工具栏之下、主体之上：产线区会滚动，
        横幅跟着滚走的话，滚两下就看不见刚才那次下发成没成 *@
     @if (_banner.Length > 0) {
@@ -558,6 +574,17 @@
                             <text><b>复位会清除已锁存的故障。</b>故障原因若未排除，设备可能随即再次动作。</text>
                         }
                     </p>
+
+                    @* 整线启动会在后台持续重试。这件事必须<b>按之前</b>就说清楚——
+                       一个按完还会自己继续发指令的按钮，操作员有权在按下前知道。 *@
+                    @if (_ask.Command == MesCommand.Start && _ask.StationIndex < 0) {
+                        <p class="warn-line">
+                            <b>按下后会持续重试未启动的工站</b>，每 5 秒一轮，最长 2 分钟，
+                            直到读到运行状态为止。<br />
+                            报警的工站立即放弃；按「停止」或「复位」即中止重试，
+                            也可以在页面顶部的提示条上随时中止。
+                        </p>
+                    }
                 </div>
 
                 <div class="form-actions cmd-ft">
@@ -646,6 +673,10 @@
     {
         Session.Changed += OnChanged;
         Vars.Changed += OnChanged;
+
+        // 启动重试跑在后台，它的进展不依赖轮询回填——一条没开轮询的线，
+        // 只订那两个事件的话，重试提示条会一直停在第 1 轮不动
+        Control.Changed += OnChanged;
     }
 
     /// <summary>有新数据时重绘；事件来自后台线程，必须经 InvokeAsync 切回渲染上下文。</summary>
@@ -670,6 +701,7 @@
     {
         Session.Changed -= OnChanged;
         Vars.Changed -= OnChanged;
+        Control.Changed -= OnChanged;
     }
 
     // ========================================================================

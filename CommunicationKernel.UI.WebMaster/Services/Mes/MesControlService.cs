@@ -75,6 +75,15 @@ public sealed record MesControlOutcome(MesOutcomeLevel Level, string Code, strin
     public bool Success => Level != MesOutcomeLevel.Error;
 }
 
+/// <summary>一条产线上正在进行的启动重试。</summary>
+/// <param name="LineId">产线 Id。</param>
+/// <param name="LineName">产线名。</param>
+/// <param name="Pending">还没跑起来、仍在重试的工站名。</param>
+/// <param name="Round">已经重试到第几轮。</param>
+/// <param name="SecondsLeft">还剩多少秒到期。</param>
+public sealed record MesRetry(
+    string LineId, string LineName, IReadOnlyList<string> Pending, int Round, int SecondsLeft);
+
 /// <summary>控制下发契约。</summary>
 public interface IMesControlService
 {
@@ -85,6 +94,16 @@ public interface IMesControlService
     /// <param name="stationIndex">工站序号；<c>-1</c> 表示整线（扇出到全部工站）。</param>
     /// <param name="command">动作。</param>
     Task<MesControlOutcome> ExecuteAsync(string lineId, int stationIndex, MesCommand command);
+
+    /// <summary>当前正在重试启动的产线；没有时为空。</summary>
+    IReadOnlyList<MesRetry> Retries { get; }
+
+    /// <summary>人工中止某条线的启动重试。</summary>
+    /// <param name="lineId">产线 Id。</param>
+    void CancelRetry(string lineId);
+
+    /// <summary>重试状态有变。来自后台线程，页面必须经 InvokeAsync 重绘。</summary>
+    event Action? Changed;
 }
 
 /// <summary>控制下发实现。单例。</summary>
@@ -107,6 +126,9 @@ public sealed class MesControlService : IMesControlService
 
     /// <summary>设备连接。下发前把没连上的那台拉起来，见 EnsureConnectedAsync。</summary>
     private readonly IWebDeviceService _link;
+
+    /// <summary>监控快照，用来判「这一站起来了没有」。只读不写。</summary>
+    private readonly IMesDataSource _mes;
 
     /// <summary>应用日志。控制动作的审计就靠它。</summary>
     private readonly AppLogStore _log;
@@ -134,6 +156,7 @@ public sealed class MesControlService : IMesControlService
     /// <param name="session">会话。</param>
     /// <param name="io">底层写入。</param>
     /// <param name="link">设备连接。</param>
+    /// <param name="mes">监控快照。</param>
     /// <param name="log">应用日志。</param>
     public MesControlService(
         WebLineStore lines,
@@ -142,6 +165,7 @@ public sealed class MesControlService : IMesControlService
         EngineSession session,
         IWebVariableService io,
         IWebDeviceService link,
+        IMesDataSource mes,
         AppLogStore log)
     {
         _lines = lines;
@@ -150,6 +174,7 @@ public sealed class MesControlService : IMesControlService
         _session = session;
         _io = io;
         _link = link;
+        _mes = mes;
         _log = log;
     }
 
@@ -165,9 +190,25 @@ public sealed class MesControlService : IMesControlService
         if (line is null)
             return Fail("LINE_GONE", "产线已不存在，刷新页面。");
 
-        return stationIndex >= 0
-            ? await OneStationAsync(line, stationIndex, command).ConfigureAwait(false)
-            : await WholeLineAsync(line, command).ConfigureAwait(false);
+        // 硬联锁：只要有人按了停止或复位，这条线上正在跑的启动重试立刻掐掉。
+        //
+        // 没有这一条的话，操作员按下停止、设备停了，后台那个循环几秒后
+        // 又把它拉起来——而他正站在设备旁边。哪一级按的都算：
+        // 停某一站也要停整条线的重试，因为那个循环恰恰只盯「还没起来的站」，
+        // 刚被停掉的那台正好符合。
+        if (command is MesCommand.Stop or MesCommand.Reset)
+            StopCampaign(lineId, Label(command) + " 已按下");
+
+        if (stationIndex >= 0)
+            return await OneStationAsync(line, stationIndex, command).ConfigureAwait(false);
+
+        MesControlOutcome outcome = await WholeLineAsync(line, command).ConfigureAwait(false);
+
+        // 整线启动之后接着盯：没起来的继续发，直到起来、报警、或到期
+        if (command == MesCommand.Start && outcome.Success)
+            StartCampaign(line);
+
+        return outcome;
     }
 
     /// <summary>对单个工站下发。</summary>
@@ -553,4 +594,241 @@ public sealed class MesControlService : IMesControlService
     /// <summary>失败结果的简写。</summary>
     private static MesControlOutcome Fail(string code, string msg) =>
         new(MesOutcomeLevel.Error, code, msg);
+
+    // =========================================================================
+    // 启动重试
+    // =========================================================================
+    //
+    // 「点启动就一直发，直到起来为止」——现场要的是这个：PLC 上电慢、要等就绪、
+    // 网线刚插回去，按一次就该把这几种情况都熬过去，而不是让人守在屏幕前反复点。
+    //
+    // 但<b>反复往机器发启动指令</b>是这个工程里最危险的一件事，所以钉死四条边界：
+    //
+    //   1. 有期限。「直到成功」在机器上不能照字面实现——起不来的机器会被无限期
+    //      地捶下去，而操作员早就走开了。到点就停，并说清哪几台没起来。
+    //   2. 报警立刻放弃。一台报着警的设备再怎么发启动也不会动，继续发只会
+    //      在故障上叠加动作指令。
+    //   3. 「停止」和「复位」立刻中止整条线的重试。这一条是硬联锁：
+    //      没有它的话，操作员按下停止，后台那个循环会在几秒后把设备又拉起来——
+    //      而他正站在设备旁边。
+    //   4. 期间必须看得见、随时能中止。一个在后台悄悄重试的启动循环，
+    //      比不重试危险得多。
+    //
+    // 「起来了没有」以<b>状态点位读到 RUN</b> 为准，不以「那一帧写成功」为准：
+    // 写进去只说明 PLC 收到了，收到之后动没动是另一回事。因此没绑状态点位的
+    // 工站不参与重试——无从判断成功与否，重试就成了无限次盲发。
+
+    /// <summary>两次重试之间隔多久（毫秒）。</summary>
+    /// <remarks>
+    /// 5 秒：短了等于连点，PLC 还没走完上一次的启动时序就又来一帧；
+    /// 长了则错过「刚就绪」的那个窗口，白等一轮。
+    /// </remarks>
+    private const int RetryIntervalMs = 5000;
+
+    /// <summary>最长重试多久（秒）。</summary>
+    /// <remarks>
+    /// 两分钟。超过这个时长还起不来的，基本不是「还没就绪」而是真有故障，
+    /// 再发多少帧也没用，该让人去现场看了。
+    /// </remarks>
+    private const int RetryBudgetSeconds = 120;
+
+    /// <summary>各产线正在进行的启动重试，按产线 Id 索引。</summary>
+    private readonly ConcurrentDictionary<string, Campaign> _campaigns =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public event Action? Changed;
+
+    /// <inheritdoc />
+    public IReadOnlyList<MesRetry> Retries =>
+        _campaigns.Values
+            .Select(c => new MesRetry(
+                c.LineId,
+                c.LineName,
+                c.Pending,
+                c.Round,
+                Math.Max(0, (int)(c.Deadline - DateTime.UtcNow).TotalSeconds)))
+            .ToList();
+
+    /// <inheritdoc />
+    public void CancelRetry(string lineId) => StopCampaign(lineId, "人工中止");
+
+    /// <summary>一条产线的启动重试。</summary>
+    private sealed class Campaign
+    {
+        /// <summary>产线 Id。</summary>
+        public required string LineId { get; init; }
+
+        /// <summary>产线名，写日志与界面提示用。</summary>
+        public required string LineName { get; init; }
+
+        /// <summary>取消源。「停止」「复位」与人工中止都经它。</summary>
+        public required CancellationTokenSource Cts { get; init; }
+
+        /// <summary>到期时刻。</summary>
+        public required DateTime Deadline { get; init; }
+
+        /// <summary>已重试轮数。</summary>
+        public int Round;
+
+        /// <summary>还在重试的工站名。</summary>
+        public IReadOnlyList<string> Pending = Array.Empty<string>();
+    }
+
+    /// <summary>
+    /// 开一轮启动重试。已有的先停掉。
+    /// </summary>
+    /// <remarks>
+    /// 只有整线启动才开。单站启动是点对点的动作，操作员就站在那台设备前，
+    /// 起没起来他自己看得见，不需要后台替他盯着。
+    /// </remarks>
+    private void StartCampaign(WebLine line)
+    {
+        StopCampaign(line.Id, "被新的启动取代");
+
+        Campaign c = new()
+        {
+            LineId = line.Id,
+            LineName = Name(line),
+            Cts = new CancellationTokenSource(),
+            Deadline = DateTime.UtcNow.AddSeconds(RetryBudgetSeconds),
+        };
+
+        if (!_campaigns.TryAdd(line.Id, c))
+        {
+            c.Cts.Dispose();
+            return;
+        }
+
+        _log.Info(Cat, "启动重试开始：" + c.LineName + " — 每 " + (RetryIntervalMs / 1000)
+            + " 秒一轮，最长 " + RetryBudgetSeconds + " 秒；按「停止」或「复位」即中止");
+
+        _ = Task.Run(() => RetryLoopAsync(c), CancellationToken.None);
+        Raise();
+    }
+
+    /// <summary>停掉某条线的重试。没有在跑时什么也不做。</summary>
+    private void StopCampaign(string lineId, string why)
+    {
+        if (!_campaigns.TryRemove(lineId, out Campaign? c)) return;
+
+        _log.Info(Cat, "启动重试中止：" + c.LineName + " — " + why);
+
+        try { c.Cts.Cancel(); } catch (ObjectDisposedException) { }
+        Raise();
+    }
+
+    /// <summary>
+    /// 重试主循环。
+    /// </summary>
+    /// <remarks>
+    /// 每一轮都<b>重新算一次</b>谁还没起来——期间设备可能自己起来了、可能报警了、
+    /// 也可能被人从产线配置里删了。拿开始那一刻的名单一路发到底，
+    /// 会给一台已经在跑的设备继续发启动。
+    /// </remarks>
+    private async Task RetryLoopAsync(Campaign c)
+    {
+        CancellationToken ct = c.Cts.Token;
+        string ending = "到期";
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (DateTime.UtcNow >= c.Deadline) break;
+
+                await Task.Delay(RetryIntervalMs, ct).ConfigureAwait(false);
+
+                WebLine? line = _lines.Get(c.LineId);
+                if (line is null) { ending = "产线已删除"; break; }
+
+                List<int> todo = PendingStations(line, out IReadOnlyList<string> names);
+                c.Pending = names;
+                c.Round++;
+                Raise();
+
+                if (todo.Count == 0) { ending = "全部已运行"; break; }
+
+                _log.Info(
+                    Cat,
+                    "启动重试第 " + c.Round + " 轮：" + c.LineName + " — " + string.Join("、", names));
+
+                // 与首次下发同一条路径：没连上的先连，各站并行，互不等待
+                await Task.WhenAll(
+                    todo.Select(i => RunOneAsync(line, line.Stations[i], MesCommand.Start)))
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 被「停止」「复位」或人工中止掐掉，属正常路径
+            return;
+        }
+        catch (Exception ex)
+        {
+            // 后台循环里漏出去的异常没人接，会变成一个静默失效的重试
+            _log.Error(Cat, "启动重试异常：" + c.LineName + " — " + ex.Message);
+            ending = "出错";
+        }
+        finally
+        {
+            if (_campaigns.TryRemove(c.LineId, out _))
+            {
+                string left = c.Pending.Count > 0 ? "；仍未启动：" + string.Join("、", c.Pending) : string.Empty;
+
+                if (ending == "全部已运行")
+                    _log.Info(Cat, "启动重试完成：" + c.LineName + " — 全部工站已运行");
+                else
+                    _log.Warn(Cat, "启动重试结束（" + ending + "）：" + c.LineName + " — 共 " + c.Round + " 轮" + left);
+
+                Raise();
+            }
+
+            c.Cts.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 这条线上还有哪几站该继续发启动。
+    /// </summary>
+    /// <remarks>
+    /// 四种情况不再发：
+    /// <list type="bullet">
+    ///   <item>已经 RUN——目的达到了。</item>
+    ///   <item>正在报警——再发也不会动，只会在故障上叠加指令。</item>
+    ///   <item>没绑启动点位——本来就发不出去。</item>
+    ///   <item>没绑状态点位——判不出起没起来，重试就成了无限次盲发。</item>
+    /// </list>
+    /// </remarks>
+    private List<int> PendingStations(WebLine line, out IReadOnlyList<string> names)
+    {
+        List<int> todo = new();
+        List<string> pending = new();
+
+        MesLine? view = _mes.Snapshot().Lines
+            .FirstOrDefault(l => string.Equals(l.Id, line.Id, StringComparison.Ordinal));
+
+        for (int i = 0; i < line.Stations.Count && view is not null && i < view.Stations.Count; i++)
+        {
+            WebStation st = line.Stations[i];
+            MesStation s = view.Stations[i];
+
+            if (s.State == MesState.Run) continue;
+            if (s.State == MesState.Alarm) continue;
+            if (!st.Start.Bound) continue;
+            if (!st.State.Bound) continue;
+
+            todo.Add(i);
+            pending.Add(s.Name);
+        }
+
+        names = pending;
+        return todo;
+    }
+
+    /// <summary>通知页面重绘。订阅方的异常不许掀翻后台循环。</summary>
+    private void Raise()
+    {
+        try { Changed?.Invoke(); } catch { /* 订阅方自己的问题，不连累重试 */ }
+    }
 }
