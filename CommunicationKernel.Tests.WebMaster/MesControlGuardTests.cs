@@ -291,4 +291,92 @@ public class MesControlGuardTests
             Assert.IsTrue(guides, "提示没有指向任何页面: " + c.Reason);
         }
     }
+
+    // =========================================================================
+    // 原因分类
+    // =========================================================================
+
+    /// <summary>
+    /// 每一种拦截都要带上自己的分类。
+    /// </summary>
+    /// <remarks>
+    /// 界面靠这一项<b>归类计数</b>。此前只有一个布尔，界面就把「不能按」
+    /// 一律当成「没配点位」——于是一条点位早已配全、只是设备没连上的产线，
+    /// 被提示成「3 站未配启停点位，逐站去配」。人跑去配置页翻了半天，
+    /// 那里什么都不缺，而真正要做的是去把设备连上。
+    /// </remarks>
+    [TestMethod]
+    public void EachBlock_CarriesItsOwnCategory()
+    {
+        Assert.AreEqual(
+            MesBlock.Unbound,
+            MesControlGuard.Check(new WebPointRef(), null, true).Block);
+
+        Assert.AreEqual(
+            MesBlock.VariableGone,
+            MesControlGuard.Check(Point(), null, true).Block);
+
+        Assert.AreEqual(
+            MesBlock.ReadOnly,
+            MesControlGuard.Check(Point(), Var(access: VariableAccess.ReadOnly), true).Block);
+
+        Assert.AreEqual(
+            MesBlock.Offline,
+            MesControlGuard.Check(Point(), Var(), false).Block);
+    }
+
+    /// <summary>放行时不带分类。</summary>
+    [TestMethod]
+    public void Allowed_HasNoBlock()
+    {
+        Assert.AreEqual(MesBlock.None, MesControlGuard.Check(Point(), Var(), true).Block);
+    }
+
+    /// <summary>
+    /// 点位配全、只是设备没连上时，分类必须是「没连上」。
+    /// </summary>
+    /// <remarks>
+    /// 这一条就是那个 bug 的原样复现：三站全都配好了启动点位，三台全都离线。
+    /// 分类若给成 Unbound，界面就会去催人配一个早就配好的东西。
+    /// </remarks>
+    [TestMethod]
+    public void ConfiguredButOffline_IsOffline_NotUnbound()
+    {
+        MesControlCheck off = MesControlGuard.Check(Point(), Var(), routeOnline: false);
+
+        Assert.AreEqual(MesBlock.Offline, off.Block);
+        Assert.AreNotEqual(MesBlock.Unbound, off.Block);
+
+        MesControlCheck line = MesControlGuard.Aggregate(new[] { off, off, off });
+
+        Assert.IsFalse(line.Allowed);
+        Assert.AreEqual(MesBlock.Offline, line.Block);
+    }
+
+    /// <summary>
+    /// 一站都不能下发时，报<b>能动手改的</b>那一类，而不是数量最多的那一类。
+    /// </summary>
+    /// <remarks>
+    /// 两站没配点位、三站掉线时说「未配点位」：那是人现在就能改的。
+    /// 说「未连接」会让人去查一条其实没毛病的网线，而且线接通之后
+    /// 按钮仍然是灰的，等于白跑一趟。
+    /// </remarks>
+    [TestMethod]
+    public void Aggregate_PrefersTheFixableCategory()
+    {
+        MesControlCheck unbound = MesControlGuard.Check(new WebPointRef(), null, true);
+        MesControlCheck off = MesControlGuard.Check(Point(), Var(), false);
+
+        MesControlCheck a = MesControlGuard.Aggregate(new[] { off, off, off, unbound, unbound });
+
+        Assert.AreEqual(MesBlock.Unbound, a.Block);
+    }
+
+    /// <summary>没有工站时也有自己的分类。</summary>
+    [TestMethod]
+    public void NoStation_HasItsOwnCategory()
+    {
+        Assert.AreEqual(
+            MesBlock.NoStation, MesControlGuard.Aggregate(Array.Empty<MesControlCheck>()).Block);
+    }
 }

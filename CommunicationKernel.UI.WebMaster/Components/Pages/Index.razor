@@ -120,26 +120,35 @@
                     <span class="state @MesDisplay.Css(line.State)">@MesDisplay.Code(line.State)</span>
 
                     @* 这三个按钮按下去 PLC 真的会动。启动与复位走确认弹窗，停止不走——
-                       挡住让设备动起来的那两个，绝不给「停」加一道门。 *@
+                       挡住让设备动起来的那两个，绝不给「停」加一道门。
+
+                       点位没配好、设备没连上时<b>也不置灰</b>，只在下发时挡下并说明原因。
+                       真正的关口本来就在下发之前那一道（MesControlGuard），按钮的灰
+                       只是护栏；拿掉它不会让任何一帧写出去，却能把「为什么按不动」
+                       从一个要悬停才看得见的 title，变成按一下就出现在横幅上的一句话。
+                       灰着的按钮只会让人反复点，点到怀疑是程序卡了。
+
+                       唯一仍然置灰的是下发在途（_busy）：那不是「不能做」，
+                       是「正在做」，此时再按会让两帧写入挤在一起。 *@
                     <div class="line-ops">
                         <button class="btn ok" type="button"
-                                disabled="@(_busy || !line.Controls.Start.Allowed)"
+                                disabled="@_busy"
                                 title="@line.Controls.Start.Reason"
                                 @onclick="() => Ask(line, -1, MesCommand.Start)">▶ 启动</button>
                         <button class="btn stop" type="button"
-                                disabled="@(_busy || !line.Controls.Stop.Allowed)"
+                                disabled="@_busy"
                                 title="@line.Controls.Stop.Reason"
                                 @onclick="() => Run(line.Id, -1, MesCommand.Stop)">■ 停止</button>
                         <button class="btn reset" type="button"
-                                disabled="@(_busy || !line.Controls.Reset.Allowed)"
+                                disabled="@_busy"
                                 title="@line.Controls.Reset.Reason"
                                 @onclick="() => Ask(line, -1, MesCommand.Reset)">↺ 复位</button>
 
-                        @* 三个都按不了时，把原因直接写出来。
-                           光靠按钮变灰不够——人会先去点，点了没反应才开始猜；
-                           而原因藏在 title 里，要悬停才看得见。 *@
+                        @* 三个都下发不了时，把原因直接摆在按钮旁边，并链到该去的那一页。
+                           按下去也会说同一件事，但那要按一下才知道——
+                           而这一句在按之前就看得见。 *@
                         @if (line.Controls.None) {
-                            <a class="ops-why" href="/lines" title="@line.Controls.Start.Reason">
+                            <a class="ops-why" href="@WhyHref(line)" title="@line.Controls.Start.Reason">
                                 @WhyDisabled(line) ›
                             </a>
                         }
@@ -181,15 +190,15 @@
                             <div class="sub">@(st.SubText.Length > 0 ? st.SubText : "—")</div>
                             <div class="ops">
                                 <button class="btn-sm ok" type="button"
-                                        disabled="@(_busy || !st.Controls.Start.Allowed)"
+                                        disabled="@_busy"
                                         title="@st.Controls.Start.Reason"
                                         @onclick="() => Ask(line, st.Index, MesCommand.Start)">启</button>
                                 <button class="btn-sm stop" type="button"
-                                        disabled="@(_busy || !st.Controls.Stop.Allowed)"
+                                        disabled="@_busy"
                                         title="@st.Controls.Stop.Reason"
                                         @onclick="() => Run(line.Id, st.Index, MesCommand.Stop)">停</button>
                                 <button class="btn-sm reset" type="button"
-                                        disabled="@(_busy || !st.Controls.Reset.Allowed)"
+                                        disabled="@_busy"
                                         title="@st.Controls.Reset.Reason"
                                         @onclick="() => Ask(line, st.Index, MesCommand.Reset)">复</button>
                             </div>
@@ -919,7 +928,9 @@
             ? Pick(line.Controls, command)
             : Pick(line.Stations[stationIndex].Controls, command);
 
-        // 已经不让按了就别开弹窗，直接把原因说出来
+        // 下发不了就别开确认弹窗——那个弹窗是用来问「真要让设备动吗」的，
+        // 而这里根本动不了。直接把原因摆到横幅上，按一下就看见。
+        // 按钮本身不置灰：灰着只会让人反复点，点到怀疑是程序卡了
         if (!check.Allowed)
         {
             Say(MesOutcomeLevel.Error, check.Reason);
@@ -1031,29 +1042,44 @@
         // 一个工站都没有，说这个比说「未绑定点位」更靠近根因
         if (line.Stations.Count == 0) return "还没有工站，去添加";
 
-        // 启停点位是<b>逐站</b>配的：每台 PLC 的型号、地址都可能不一样，
-        // 所以必须说清「几站没配」，而不是笼统一句「未绑定点位」——
-        // 后者会让人以为是产线上某一处总开关没打开，然后到处去找那个开关
-        int missing = line.Stations.Count(s => !s.Controls.Start.Allowed && !s.Controls.Stop.Allowed);
-        if (missing > 0)
-            return missing + " 站未配启停点位，逐站去配";
+        // 按<b>原因分类</b>数，不能按「不能按」数。
+        // 这里曾经写成「所有不能下发的站」一律算成没配点位，于是一条
+        // 点位早就配全、只是设备没连上的产线，被提示成「3 站未配启停点位」——
+        // 人跑去配置页翻了半天，那里什么都不缺。
+        int n = Count(line, MesBlock.Unbound);
+        if (n > 0) return n + " 站未配启动点位，去配置";
 
-        // 点位配了但一台也连不上
-        int offline = line.Stations.Count(s => s.State == MesState.Offline);
-        if (offline == line.Stations.Count) return "全部工站未连接，去设备管理";
+        n = Count(line, MesBlock.VariableGone);
+        if (n > 0) return n + " 站的启动变量已被删除，去重选";
 
-        string r = line.Controls.Start.Reason;
+        n = Count(line, MesBlock.ReadOnly);
+        if (n > 0) return n + " 站的启动变量是只读的，去改方向";
 
-        // Aggregate 给的是「N 个工站都不能下发。<第一条原因>」，
-        // 这里只留后面那句具体原因——前面的计数在按钮旁边说不清也没用
-        int dot = r.IndexOf('。');
-        if (dot > 0 && dot + 1 < r.Length) r = r[(dot + 1)..];
+        n = Count(line, MesBlock.Offline);
+        if (n > 0) return n + " 站未连接，去连接设备";
 
-        // 原因本身带着「到某某页改」的后半句，这里只取前半句，
-        // 后半句由这个链接本身表达
-        int cut = r.IndexOf('。');
+        return "暂时不能下发";
+    }
 
-        return cut > 0 ? r[..cut] : r;
+    /// <summary>这条线上有几站卡在同一类原因上。</summary>
+    private static int Count(MesLine line, MesBlock block) =>
+        line.Stations.Count(s => s.Controls.Start.Block == block);
+
+    /// <summary>
+    /// 那句提示该链到哪一页。
+    /// </summary>
+    /// <remarks>
+    /// 三类原因三个去处：没配点位去产线配置，只读去变量配置，没连上去设备管理。
+    /// 一律指向产线配置的话，后两种点进去会发现那一页什么都不缺。
+    /// </remarks>
+    private static string WhyHref(MesLine line)
+    {
+        if (Count(line, MesBlock.Unbound) > 0) return "/lines";
+        if (Count(line, MesBlock.VariableGone) > 0) return "/lines";
+        if (Count(line, MesBlock.ReadOnly) > 0) return "/variables";
+        if (Count(line, MesBlock.Offline) > 0) return "/devices";
+
+        return "/lines";
     }
 
     /// <summary>取某个动作对应的那一项可用性。</summary>
