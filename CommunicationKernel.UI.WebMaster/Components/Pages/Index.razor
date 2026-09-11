@@ -127,6 +127,15 @@
                                 disabled="@(_busy || !line.Controls.Reset.Allowed)"
                                 title="@line.Controls.Reset.Reason"
                                 @onclick="() => Ask(line, -1, MesCommand.Reset)">↺ 复位</button>
+
+                        @* 三个都按不了时，把原因直接写出来。
+                           光靠按钮变灰不够——人会先去点，点了没反应才开始猜；
+                           而原因藏在 title 里，要悬停才看得见。 *@
+                        @if (line.Controls.None) {
+                            <a class="ops-why" href="/lines" title="@line.Controls.Start.Reason">
+                                @WhyDisabled(line) ›
+                            </a>
+                        }
                     </div>
 
                     @if (lineAlarms > 0) {
@@ -953,6 +962,28 @@
     {
         _banner = message;
         _bannerClass = ok ? "status-ok" : "status-err";
+    }
+
+    /// <summary>
+    /// 三个控制按钮都按不了时，写在旁边的那一句。
+    /// </summary>
+    /// <remarks>
+    /// 取三条原因里最靠前的那一条即可——它们多半是同一个原因
+    /// （整条线没选控制器时，三个点位一个都绑不了）。
+    /// 三条并排列出来只会把产线头部撑成一段说明文。
+    /// </remarks>
+    private static string WhyDisabled(MesLine line)
+    {
+        // 连控制器都没选，说这个比说「未绑定点位」更靠近根因
+        if (line.Controller == "未选控制器") return "未选控制器，去配置";
+
+        string r = line.Controls.Start.Reason;
+
+        // 原因本身已经带了「到某某页」，这里只取前半句，
+        // 后半句由这个链接本身表达
+        int cut = r.IndexOf('。');
+
+        return cut > 0 ? r[..cut] : r;
     }
 
     /// <summary>取某个动作对应的那一项可用性。</summary>

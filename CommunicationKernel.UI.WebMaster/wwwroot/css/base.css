@@ -1880,6 +1880,25 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-mes .btn-sm.ok { color: var(--success-ink); }
 .page-mes .btn-sm.stop { color: var(--danger-ink); }
 .page-mes .btn-sm.reset { color: var(--warning-ink); }
+
+/* 禁用时把语义色<b>整个摘掉</b>，而不是降透明度。
+   全站默认的 .btn:disabled 只给 opacity:.45——对灰底按钮够用，
+   但绿红黄打完四五折在深底上仍然是彩色的，边框也还在。
+   而在这三个按钮上，颜色本身就是「可以按」的信号：留着颜色就是留着那个信号，
+   于是一个禁用的「启动」看着和能按的一模一样，点下去却毫无反应。
+   这三个按下去要写 PLC，能不能按必须一眼看得出。 */
+.page-mes .btn.ok:disabled,
+.page-mes .btn.stop:disabled,
+.page-mes .btn.reset:disabled,
+.page-mes .btn-sm.ok:disabled,
+.page-mes .btn-sm.stop:disabled,
+.page-mes .btn-sm.reset:disabled {
+    color: var(--text-dim);
+    border-color: var(--border);
+    background: transparent;
+    opacity: 1;            /* 不靠透明度，靠去色 */
+    cursor: not-allowed;
+}
 .page-mes .btn-sm.alarm-open { color: var(--danger-ink); border-color: rgba(239, 68, 68, .5); }
 
 /* 六格汇总。顶边一道 2px 色条：格子之间只靠边框分隔时，
@@ -1971,7 +1990,19 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 @keyframes mes-blink { 50% { background: rgba(239, 68, 68, .3); } }
 @media (prefers-reduced-motion: reduce) { .page-mes .state.alarm { animation: none; } }
 
-.page-mes .line-ops { display: flex; gap: 6px; }
+.page-mes .line-ops { display: flex; gap: 6px; align-items: center; }
+
+/* 三个控制按钮都按不了时旁边那句原因。做成链接：
+   它既要说明为什么，也要给出去哪儿改——两件事一个控件解决。
+   不用警示色：这是「还没配」，不是「出事了」。 */
+.page-mes .ops-why {
+    font-size: 12px;
+    color: var(--text-dim);
+    text-decoration: none;
+    border-bottom: 1px dashed var(--border);
+    white-space: nowrap;
+}
+.page-mes .ops-why:hover { color: var(--accent-ink); border-bottom-color: var(--accent-dim); }
 
 /* 报警胶囊：线头右端，点进抽屉。做成一整块可点区域而不是一个小按钮，
    因为这是报警时最该被点到的东西。 */

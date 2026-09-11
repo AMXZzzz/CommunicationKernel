@@ -49,13 +49,13 @@ public sealed class MesDataSource : IMesDataSource
     private readonly Dictionary<string, ActiveAlarm> _active = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 各产线「上一次看见它 RUN」之后过去了多久的起点，按产线 Id 索引。
+    /// 各产线的停机计时状态，按产线 Id 索引。
     /// </summary>
     /// <remarks>
     /// 与 <see cref="_active"/> 同样是跨快照的状态，理由也一样：
     /// 每帧现算的话，停机时长每次刷新都会归零。判定规则见 <see cref="Downtime"/>。
     /// </remarks>
-    private readonly Dictionary<string, DateTime> _downSince = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DowntimeTracker> _track = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 陈旧判据的下限（秒）。
@@ -98,6 +98,7 @@ public sealed class MesDataSource : IMesDataSource
         /// <summary>是否已确认。确认只表示「人看到并接手了」，不清除报警。</summary>
         public bool Acked { get; set; }
     }
+
 
     // =========================================================================
     // 快照
@@ -324,9 +325,14 @@ public sealed class MesDataSource : IMesDataSource
     /// 后者要有班次边界，而这份配置里没有班次这个概念。写成累计值会让人拿它去算稼动率，
     /// 那个数会是错的。
     /// <para>
-    /// 只从<b>观察到的</b> RUN → 非 RUN 变迁开始计时。程序刚起来就看见一条停着的线时，
-    /// 这里给短横而不是从启动时刻算起：那个数看着像「已停机 30 分钟」，
-    /// 实际只是本程序开了 30 分钟，是彻头彻尾的误导。
+    /// 只从<b>观察到的</b> RUN → 非 RUN 变迁开始计时，因此必须先见过它 RUN。
+    /// 程序刚起来就看见一条停着的线时给短横——从启动时刻算起的话，
+    /// 那个数看着像「已停机 30 分钟」，实际只是本程序开了 30 分钟。
+    /// 一条从没配过控制器的线更是永远不该有停机时长。
+    /// </para>
+    /// <para>
+    /// 代价是重启之后要等它跑过一次才有数。这是有意的：
+    /// 停机时长宁可缺着，也不能是个编出来的数——那种数字会被拿去算稼动率。
     /// </para>
     /// OFFLINE 同样计入——读不到就是没确认在跑。这一点对现场是有用的：
     /// 「这条线我已经十分钟没看见它动了」正是要抓的那件事。
@@ -335,26 +341,13 @@ public sealed class MesDataSource : IMesDataSource
     {
         lock (_lock)
         {
-            if (state == MesState.Run)
+            if (!_track.TryGetValue(lineId, out DowntimeTracker? t))
             {
-                // 在跑就清掉。下次停下来是新的一段，不接着上一段算
-                _downSince.Remove(lineId);
-                return "—";
+                t = new DowntimeTracker();
+                _track[lineId] = t;
             }
 
-            // 没有起点说明本进程还没见过这条线从 RUN 掉下来。
-            // 现在开始盯着，但这一刻还不能报数——报了就是编的
-            if (!_downSince.TryGetValue(lineId, out DateTime since))
-            {
-                _downSince[lineId] = DateTime.Now;
-                return "—";
-            }
-
-            TimeSpan d = DateTime.Now - since;
-
-            // 刚记下起点的头几秒不显示：跨过一次快照就跳出 00:00:01 来，
-            // 看着像刚刚停机，而实际可能已经停了一上午
-            return d.TotalSeconds < 1 ? "—" : Duration(d);
+            return t.Tick(state == MesState.Run, DateTime.Now);
         }
     }
 
