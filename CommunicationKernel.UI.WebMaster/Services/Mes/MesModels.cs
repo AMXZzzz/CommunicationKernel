@@ -240,8 +240,15 @@ public sealed record MesRelatedValue(
 /// <summary>一条产线。</summary>
 /// <param name="Id">产线标识。</param>
 /// <param name="Name">产线名。</param>
-/// <param name="Controller">线控制器名。</param>
-/// <param name="ControllerEndpoint">线控制器连接地址。</param>
+/// <param name="Controller">
+/// 整线控制器名；<b>空串表示没有</b>，那是常态。
+/// </param>
+/// <param name="ControllerEndpoint">整线控制器连接地址；没有控制器时为空串。</param>
+/// <remarks>
+/// 这两项是<b>可选</b>的。一条产线由一个个工站控制器组成，多数现场没有
+/// 凌驾其上的那一台；有的现场才有一台线主控，用来提供整线状态点位与 KPI。
+/// 启停复位与它无关——那是扇出到各工站的，见 <see cref="MesControls"/>。
+/// </remarks>
 /// <param name="State">整线状态。</param>
 /// <param name="Kpi">班次指标。</param>
 /// <param name="Stations">工艺流工站，<b>按工艺顺序</b>排列。</param>
@@ -260,7 +267,15 @@ public sealed record MesLine(
     MesKpi Kpi,
     MesControls Controls,
     IReadOnlyList<MesStation> Stations,
-    IReadOnlyList<MesSoloDevice> Solo);
+    IReadOnlyList<MesSoloDevice> Solo)
+{
+    /// <summary>工艺流上还连得上的工站数。</summary>
+    /// <remarks>
+    /// 没有线主控时，产线头部用「N 站 · M 在线」代替控制器那一行——
+    /// 它回答的是同一个问题：这条线现在能指挥得动几台。
+    /// </remarks>
+    public int OnlineCount => Stations.Count(s => s.State != MesState.Offline);
+}
 
 /// <summary>监控页一次渲染要用到的全部数据。</summary>
 /// <param name="Lines">全部产线。</param>

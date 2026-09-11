@@ -67,6 +67,49 @@ public static class MesControlGuard
     }
 
     /// <summary>
+    /// 把各工站的判断合成整线那一个按钮的可用性。
+    /// </summary>
+    /// <param name="perStation">每个工站的判断结果，按工艺流顺序。</param>
+    /// <remarks>
+    /// 一条产线就是由一个个控制器组成的，整线启动＝把启动写给每一台。
+    /// 因此只要<b>还有一台能下发</b>就放行——为了两台掉线的设备把另外八台
+    /// 也拦下，等于让整条线陪着一起停。这正是「连不上的就不管他」那条规矩。
+    /// <para>
+    /// 但提示里必须写清会下发几站、跳过几站。按钮是亮的、按下去只动了一半，
+    /// 而操作员以为整条线都起来了——那比按钮灰着危险得多。
+    /// </para>
+    /// </remarks>
+    public static MesControlCheck Aggregate(IReadOnlyList<MesControlCheck> perStation)
+    {
+        if (perStation is null || perStation.Count == 0)
+            return new MesControlCheck(false, "这条线还没有工站。到「产线配置」里添加。");
+
+        int ready = 0;
+        foreach (MesControlCheck c in perStation)
+        {
+            if (c.Allowed) ready++;
+        }
+
+        int skipped = perStation.Count - ready;
+
+        // 一台都下发不了。此时按钮该灰，原因取第一条——
+        // 多半所有工站都是同一个毛病（整条线的点位都还没绑）
+        if (ready == 0)
+        {
+            string first = perStation[0].Reason;
+            return new MesControlCheck(false, perStation.Count + " 个工站都不能下发。" + first);
+        }
+
+        string text = "向 " + ready + " 个工站下发";
+
+        return new MesControlCheck(
+            true,
+            skipped == 0
+                ? text + "（全部 " + perStation.Count + " 站）"
+                : text + "；" + skipped + " 站跳过（未连接或未绑定点位），这条线不会整条起来");
+    }
+
+    /// <summary>
     /// 把这次下发会做什么写成一句话，用作按钮 title。
     /// </summary>
     /// <remarks>

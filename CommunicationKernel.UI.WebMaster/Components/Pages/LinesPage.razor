@@ -159,9 +159,9 @@
                             </div>
                             <div class="det-bd">
                                 <div class="blk ctl">
-                                    <div class="blk-t">控制器</div>
+                                    <div class="blk-t">线主控（可选）</div>
                                     <div class="frow">
-                                        <label>控制器设备</label>
+                                        <label>线主控设备</label>
                                         <select class="mono" value="@line.ControllerRouteId"
                                                 @onchange="e => SetController(line, e.Value?.ToString())">
                                             <option value="">— 未选择 —</option>
@@ -169,25 +169,32 @@
                                                 <option value="@d.RouteId">@DeviceLabel(d)</option>
                                             }
                                         </select>
-                                        <span class="help">来自「设备管理」。更换后下方所有点位选择都要重新指定——旧选择指向的是另一台设备的变量</span>
+                                        <span class="help"><b>不参与启停</b>，只用来提供整线状态点位、产线级报警与 KPI 取值。现场没有单独的线主控 PLC 就留空。更换后下方点位要重新指定——旧选择指向的是另一台设备的变量</span>
                                     </div>
                                 </div>
 
                                 <div class="blk ctl">
                                     <div class="blk-t">
-                                        整线控制与状态
-                                        <span class="r"><span class="tag @(LineBound(line) == 4 ? "ok" : "warn")">@LineBound(line)/4</span></span>
+                                        整线状态
+                                        <span class="r"><span class="tag @(LineBound(line) == 1 ? "ok" : "warn")">@LineBound(line)/1</span></span>
+                                    </div>
+                                    @* 整线的启停复位不在这里配，也不该在这里配：
+                                       一条产线由一个个工站控制器组成，整线启动是把启动挨个写给
+                                       每一台工站。此处只剩一个可选的状态点位。 *@
+                                    <div class="notice info">
+                                        <b>整线启停不在这里配。</b>MES 页的「启动 / 停止 / 复位」会把指令
+                                        挨个下发到<b>下面每一个工站</b>的对应点位，连不上的那台自动跳过。
+                                        要改启停点位，点工艺流里的工站卡片。
                                     </div>
                                     @if (line.ControllerRouteId.Length == 0) {
-                                        <div class="notice warn">先选控制器设备，才能从它的变量里挑点位。</div>
+                                        <div class="notice">
+                                            没有线主控时整线状态由工站推导：有一站报警即报警，全部离线即离线，
+                                            有人在跑即运行。够用就不必选线主控。
+                                        </div>
                                     } else {
-                                        <div class="notice info">下拉只列出这台设备在「变量配置」里已有的变量。缺什么变量，先去那边加，再回来选。</div>
                                         <div class="bind">
                                             <span class="h">用途</span><span class="h">该设备变量</span><span class="h">写入值 / 方式</span>
                                             @PointRow("整线状态", line.ControllerRouteId, line.State, readOnly: true)
-                                            @PointRow("启动", line.ControllerRouteId, line.Start, readOnly: false)
-                                            @PointRow("停止", line.ControllerRouteId, line.Stop, readOnly: false)
-                                            @PointRow("复位", line.ControllerRouteId, line.Reset, readOnly: false)
                                         </div>
                                     }
                                     <div class="map">
@@ -459,7 +466,7 @@
 
     /// <summary>一行 KPI 绑定：指标 | 变量下拉（可选常量）| 单位或常量值。</summary>
     /// <param name="label">指标名。</param>
-    /// <param name="routeId">控制器设备。</param>
+    /// <param name="routeId">设备路由，点位下拉从它的变量里取。</param>
     /// <param name="k">被编辑的 KPI 项。</param>
     private RenderFragment KpiRow(string label, string routeId, WebKpiItem k) =>
         @<text>
@@ -632,22 +639,20 @@
     private string DeviceLabel(WebDeviceRecord d) =>
         (d.Name.Length > 0 ? d.Name : d.RouteId) + " · " + DeviceSub(d.RouteId);
 
-    /// <summary>整线控制器那行文字。</summary>
+    /// <summary>整线那行文字。没有线主控是常态，不写成缺了东西的样子。</summary>
     private string ControllerText(WebLine line) =>
         line.ControllerRouteId.Length == 0
-            ? "未选择控制器设备"
-            : DeviceName(line.ControllerRouteId) + " · " + DeviceSub(line.ControllerRouteId)
+            ? line.Stations.Count + " 个工站控制器 · 无线主控"
+            : "线主控 " + DeviceName(line.ControllerRouteId) + " · " + DeviceSub(line.ControllerRouteId)
               + " · " + VarsOf(line.ControllerRouteId).Count + " 个变量";
 
-    /// <summary>整线四个点位已选几个。</summary>
-    private static int LineBound(WebLine l) =>
-        (l.State.Bound ? 1 : 0) + (l.Start.Bound ? 1 : 0) + (l.Stop.Bound ? 1 : 0) + (l.Reset.Bound ? 1 : 0);
+    /// <summary>整线点位已选几个。只剩状态一个——启停复位归各工站。</summary>
+    private static int LineBound(WebLine l) => l.State.Bound ? 1 : 0;
 
     /// <summary>左栏每条产线的副标题。</summary>
     private string LineSub(WebLine l)
     {
-        string ctl = l.ControllerRouteId.Length == 0 ? "无控制器" : DeviceName(l.ControllerRouteId);
-        return ctl + " · " + l.Stations.Count + " 工站 · " + l.AlarmCount + " 报警";
+        return l.Stations.Count + " 工站 · " + l.AlarmCount + " 报警";
     }
 
     /// <summary>
@@ -771,7 +776,7 @@
     {
         WebLine l = Lines.Add(string.Empty);
         Select(l.Id);
-        _msg = "已新建产线，先选控制器设备";
+        _msg = "已新建产线，接着从「添加工站」把设备加进工艺流";
         _msgClass = "status-ok";
     }
 
@@ -804,9 +809,6 @@
 
         line.ControllerRouteId = id;
         line.State = new WebPointRef();
-        line.Start = new WebPointRef();
-        line.Stop = new WebPointRef();
-        line.Reset = new WebPointRef();
         line.Alarms.Clear();
         line.Output = new WebKpiItem { Unit = "pcs" };
         line.Target = new WebKpiItem { Constant = "1500" };

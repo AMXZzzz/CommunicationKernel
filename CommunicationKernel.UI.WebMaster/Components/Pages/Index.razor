@@ -109,7 +109,14 @@
             <section class="line @(lineAlarms > 0 ? "alarm" : null)" @key="line.Id">
                 <div class="line-hd">
                     <h2>@line.Name</h2>
-                    <span class="ctl">控制器 <b>@line.Controller</b> · @line.ControllerEndpoint</span>
+                    @* 产线由一个个工站控制器组成，绝大多数现场没有「整线控制器」。
+                       没有就不提这回事——摆一个「未选控制器」在这儿，
+                       会让人以为少配了什么东西，而实际什么都不缺。 *@
+                    @if (line.Controller.Length > 0) {
+                        <span class="ctl">线主控 <b>@line.Controller</b> · @line.ControllerEndpoint</span>
+                    } else {
+                        <span class="ctl">@line.Stations.Count 站 · @line.OnlineCount 在线</span>
+                    }
                     <span class="state @MesDisplay.Css(line.State)">@MesDisplay.Code(line.State)</span>
 
                     @* 这三个按钮按下去 PLC 真的会动。启动与复位走确认弹窗，停止不走——
@@ -521,11 +528,23 @@
                         <span class="v mono">@_ask.Detail</span>
                     </div>
 
+                    @* 整线一次会让好几台设备同时动。只说「向 3 个工站下发」不够——
+                       现场要确认的是哪三台周围有没有人，数字回答不了这个问题。 *@
+                    @if (_ask.Stations.Length > 0) {
+                        <div class="who">
+                            <span class="k">涉及</span>
+                            <span class="v stations">@_ask.Stations</span>
+                        </div>
+                    }
+
                     @* 这句是整个弹窗的理由。写清楚会发生什么物理动作，
                        而不是泛泛地问「确定吗」——后者人人都是直接点确定 *@
                     <p class="warn-line">
                         @if (_ask.Command == MesCommand.Start) {
-                            <text><b>设备会开始动作。</b>确认现场无人在设备行程内，防护门已关闭。</text>
+                            <text>
+                                <b>上面列出的设备会同时开始动作。</b>
+                                确认现场无人在这些设备的行程内，防护门已关闭。
+                            </text>
                         } else {
                             <text><b>复位会清除已锁存的故障。</b>故障原因若未排除，设备可能随即再次动作。</text>
                         }
@@ -866,8 +885,10 @@
     /// <param name="Command">动作。</param>
     /// <param name="Target">对象描述，显示在弹窗里。</param>
     /// <param name="Detail">这次会写什么，显示在弹窗里。</param>
+    /// <param name="Stations">整线下发时会动哪几站、跳过哪几站；单站下发时为空串。</param>
     private sealed record PendingCommand(
-        string LineId, int StationIndex, MesCommand Command, string Target, string Detail);
+        string LineId, int StationIndex, MesCommand Command,
+        string Target, string Detail, string Stations);
 
     /// <summary>待确认的下发；null 表示弹窗关闭。</summary>
     private PendingCommand? _ask;
@@ -891,7 +912,7 @@
         if (line is null) return;
 
         string target = stationIndex < 0
-            ? line.Name + " · 整线（" + line.Controller + "）"
+            ? line.Name + " · 整线"
             : line.Name + " · " + line.Stations[stationIndex].Name;
 
         MesControlCheck check = stationIndex < 0
@@ -901,11 +922,36 @@
         // 已经不让按了就别开弹窗，直接把原因说出来
         if (!check.Allowed)
         {
-            Say(false, check.Reason);
+            Say(MesOutcomeLevel.Error, check.Reason);
             return;
         }
 
-        _ask = new PendingCommand(line.Id, stationIndex, command, target, check.Reason);
+        _ask = new PendingCommand(
+            line.Id, stationIndex, command, target, check.Reason,
+            stationIndex < 0 ? StationList(line, command) : string.Empty);
+    }
+
+    /// <summary>
+    /// 整线下发时，把会动的工站逐个列出来。
+    /// </summary>
+    /// <remarks>
+    /// 整线启动一次会让好几台设备同时动起来。只说「向 3 个工站下发」是不够的——
+    /// 现场要确认的是<b>哪三台</b>周围有没有人，数字回答不了这个问题。
+    /// </remarks>
+    private static string StationList(MesLine line, MesCommand command)
+    {
+        List<string> go = new();
+        List<string> skip = new();
+
+        foreach (MesStation s in line.Stations)
+        {
+            if (Pick(s.Controls, command).Allowed) go.Add(s.Name);
+            else skip.Add(s.Name);
+        }
+
+        string text = "将动作：" + (go.Count > 0 ? string.Join("、", go) : "（无）");
+
+        return skip.Count > 0 ? text + "  ·  跳过：" + string.Join("、", skip) : text;
     }
 
     /// <summary>确认之后真正下发。</summary>
@@ -943,13 +989,13 @@
                 .ExecuteAsync(lineId, stationIndex, command)
                 .ConfigureAwait(true);
 
-            Say(r.Success, r.Message);
+            Say(r.Level, r.Message);
         }
         catch (Exception ex)
         {
             // 这里兜的是下发路径上没预料到的异常。吞掉的话按钮会一直灰着，
             // 而操作员完全不知道那一帧到底发没发出去
-            Say(false, "下发出错：" + ex.Message);
+            Say(MesOutcomeLevel.Error, "下发出错：" + ex.Message);
         }
         finally
         {
@@ -958,10 +1004,18 @@
     }
 
     /// <summary>把一句结果放到横幅上。</summary>
-    private void Say(bool ok, string message)
+    private void Say(MesOutcomeLevel level, string message)
     {
         _banner = message;
-        _bannerClass = ok ? "status-ok" : "status-err";
+
+        // 类名必须和 base.css 里的对上。此前写的是 status-err，
+        // 而样式表里叫 status-error——失败横幅一直没有变红，只是白字
+        _bannerClass = level switch
+        {
+            MesOutcomeLevel.Ok => "status-ok",
+            MesOutcomeLevel.Partial => "status-warn",
+            _ => "status-error",
+        };
     }
 
     /// <summary>
@@ -974,12 +1028,17 @@
     /// </remarks>
     private static string WhyDisabled(MesLine line)
     {
-        // 连控制器都没选，说这个比说「未绑定点位」更靠近根因
-        if (line.Controller == "未选控制器") return "未选控制器，去配置";
+        // 一个工站都没有，说这个比说「未绑定点位」更靠近根因
+        if (line.Stations.Count == 0) return "还没有工站，去添加";
 
         string r = line.Controls.Start.Reason;
 
-        // 原因本身已经带了「到某某页」，这里只取前半句，
+        // Aggregate 给的是「N 个工站都不能下发。<第一条原因>」，
+        // 这里只留后面那句具体原因——前面的计数在按钮旁边说不清也没用
+        int dot = r.IndexOf('。');
+        if (dot > 0 && dot + 1 < r.Length) r = r[(dot + 1)..];
+
+        // 原因本身带着「到某某页改」的后半句，这里只取前半句，
         // 后半句由这个链接本身表达
         int cut = r.IndexOf('。');
 

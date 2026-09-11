@@ -257,20 +257,22 @@ public sealed class WebLine
     /// <summary>产线名，显示在 MES 页与本页左栏。</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>整线控制器的设备路由 Id。空串表示还没选。</summary>
+    /// <summary>
+    /// 线主控设备的路由 Id。空串表示没有，这是常态。
+    /// </summary>
+    /// <remarks>
+    /// <b>它不参与启停。</b>一条产线由一个个工站控制器组成，整线启动是把启动
+    /// 挨个写给每一台工站，没有凌驾其上的那一台。这里只在现场确实另有一台
+    /// 线主控 PLC 时才填，用途仅限三项：整线状态点位、产线级报警、KPI 取值。
+    /// <para>
+    /// 曾经这里还挂过整线的启动 / 停止 / 复位三个点位。那是把模型建反了：
+    /// 按下整线启动却只有一台设备收到指令，其余工站纹丝不动。
+    /// </para>
+    /// </remarks>
     public string ControllerRouteId { get; set; } = string.Empty;
 
-    /// <summary>整线状态点位（只读）。</summary>
+    /// <summary>整线状态点位（只读），取自线主控。没有线主控时由工站推导。</summary>
     public WebPointRef State { get; set; } = new();
-
-    /// <summary>整线启动点位。</summary>
-    public WebPointRef Start { get; set; } = new();
-
-    /// <summary>整线停止点位。</summary>
-    public WebPointRef Stop { get; set; } = new();
-
-    /// <summary>整线复位点位。</summary>
-    public WebPointRef Reset { get; set; } = new();
 
     /// <summary>整线状态映射，工站默认继承这一份。</summary>
     public WebStateMap StateMap { get; set; } = new();
@@ -310,7 +312,8 @@ public sealed class WebLine
     {
         get
         {
-            int n = 4 - ((State.Bound ? 1 : 0) + (Start.Bound ? 1 : 0) + (Stop.Bound ? 1 : 0) + (Reset.Bound ? 1 : 0));
+            // 整线只剩状态一个点位——启停复位归各工站，见 ControllerRouteId 的说明
+            int n = State.Bound ? 0 : 1;
             foreach (WebStation s in Stations)
                 n += 4 - s.BoundCount;
             return n;

@@ -189,6 +189,84 @@ public class MesControlGuardTests
         StringAssert.Contains(c.Reason, "急停复位");
     }
 
+    // =========================================================================
+    // 整线合成
+    // =========================================================================
+
+    /// <summary>
+    /// 只要还有一台能下发就放行。
+    /// </summary>
+    /// <remarks>
+    /// 这是「连不上的控制器就不管他，要保持整线启动」那条规矩。
+    /// 为了两台掉线的设备把另外八台也拦下，等于让整条线陪着一起停。
+    /// </remarks>
+    [TestMethod]
+    public void Aggregate_OneReadyIsEnough()
+    {
+        MesControlCheck ok = MesControlGuard.Check(Point(), Var(), true);
+        MesControlCheck off = MesControlGuard.Check(Point(), Var(), false);
+
+        MesControlCheck a = MesControlGuard.Aggregate(new[] { off, off, ok, off });
+
+        Assert.IsTrue(a.Allowed);
+    }
+
+    /// <summary>
+    /// 有工站被跳过时，提示里必须说出来。
+    /// </summary>
+    /// <remarks>
+    /// 按钮是亮的、按下去只动了一半，而操作员以为整条线都起来了——
+    /// 那比按钮灰着危险得多。
+    /// </remarks>
+    [TestMethod]
+    public void Aggregate_SaysHowManyWillMoveAndHowManySkip()
+    {
+        MesControlCheck ok = MesControlGuard.Check(Point(), Var(), true);
+        MesControlCheck off = MesControlGuard.Check(Point(), Var(), false);
+
+        MesControlCheck a = MesControlGuard.Aggregate(new[] { ok, ok, off });
+
+        StringAssert.Contains(a.Reason, "2");        // 会下发 2 站
+        StringAssert.Contains(a.Reason, "1 站跳过"); // 跳过 1 站
+        StringAssert.Contains(a.Reason, "不会整条起来");
+    }
+
+    /// <summary>全部就绪时不提跳过，只说一共几站。</summary>
+    [TestMethod]
+    public void Aggregate_AllReady_SaysTotal()
+    {
+        MesControlCheck ok = MesControlGuard.Check(Point(), Var(), true);
+
+        MesControlCheck a = MesControlGuard.Aggregate(new[] { ok, ok, ok });
+
+        Assert.IsTrue(a.Allowed);
+        StringAssert.Contains(a.Reason, "全部 3 站");
+        Assert.DoesNotContain("跳过", a.Reason, "全都能下发时不该提跳过");
+    }
+
+    /// <summary>一台都下发不了时拦下，并带上具体原因。</summary>
+    [TestMethod]
+    public void Aggregate_NoneReady_Blocks()
+    {
+        MesControlCheck off = MesControlGuard.Check(Point(), Var(), false);
+
+        MesControlCheck a = MesControlGuard.Aggregate(new[] { off, off });
+
+        Assert.IsFalse(a.Allowed);
+        StringAssert.Contains(a.Reason, "未连接");
+    }
+
+    /// <summary>一个工站都没有的线，说的是「没有工站」而不是「没绑点位」。</summary>
+    /// <remarks>提示要指向真正该做的下一步：先把设备加进工艺流。</remarks>
+    [TestMethod]
+    public void Aggregate_NoStations_SaysSo()
+    {
+        MesControlCheck a = MesControlGuard.Aggregate(Array.Empty<MesControlCheck>());
+
+        Assert.IsFalse(a.Allowed);
+        StringAssert.Contains(a.Reason, "还没有工站");
+    }
+
     /// <summary>每一条不放行的提示都要说清下一步去哪儿，不能只说「不可用」。</summary>
     [TestMethod]
     public void EveryBlockReason_PointsSomewhere()

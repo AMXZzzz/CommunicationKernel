@@ -188,11 +188,16 @@ public sealed class MesDataSource : IMesDataSource
         return new MesLine(
             line.Id,
             lineName,
-            ctl?.Name ?? "未选控制器",
-            ctl?.Endpoint ?? "—",
+            ctl?.Name ?? string.Empty,
+            ctl?.Endpoint ?? string.Empty,
             state,
             BuildKpi(line, vars, Downtime(line.Id, state)),
-            Controls(line.Start, line.Stop, line.Reset, line.ControllerRouteId, vars),
+            // 整线的三个按钮由各工站合成：这条线就是由一个个控制器组成的，
+            // 没有凌驾其上的那一台。合成规则见 MesControlGuard.Aggregate
+            new MesControls(
+                MesControlGuard.Aggregate(stations.Select(s => s.Controls.Start).ToList()),
+                MesControlGuard.Aggregate(stations.Select(s => s.Controls.Stop).ToList()),
+                MesControlGuard.Aggregate(stations.Select(s => s.Controls.Reset).ToList())),
             stations,
             line.Solo.Select(s => BuildSolo(s, vars)).ToList());
     }

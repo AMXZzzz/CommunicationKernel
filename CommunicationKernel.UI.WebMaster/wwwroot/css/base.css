@@ -2491,6 +2491,16 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     color: var(--text-muted);
 }
 
+/* 整线下发时那串工站名。可能有十几个，必须允许折行——
+   截断的话，被截掉的恰恰是最后几台，而人正要确认的就是「还有谁会动」。 */
+.cmd-dlg .who .v.stations {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.7;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
 /* 这一句是弹窗存在的理由，给它整块的强调底 */
 .cmd-dlg .warn-line {
     margin: 2px 0 0;

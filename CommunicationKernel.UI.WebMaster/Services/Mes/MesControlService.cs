@@ -41,17 +41,39 @@ public enum MesCommand
     Reset,
 }
 
+/// <summary>下发结果的轻重。</summary>
+/// <remarks>
+/// 三档而不是成功/失败两档，是整线扇出逼出来的：
+/// 五个工站里三个下发了、两个连不上，既不是「成功」也不是「失败」。
+/// 归成成功会把两台没启动的设备藏掉；归成失败又会让人以为整条线都没动。
+/// </remarks>
+public enum MesOutcomeLevel
+{
+    /// <summary>该下发的都下发了。</summary>
+    Ok,
+
+    /// <summary>下发了，但有工站被跳过——线没有整条起来。</summary>
+    Partial,
+
+    /// <summary>一站都没能下发，或下发过程中出错。</summary>
+    Error,
+}
+
 /// <summary>一次下发的结果。</summary>
-/// <param name="Success">首帧是否写成功。</param>
+/// <param name="Level">轻重。</param>
 /// <param name="Code">失败代码；成功时为空串。</param>
 /// <param name="Message">面向操作员的一句话。</param>
 /// <remarks>
-/// <see cref="Success"/> 说的是<b>那一帧写进去了</b>，不是「设备已经启动」。
+/// 说的是<b>那一帧写进去了</b>，不是「设备已经启动」。
 /// 设备到底动没动要看状态点位——那是 MesDataSource 下一次快照的事。
 /// 这两件事必须分开：把写成功说成启动成功，会让一台收到指令却没动的设备
 /// 在界面上显示为正常。
 /// </remarks>
-public sealed record MesControlOutcome(bool Success, string Code, string Message);
+public sealed record MesControlOutcome(MesOutcomeLevel Level, string Code, string Message)
+{
+    /// <summary>下发有没有走通。跳过了几站仍算走通——那正是整线下发要的语义。</summary>
+    public bool Success => Level != MesOutcomeLevel.Error;
+}
 
 /// <summary>控制下发契约。</summary>
 public interface IMesControlService
@@ -60,7 +82,7 @@ public interface IMesControlService
     /// 对某条产线或某个工站下发一个动作。
     /// </summary>
     /// <param name="lineId">产线 Id。</param>
-    /// <param name="stationIndex">工站序号；<c>-1</c> 表示整线控制器。</param>
+    /// <param name="stationIndex">工站序号；<c>-1</c> 表示整线（扇出到全部工站）。</param>
     /// <param name="command">动作。</param>
     Task<MesControlOutcome> ExecuteAsync(string lineId, int stationIndex, MesCommand command);
 }
@@ -137,41 +159,177 @@ public sealed class MesControlService : IMesControlService
         if (line is null)
             return Fail("LINE_GONE", "产线已不存在，刷新页面。");
 
-        // 整线用控制器的路由，工站用自己的
-        string routeId;
-        WebPointRef? point;
-        string target;
+        return stationIndex >= 0
+            ? await OneStationAsync(line, stationIndex, command).ConfigureAwait(false)
+            : await WholeLineAsync(line, command).ConfigureAwait(false);
+    }
 
-        if (stationIndex < 0)
-        {
-            routeId = line.ControllerRouteId;
-            point = PointOf(line, command);
-            target = "整线 " + Name(line);
-        }
-        else
-        {
-            if (stationIndex >= line.Stations.Count)
-                return Fail("STATION_GONE", "工站已不存在，刷新页面。");
+    /// <summary>对单个工站下发。</summary>
+    private async Task<MesControlOutcome> OneStationAsync(
+        WebLine line, int stationIndex, MesCommand command)
+    {
+        if (stationIndex >= line.Stations.Count)
+            return Fail("STATION_GONE", "工站已不存在，刷新页面。");
 
-            WebStation st = line.Stations[stationIndex];
-            routeId = st.RouteId;
-            point = PointOf(st, command);
-            target = Name(line) + " · " + DeviceName(st.RouteId);
-        }
+        WebStation st = line.Stations[stationIndex];
+        string target = Name(line) + " · " + DeviceName(st.RouteId);
 
-        WebVariable? v = point is null || !point.Bound ? null : Lookup(point.VariableId);
+        StationTarget t = Resolve(st, command);
 
         // 关口。界面上的灰只是护栏——从渲染到点击之间，路由可能掉线、
         // 变量可能被删、方向可能被改成只读
-        MesControlCheck check = MesControlGuard.Check(point!, v, _session.IsRouteOnline(routeId));
-        if (!check.Allowed)
+        if (!t.Check.Allowed)
         {
-            _log.Warn(Cat, Label(command) + " 被拒绝：" + target + " — " + check.Reason);
-            return Fail("NOT_ALLOWED", check.Reason);
+            _log.Warn(Cat, Label(command) + " 被拒绝：" + target + " — " + t.Check.Reason);
+            return Fail("NOT_ALLOWED", t.Check.Reason);
         }
 
-        // 走到这里 point 与 v 一定非空：Check 已经把两者为空的情况全部拦下
-        return await PulseAsync(point!, v!, command, target).ConfigureAwait(false);
+        return await PulseAsync(t.Point!, t.Variable!, command, target).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 整线下发：挨个写每个工站控制器的对应地址。
+    /// </summary>
+    /// <remarks>
+    /// 一条产线就是由一个个控制器组成的，没有凌驾其上的「整线控制器」。
+    /// 所以整线启动＝把启动写给每一台，而不是写给某一台特殊的。
+    /// <para>
+    /// <b>连不上的直接跳过，不阻塞其余工站。</b>为了两台掉线的设备
+    /// 把另外八台也拦下，等于让整条线陪着一起停——现场要的恰恰相反。
+    /// 但跳过必须说出来：线没有整条起来，这件事操作员必须知道，
+    /// 所以结果是 <see cref="MesOutcomeLevel.Partial"/> 而不是「成功」。
+    /// </para>
+    /// <para>
+    /// 各站<b>并行</b>下发。挨个来的话，每站要等前一站的脉冲走完，
+    /// 十个工站配 300 ms 脉冲，最后一台要等三秒才收到指令——
+    /// 这对启动只是慢，对停止就是三秒的危险。
+    /// 各站是各自独立的路由，并发由通讯层按路由排队，互不影响。
+    /// </para>
+    /// </remarks>
+    private async Task<MesControlOutcome> WholeLineAsync(WebLine line, MesCommand command)
+    {
+        if (line.Stations.Count == 0)
+            return Fail("NO_STATION", "这条线还没有工站。到「产线配置」里添加。");
+
+        List<StationTarget> runnable = new();
+        List<string> skipped = new();
+
+        for (int i = 0; i < line.Stations.Count; i++)
+        {
+            WebStation st = line.Stations[i];
+            StationTarget t = Resolve(st, command);
+
+            if (t.Check.Allowed) runnable.Add(t);
+            else skipped.Add(t.Name + "（" + Short(t.Check.Reason) + "）");
+        }
+
+        if (runnable.Count == 0)
+        {
+            string why = string.Join("、", skipped);
+            _log.Warn(Cat, "整线" + Label(command) + " 被拒绝：" + Name(line) + " — 无可下发工站；" + why);
+
+            return Fail("NONE_RUNNABLE", "没有一个工站能下发" + Label(command) + "：" + why);
+        }
+
+        _log.Info(
+            Cat,
+            "整线" + Label(command) + " 下发：" + Name(line)
+            + " — " + runnable.Count + "/" + line.Stations.Count + " 站"
+            + (skipped.Count > 0 ? "，跳过 " + string.Join("、", skipped) : string.Empty));
+
+        MesControlOutcome[] results = await Task.WhenAll(
+            runnable.Select(t => PulseAsync(t.Point!, t.Variable!, command, Name(line) + " · " + t.Name)))
+            .ConfigureAwait(false);
+
+        return Summarize(line, command, runnable, results, skipped);
+    }
+
+    /// <summary>把逐站结果汇成一句话。</summary>
+    /// <remarks>
+    /// 失败的工站必须<b>逐个点名</b>。只说「2 站失败」的话，
+    /// 操作员得挨个去翻才知道是哪两台——而这两台此刻正停在产线上。
+    /// </remarks>
+    private MesControlOutcome Summarize(
+        WebLine line,
+        MesCommand command,
+        List<StationTarget> runnable,
+        MesControlOutcome[] results,
+        List<string> skipped)
+    {
+        List<string> failed = new();
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (!results[i].Success)
+                failed.Add(runnable[i].Name + "（" + Short(results[i].Message) + "）");
+        }
+
+        int ok = results.Length - failed.Count;
+        string head = "整线" + Label(command) + " ";
+        int total = line.Stations.Count;
+
+        if (failed.Count > 0)
+        {
+            _log.Error(
+                Cat,
+                head + "部分失败：" + Name(line) + " — 成功 " + ok + " 站，失败 " + string.Join("、", failed));
+
+            return new MesControlOutcome(
+                MesOutcomeLevel.Error,
+                "PARTIAL_FAIL",
+                head + "成功 " + ok + " 站，失败 " + failed.Count + " 站：" + string.Join("、", failed));
+        }
+
+        if (skipped.Count > 0)
+        {
+            _log.Warn(
+                Cat,
+                head + "完成：" + Name(line) + " — 已下发 " + ok + "/" + total
+                + " 站，跳过 " + string.Join("、", skipped));
+
+            return new MesControlOutcome(
+                MesOutcomeLevel.Partial,
+                "SKIPPED",
+                head + "已下发 " + ok + " 站；" + skipped.Count + " 站跳过："
+                + string.Join("、", skipped) + "。这条线没有整条起来。");
+        }
+
+        _log.Info(Cat, head + "完成：" + Name(line) + " — 全部 " + ok + " 站");
+
+        return new MesControlOutcome(
+            MesOutcomeLevel.Ok, string.Empty, head + "已下发到全部 " + ok + " 站。");
+    }
+
+    /// <summary>一个工站在本次动作里的下发对象。</summary>
+    /// <param name="Name">工站显示名，用于提示与日志。</param>
+    /// <param name="Point">点位；未绑定时为 null。</param>
+    /// <param name="Variable">点位指向的变量；未绑定或已删除时为 null。</param>
+    /// <param name="Check">这一站此刻能不能下发。</param>
+    private sealed record StationTarget(
+        string Name, WebPointRef? Point, WebVariable? Variable, MesControlCheck Check);
+
+    /// <summary>把一个工站解析成下发对象，并当场过一遍关口。</summary>
+    private StationTarget Resolve(WebStation st, MesCommand command)
+    {
+        WebPointRef? p = PointOf(st, command);
+        WebVariable? v = p is null || !p.Bound ? null : Lookup(p.VariableId);
+        MesControlCheck c = MesControlGuard.Check(p!, v, _session.IsRouteOnline(st.RouteId));
+
+        return new StationTarget(DeviceName(st.RouteId), p, v, c);
+    }
+
+    /// <summary>
+    /// 把一句提示压成短语，用在「某某站（原因）」这种并列里。
+    /// </summary>
+    /// <remarks>
+    /// 原句都带「到某某页改」的后半句，五六站并排列出来会糊成一大段。
+    /// 完整原因在日志里，界面上只留能分辨是哪一类的那半句。
+    /// </remarks>
+    private static string Short(string reason)
+    {
+        int cut = reason.IndexOf('。');
+        string s = cut > 0 ? reason[..cut] : reason;
+
+        return s.Length > 24 ? s[..24] + "…" : s;
     }
 
     /// <summary>
@@ -206,7 +364,7 @@ public sealed class MesControlService : IMesControlService
             if (point.PulseMs <= 0)
             {
                 _log.Info(Cat, Label(command) + " 已写入并保持：" + target);
-                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发。");
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发。");
             }
 
             await Task.Delay(point.PulseMs).ConfigureAwait(false);
@@ -217,7 +375,7 @@ public sealed class MesControlService : IMesControlService
             if (tail.Success)
             {
                 _log.Info(Cat, Label(command) + " 完成：" + target + " — 脉冲已复位");
-                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发。");
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发。");
             }
 
             // 重试一次。收尾失败多半是一次瞬时的通讯抖动，而代价却很重
@@ -225,7 +383,7 @@ public sealed class MesControlService : IMesControlService
             if (retry.Success)
             {
                 _log.Warn(Cat, Label(command) + " 完成：" + target + " — 脉冲复位重试一次才成功");
-                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发（复位重试一次）。");
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发（复位重试一次）。");
             }
 
             // 点位停在 1 了。对上升沿触发的 PLC，这意味着<b>下一次按不会有反应</b>，
@@ -277,14 +435,6 @@ public sealed class MesControlService : IMesControlService
     // 小工具
     // =========================================================================
 
-    /// <summary>整线的某个动作对应哪个点位。</summary>
-    private static WebPointRef? PointOf(WebLine line, MesCommand c) => c switch
-    {
-        MesCommand.Start => line.Start,
-        MesCommand.Stop => line.Stop,
-        MesCommand.Reset => line.Reset,
-        _ => null,
-    };
 
     /// <summary>工站的某个动作对应哪个点位。</summary>
     private static WebPointRef? PointOf(WebStation st, MesCommand c) => c switch
@@ -316,5 +466,5 @@ public sealed class MesControlService : IMesControlService
 
     /// <summary>失败结果的简写。</summary>
     private static MesControlOutcome Fail(string code, string msg) =>
-        new(false, code, msg);
+        new(MesOutcomeLevel.Error, code, msg);
 }
