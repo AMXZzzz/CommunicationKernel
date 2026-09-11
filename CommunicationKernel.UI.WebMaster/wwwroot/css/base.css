@@ -2409,6 +2409,72 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 
 .page-mes .dt-ft { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--border); flex: none; }
 
+
+/* -------------------------------------------------- 暂停徽标 */
+/* 与 .live 同一个位置、同一个尺寸，但不脉动也不用强调色：
+   它表达的是「这里停了」，不该比运行中的状态更抢眼。
+   用琥珀而不是灰——灰会被读成「没启用」，而这是一个需要被注意到的状态。 */
+.page-mes .paused {
+    flex: none;
+    padding: 2px 9px;
+    border: 1px solid rgba(245, 158, 11, .5);
+    border-radius: 999px;
+    background: rgba(245, 158, 11, .12);
+    color: var(--warning-ink);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    white-space: nowrap;
+}
+
+/* ============================================================================
+   下发确认弹窗
+   ----------------------------------------------------------------------------
+   只有「启动」和「复位」会走到这里。整个弹窗的职责是让人在按下去之前，
+   看清三件事：对谁、写什么、会发生什么物理动作。
+   ============================================================================ */
+.add-form.cmd-dlg { width: 420px; max-width: 100%; }
+
+/* 标题按动作着色：启动是绿的，复位是琥珀的。
+   两个弹窗长得一样时，连点两下很容易在第二个上按下不该按的那个 */
+.cmd-dlg .form-hd h3.go { color: var(--success-ink); }
+.cmd-dlg .form-hd h3.warn { color: var(--warning-ink); }
+
+.cmd-dlg .cmd-bd { display: grid; gap: 10px; }
+.cmd-dlg .who {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+    font-size: 13px;
+}
+.cmd-dlg .who .k { color: var(--text-dim); font-size: 12px; }
+.cmd-dlg .who .v { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+
+/* 「将执行」那一行用等宽：里面是变量名、地址和数值，
+   等宽排出来一眼能对上变量页里看到的那一行 */
+.cmd-dlg .who .v.mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+/* 这一句是弹窗存在的理由，给它整块的强调底 */
+.cmd-dlg .warn-line {
+    margin: 2px 0 0;
+    padding: 9px 11px;
+    border: 1px solid rgba(245, 158, 11, .4);
+    border-left-width: 3px;
+    border-radius: var(--radius);
+    background: rgba(245, 158, 11, .1);
+    color: var(--warning-ink);
+    font-size: 12.5px;
+    line-height: 1.65;
+}
+.cmd-dlg .warn-line b { color: var(--text); }
+
+.cmd-dlg .cmd-ft { align-items: center; justify-content: flex-end; }
 /* -------------------------------------------------- 卡上的编辑角标 */
 /* 常态很淡，悬停整张卡才显出来：四张卡各挂一个亮按钮的话，
    这一区会比它上面的工艺流还抢眼，而它只是监视用的。 */

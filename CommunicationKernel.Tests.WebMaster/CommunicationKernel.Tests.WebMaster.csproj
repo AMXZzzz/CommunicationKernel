@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ========================================================================
+       文件: CommunicationKernel.Tests.WebMaster.csproj
+       层级: 测试 — 上位机 Web 端
+
+       为什么与 CommunicationKernel.Tests 分开：
+         WebMaster 是 net8.0-windows（托盘要 WinForms）。把它挂到主测试工程上，
+         整套测试就都变成 Windows 专用了——而 Core 与插件那部分本来能在
+         现场的 Linux / 树莓派上跑，那份能力不该为了几个界面层的用例丢掉。
+
+       本工程只测<b>不碰界面、不碰磁盘</b>的那部分逻辑。
+       目前是 MesControlGuard：决定「这个按钮能不能按」的那道关口。
+       ======================================================================== -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CommunicationKernel.UI.WebMaster\CommunicationKernel.UI.WebMaster.csproj" />
+  </ItemGroup>
+
+</Project>

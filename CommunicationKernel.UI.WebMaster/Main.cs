@@ -194,6 +194,12 @@ try {
     // 页面认的是 IMesDataSource，不认具体实现。
     builder.Services.AddSingleton<IMesDataSource, MesDataSource>();
 
+    // MES 的控制下发。与上面那个刻意分开：数据源只算不写，本服务只写不算。
+    // 监控页每秒要取好几次快照，把写入混进那条路径上，
+    // 任何一次误触发都会变成一串误触发。单例是必须的——
+    // 它内部用一张表挡住同一点位上的脉冲重叠，每个电路一份就挡不住了。
+    builder.Services.AddSingleton<IMesControlService, MesControlService>();
+
     // 本进程带上 Hosting.App：同一份组合根，gRPC 对外，UI 经 HostingClient 走回环。
     HostingComposition.AddServices(builder.Services, builder.Configuration);
     string localGrpc = "http://127.0.0.1:" + grpcPort;

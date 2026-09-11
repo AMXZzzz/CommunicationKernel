@@ -1,0 +1,320 @@
+// -----------------------------------------------------------------------------
+// 文件: Services/Mes/MesControlService.cs
+// 层级: UI 层 — MES 监控的控制下发
+// 作用: 把监控页上的「启动 / 停止 / 复位」变成对 PLC 的一次写入。
+//
+// 与 MesDataSource 的分工：
+//   那一个只算不写，本类只写不算。分开不是为了好看——监控页每秒要取好几次快照，
+//   把写入混进那条路径上，任何一次误触发都会变成一串误触发。
+//
+// 下发链路：
+//   Index.razor → 本类 → IWebVariableService → IHostingClient → Hosting.App → 协议插件
+//   本类不认识任何协议，只给出「哪条变量、写什么」，编码与字节序是下游的事。
+//
+// 这是整个工程里<b>唯一</b>会让设备动起来的地方，因此：
+//   · 每一次尝试都写日志，成功与失败都写——现场追「刚才谁按的」只能靠这个
+//   · 下发之前再挡一次（见 MesControlGuard），不信任界面上的灰
+//   · 同一个点位不允许两次下发重叠
+//   · 脉冲的收尾<b>不跟随</b>调用方的取消令牌
+// -----------------------------------------------------------------------------
+
+using System.Collections.Concurrent;
+
+using CommunicationKernel.Hosting.Sdk;
+
+namespace CommunicationKernel.UI.WebMaster.Services;
+
+/// <summary>监控页能下发的三个动作。</summary>
+/// <remarks>
+/// 只有这三个。状态点位是只读的，不在此列；
+/// 「开始监控 / 停止监控」是页面自己的事，不写设备。
+/// </remarks>
+public enum MesCommand
+{
+    /// <summary>启动。</summary>
+    Start,
+
+    /// <summary>停止。</summary>
+    Stop,
+
+    /// <summary>复位。</summary>
+    Reset,
+}
+
+/// <summary>一次下发的结果。</summary>
+/// <param name="Success">首帧是否写成功。</param>
+/// <param name="Code">失败代码；成功时为空串。</param>
+/// <param name="Message">面向操作员的一句话。</param>
+/// <remarks>
+/// <see cref="Success"/> 说的是<b>那一帧写进去了</b>，不是「设备已经启动」。
+/// 设备到底动没动要看状态点位——那是 MesDataSource 下一次快照的事。
+/// 这两件事必须分开：把写成功说成启动成功，会让一台收到指令却没动的设备
+/// 在界面上显示为正常。
+/// </remarks>
+public sealed record MesControlOutcome(bool Success, string Code, string Message);
+
+/// <summary>控制下发契约。</summary>
+public interface IMesControlService
+{
+    /// <summary>
+    /// 对某条产线或某个工站下发一个动作。
+    /// </summary>
+    /// <param name="lineId">产线 Id。</param>
+    /// <param name="stationIndex">工站序号；<c>-1</c> 表示整线控制器。</param>
+    /// <param name="command">动作。</param>
+    Task<MesControlOutcome> ExecuteAsync(string lineId, int stationIndex, MesCommand command);
+}
+
+/// <summary>控制下发实现。单例。</summary>
+public sealed class MesControlService : IMesControlService
+{
+    /// <summary>产线编排，点位配置的来源。</summary>
+    private readonly WebLineStore _lines;
+
+    /// <summary>变量表，点位指向的变量定义。</summary>
+    private readonly WebVariableStore _vars;
+
+    /// <summary>设备配置，用于日志里写清是哪台。</summary>
+    private readonly WebDeviceStore _devices;
+
+    /// <summary>会话，提供路由在线状态。</summary>
+    private readonly EngineSession _session;
+
+    /// <summary>底层写入。编码与字节序都在它里面。</summary>
+    private readonly IWebVariableService _io;
+
+    /// <summary>应用日志。控制动作的审计就靠它。</summary>
+    private readonly AppLogStore _log;
+
+    /// <summary>
+    /// 正在下发中的点位（按变量 Id）。
+    /// </summary>
+    /// <remarks>
+    /// 防的是脉冲重叠：连点两下启动，第二帧的「写 1」可能落在第一帧的「写 0」之后，
+    /// 于是点位被永久置 1，下一次上升沿再也来不了。
+    /// <para>
+    /// 重叠时<b>直接拒绝</b>而不是排队。排队意味着操作员放弃之后，
+    /// 那一帧还会在某个时刻自己发出去——控制指令绝不能有这种延迟生效。
+    /// </para>
+    /// 用 Id 而不是点位对象：整线的启动和某个工站的启动可能指向同一条变量。
+    /// </remarks>
+    private readonly ConcurrentDictionary<string, byte> _inFlight = new(StringComparer.Ordinal);
+
+    /// <summary>日志分类名。</summary>
+    private const string Cat = "MES控制";
+
+    /// <param name="lines">产线编排。</param>
+    /// <param name="vars">变量表。</param>
+    /// <param name="devices">设备配置。</param>
+    /// <param name="session">会话。</param>
+    /// <param name="io">底层写入。</param>
+    /// <param name="log">应用日志。</param>
+    public MesControlService(
+        WebLineStore lines,
+        WebVariableStore vars,
+        WebDeviceStore devices,
+        EngineSession session,
+        IWebVariableService io,
+        AppLogStore log)
+    {
+        _lines = lines;
+        _vars = vars;
+        _devices = devices;
+        _session = session;
+        _io = io;
+        _log = log;
+    }
+
+    // =========================================================================
+    // 下发
+    // =========================================================================
+
+    /// <inheritdoc />
+    public async Task<MesControlOutcome> ExecuteAsync(
+        string lineId, int stationIndex, MesCommand command)
+    {
+        WebLine? line = _lines.Get(lineId);
+        if (line is null)
+            return Fail("LINE_GONE", "产线已不存在，刷新页面。");
+
+        // 整线用控制器的路由，工站用自己的
+        string routeId;
+        WebPointRef? point;
+        string target;
+
+        if (stationIndex < 0)
+        {
+            routeId = line.ControllerRouteId;
+            point = PointOf(line, command);
+            target = "整线 " + Name(line);
+        }
+        else
+        {
+            if (stationIndex >= line.Stations.Count)
+                return Fail("STATION_GONE", "工站已不存在，刷新页面。");
+
+            WebStation st = line.Stations[stationIndex];
+            routeId = st.RouteId;
+            point = PointOf(st, command);
+            target = Name(line) + " · " + DeviceName(st.RouteId);
+        }
+
+        WebVariable? v = point is null || !point.Bound ? null : Lookup(point.VariableId);
+
+        // 关口。界面上的灰只是护栏——从渲染到点击之间，路由可能掉线、
+        // 变量可能被删、方向可能被改成只读
+        MesControlCheck check = MesControlGuard.Check(point!, v, _session.IsRouteOnline(routeId));
+        if (!check.Allowed)
+        {
+            _log.Warn(Cat, Label(command) + " 被拒绝：" + target + " — " + check.Reason);
+            return Fail("NOT_ALLOWED", check.Reason);
+        }
+
+        // 走到这里 point 与 v 一定非空：Check 已经把两者为空的情况全部拦下
+        return await PulseAsync(point!, v!, command, target).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 写一帧，必要时在脉冲时长之后把它复位。
+    /// </summary>
+    /// <remarks>
+    /// 首帧失败就到此为止，不再写 0——设备根本没收到 1，
+    /// 再补一个 0 只是多打扰一次，还会在日志里留下一条看不懂的写入。
+    /// </remarks>
+    private async Task<MesControlOutcome> PulseAsync(
+        WebPointRef point, WebVariable v, MesCommand command, string target)
+    {
+        // 占位。同一条变量上已有一次下发在途时直接退，理由见 _inFlight
+        if (!_inFlight.TryAdd(v.Id, 0))
+        {
+            _log.Warn(Cat, Label(command) + " 被拒绝：" + target + " — 上一次下发还没走完");
+            return Fail("BUSY", "上一次下发还没走完，稍候再按。");
+        }
+
+        try
+        {
+            _log.Info(Cat, Label(command) + " 下发：" + target + " — " + MesControlGuard.Describe(point, v));
+
+            HostingOperationResult first = await WriteAsync(v, point.WriteValue).ConfigureAwait(false);
+            if (!first.Success)
+            {
+                _log.Error(Cat, Label(command) + " 失败：" + target + " — " + first.ErrorCode + " " + first.ErrorMessage);
+                return Fail(first.ErrorCode, "下发失败：" + first.ErrorMessage);
+            }
+
+            // 不脉冲：写进去就保持。多用于「模式字」这类需要留着的点位
+            if (point.PulseMs <= 0)
+            {
+                _log.Info(Cat, Label(command) + " 已写入并保持：" + target);
+                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发。");
+            }
+
+            await Task.Delay(point.PulseMs).ConfigureAwait(false);
+
+            // 收尾必须发生。这里<b>不接</b>调用方的取消令牌：
+            // 浏览器在脉冲中途关掉、Blazor 电路断开，都不能成为点位停在 1 的理由
+            HostingOperationResult tail = await WriteAsync(v, "0").ConfigureAwait(false);
+            if (tail.Success)
+            {
+                _log.Info(Cat, Label(command) + " 完成：" + target + " — 脉冲已复位");
+                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发。");
+            }
+
+            // 重试一次。收尾失败多半是一次瞬时的通讯抖动，而代价却很重
+            HostingOperationResult retry = await WriteAsync(v, "0").ConfigureAwait(false);
+            if (retry.Success)
+            {
+                _log.Warn(Cat, Label(command) + " 完成：" + target + " — 脉冲复位重试一次才成功");
+                return new MesControlOutcome(true, string.Empty, Label(command) + " 已下发（复位重试一次）。");
+            }
+
+            // 点位停在 1 了。对上升沿触发的 PLC，这意味着<b>下一次按不会有反应</b>，
+            // 而界面上什么都看不出来。必须说出来，并且说清该去哪儿手动清
+            _log.Error(
+                Cat,
+                Label(command) + " 脉冲未复位：" + target + " — " + v.Name + " 仍为 " + point.WriteValue
+                + "，" + retry.ErrorCode + " " + retry.ErrorMessage
+                + "。上升沿触发的设备在此点位清零前不会再响应。");
+
+            return Fail(
+                "PULSE_STUCK",
+                Label(command) + " 已发出，但脉冲没能复位——" + v.Name + " 仍停在 "
+                + point.WriteValue + "。到「变量配置」手动写 0，否则下一次按可能没有反应。");
+        }
+        finally
+        {
+            _inFlight.TryRemove(v.Id, out _);
+        }
+    }
+
+    /// <summary>
+    /// 按给定的值写一条变量。
+    /// </summary>
+    /// <remarks>
+    /// 传的是<b>副本</b>而不是变量表里那个对象：<c>WebVariableStore.GetAll</c> 交出的是
+    /// 内部实例，直接改它的 <c>WriteText</c> 会把操作员正在变量页输入框里打的字冲掉，
+    /// 而且两次并发下发会互相覆盖对方的值。
+    /// <para>
+    /// 小数位照旧参与换算——这条变量的 Decimals 是变量自己的属性，
+    /// 在这里绕过它，同一条点位手动写和按钮写就会得出两个不同的结果。
+    /// </para>
+    /// </remarks>
+    private Task<HostingOperationResult> WriteAsync(WebVariable v, string value) =>
+        _io.WriteAsync(new WebVariable
+        {
+            Id = v.Id,
+            Name = v.Name,
+            RouteId = v.RouteId,
+            Address = v.Address,
+            DataType = v.DataType,
+            Length = v.Length,
+            Decimals = v.Decimals,
+            Access = v.Access,
+            WriteText = value,
+        });
+
+    // =========================================================================
+    // 小工具
+    // =========================================================================
+
+    /// <summary>整线的某个动作对应哪个点位。</summary>
+    private static WebPointRef? PointOf(WebLine line, MesCommand c) => c switch
+    {
+        MesCommand.Start => line.Start,
+        MesCommand.Stop => line.Stop,
+        MesCommand.Reset => line.Reset,
+        _ => null,
+    };
+
+    /// <summary>工站的某个动作对应哪个点位。</summary>
+    private static WebPointRef? PointOf(WebStation st, MesCommand c) => c switch
+    {
+        MesCommand.Start => st.Start,
+        MesCommand.Stop => st.Stop,
+        MesCommand.Reset => st.Reset,
+        _ => null,
+    };
+
+    /// <summary>动作的中文名，日志与提示共用一份。</summary>
+    public static string Label(MesCommand c) => c switch
+    {
+        MesCommand.Start => "启动",
+        MesCommand.Stop => "停止",
+        MesCommand.Reset => "复位",
+        _ => c.ToString(),
+    };
+
+    /// <summary>按 Id 找变量。</summary>
+    private WebVariable? Lookup(string id) =>
+        _vars.GetAll().FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+
+    /// <summary>设备显示名，用于日志。</summary>
+    private string DeviceName(string routeId) => _devices.Get(routeId)?.Name ?? routeId;
+
+    /// <summary>产线显示名。</summary>
+    private static string Name(WebLine l) => l.Name.Length > 0 ? l.Name : l.Id;
+
+    /// <summary>失败结果的简写。</summary>
+    private static MesControlOutcome Fail(string code, string msg) =>
+        new(false, code, msg);
+}

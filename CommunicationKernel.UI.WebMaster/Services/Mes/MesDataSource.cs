@@ -49,6 +49,15 @@ public sealed class MesDataSource : IMesDataSource
     private readonly Dictionary<string, ActiveAlarm> _active = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// 各产线「上一次看见它 RUN」之后过去了多久的起点，按产线 Id 索引。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="_active"/> 同样是跨快照的状态，理由也一样：
+    /// 每帧现算的话，停机时长每次刷新都会归零。判定规则见 <see cref="Downtime"/>。
+    /// </remarks>
+    private readonly Dictionary<string, DateTime> _downSince = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// 陈旧判据的下限（秒）。
     /// </summary>
     /// <remarks>
@@ -149,7 +158,7 @@ public sealed class MesDataSource : IMesDataSource
         DeviceView? ctl = DeviceOf(line.ControllerRouteId);
 
         // 产线级报警挂在控制器上
-        CollectAlarms(line.Alarms, vars, lineName, ctl?.Name ?? "整线", ctl, alarms);
+        CollectAlarms(line.Alarms, vars, line.Id, lineName, -1, ctl?.Name ?? "整线", ctl, alarms);
 
         List<MesStation> stations = new(line.Stations.Count);
         for (int i = 0; i < line.Stations.Count; i++)
@@ -159,27 +168,49 @@ public sealed class MesDataSource : IMesDataSource
             string stName = dev?.Name ?? st.RouteId;
 
             int before = alarms.Count;
-            CollectAlarms(st.Alarms, vars, lineName, stName, dev, alarms, st.RelatedVariableIds);
+            CollectAlarms(st.Alarms, vars, line.Id, lineName, i, stName, dev, alarms, st.RelatedVariableIds);
             int mine = alarms.Count - before;
 
             stations.Add(new MesStation(
                 Id: line.Id + ":" + i,
+                Index: i,
                 Name: stName,
                 Model: dev is null ? "设备已删除" : dev.ProtocolId,
                 State: StationState(st, line, vars),
                 SubText: SubText(st, vars),
+                Controls: Controls(st.Start, st.Stop, st.Reset, st.RouteId, vars),
                 AlarmCount: mine));
         }
+
+        MesState state = LineState(line, stations, vars);
 
         return new MesLine(
             line.Id,
             lineName,
             ctl?.Name ?? "未选控制器",
             ctl?.Endpoint ?? "—",
-            LineState(line, stations, vars),
-            BuildKpi(line, vars),
+            state,
+            BuildKpi(line, vars, Downtime(line.Id, state)),
+            Controls(line.Start, line.Stop, line.Reset, line.ControllerRouteId, vars),
             stations,
             line.Solo.Select(s => BuildSolo(s, vars)).ToList());
+    }
+
+    /// <summary>算出三个控制按钮此刻的可用性。</summary>
+    /// <remarks>
+    /// 规则本身在 <see cref="MesControlGuard"/> 里，本类只负责把点位和变量找齐。
+    /// 下发时还会再判一次——按钮的灰挡不住已经打开着的页面。
+    /// </remarks>
+    private MesControls Controls(
+        WebPointRef start, WebPointRef stop, WebPointRef reset,
+        string routeId, Dictionary<string, WebVariable> vars)
+    {
+        bool online = _session.IsRouteOnline(routeId);
+
+        return new MesControls(
+            MesControlGuard.Check(start, Lookup(start.VariableId, vars), online),
+            MesControlGuard.Check(stop, Lookup(stop.VariableId, vars), online),
+            MesControlGuard.Check(reset, Lookup(reset.VariableId, vars), online));
     }
 
     /// <summary>
@@ -277,14 +308,55 @@ public sealed class MesDataSource : IMesDataSource
     // KPI 与离散设备
     // =========================================================================
 
-    /// <summary>取四项 KPI。</summary>
-    private MesKpi BuildKpi(WebLine line, Dictionary<string, WebVariable> vars) => new(
+    /// <summary>取四项 KPI 与停机时长。</summary>
+    private MesKpi BuildKpi(WebLine line, Dictionary<string, WebVariable> vars, string downtime) => new(
         Kpi(line.Output, vars),
         Kpi(line.Target, vars),
         Kpi(line.Yield, vars),
         Kpi(line.Cycle, vars),
-        // 停机时长要靠状态变迁累计，本版还没有那份历史，先如实留空
-        "—");
+        downtime);
+
+    /// <summary>
+    /// 这条线距上次确认在运行有多久。
+    /// </summary>
+    /// <remarks>
+    /// 说的是<b>「上一次看见它 RUN 是多久以前」</b>，不是 OEE 意义上的班次停机累计——
+    /// 后者要有班次边界，而这份配置里没有班次这个概念。写成累计值会让人拿它去算稼动率，
+    /// 那个数会是错的。
+    /// <para>
+    /// 只从<b>观察到的</b> RUN → 非 RUN 变迁开始计时。程序刚起来就看见一条停着的线时，
+    /// 这里给短横而不是从启动时刻算起：那个数看着像「已停机 30 分钟」，
+    /// 实际只是本程序开了 30 分钟，是彻头彻尾的误导。
+    /// </para>
+    /// OFFLINE 同样计入——读不到就是没确认在跑。这一点对现场是有用的：
+    /// 「这条线我已经十分钟没看见它动了」正是要抓的那件事。
+    /// </remarks>
+    private string Downtime(string lineId, MesState state)
+    {
+        lock (_lock)
+        {
+            if (state == MesState.Run)
+            {
+                // 在跑就清掉。下次停下来是新的一段，不接着上一段算
+                _downSince.Remove(lineId);
+                return "—";
+            }
+
+            // 没有起点说明本进程还没见过这条线从 RUN 掉下来。
+            // 现在开始盯着，但这一刻还不能报数——报了就是编的
+            if (!_downSince.TryGetValue(lineId, out DateTime since))
+            {
+                _downSince[lineId] = DateTime.Now;
+                return "—";
+            }
+
+            TimeSpan d = DateTime.Now - since;
+
+            // 刚记下起点的头几秒不显示：跨过一次快照就跳出 00:00:01 来，
+            // 看着像刚刚停机，而实际可能已经停了一上午
+            return d.TotalSeconds < 1 ? "—" : Duration(d);
+        }
+    }
 
     /// <summary>一项 KPI 的显示文本。</summary>
     /// <remarks>
@@ -352,7 +424,9 @@ public sealed class MesDataSource : IMesDataSource
     private void CollectAlarms(
         List<WebAlarmRule> rules,
         Dictionary<string, WebVariable> vars,
+        string lineId,
         string lineName,
+        int stationIndex,
         string stationName,
         DeviceView? dev,
         List<MesAlarm> into,
@@ -388,7 +462,9 @@ public sealed class MesDataSource : IMesDataSource
                 r.Id,
                 r.Title.Length > 0 ? r.Title : stationName + " " + AlarmOpInfo.Text(r.Op, r.Operand),
                 r.Critical ? MesSeverity.Critical : MesSeverity.Warning,
+                lineId,
                 lineName,
+                stationIndex,
                 stationName,
                 state.RaisedAt.ToString("HH:mm:ss"),
                 Duration(dur),

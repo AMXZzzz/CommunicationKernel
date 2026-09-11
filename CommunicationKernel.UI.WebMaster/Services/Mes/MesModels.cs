@@ -105,19 +105,47 @@ public sealed record MesKpi(
     string CycleText,
     string DowntimeText);
 
+/// <summary>
+/// 启动 / 停止 / 复位三个按钮此刻的可用性与提示。
+/// </summary>
+/// <param name="Start">启动按钮。</param>
+/// <param name="Stop">停止按钮。</param>
+/// <param name="Reset">复位按钮。</param>
+/// <remarks>
+/// 随快照一起算好交给页面，页面不去查点位配置——它只认 <see cref="MesSnapshot"/>，
+/// 这条边界一破，监控页就得同时认识产线编排、变量表和路由表三份数据。
+/// <para>
+/// 这里的可用性只是<b>界面护栏</b>。真正的关口在下发之前再判一次，
+/// 见 <c>MesControlGuard</c>：从这一帧渲染到操作员点下去之间，
+/// 设备可能已经掉线了。
+/// </para>
+/// </remarks>
+public sealed record MesControls(
+    MesControlCheck Start,
+    MesControlCheck Stop,
+    MesControlCheck Reset)
+{
+    /// <summary>三个都不可用——整组按钮可以整体置灰。</summary>
+    public bool None => !Start.Allowed && !Stop.Allowed && !Reset.Allowed;
+}
+
 /// <summary>工艺流上的一个工站。</summary>
 /// <param name="Id">工站标识，用于 @key 与报警关联。</param>
+/// <param name="Index">在本线工艺流里的序号，下发控制时用它定位。</param>
 /// <param name="Name">工站名，例如「回流焊」。</param>
 /// <param name="Model">设备型号或路由标识，显示在名字下方一行。</param>
 /// <param name="State">当前状态。</param>
 /// <param name="SubText">主显值，例如产量、温度、良率。空串时该行留空占位。</param>
+/// <param name="Controls">三个控制按钮的可用性。</param>
 /// <param name="AlarmCount">该站未确认的报警条数，0 表示不显示角标。</param>
 public sealed record MesStation(
     string Id,
+    int Index,
     string Name,
     string Model,
     MesState State,
     string SubText,
+    MesControls Controls,
     int AlarmCount = 0);
 
 /// <summary>离散设备卡上的一个读数。</summary>
@@ -157,7 +185,9 @@ public sealed record MesTimelineItem(string Time, string Text);
 /// <param name="Id">报警标识。</param>
 /// <param name="Title">标题，操作员一眼要看懂的那句话。</param>
 /// <param name="Severity">严重度。</param>
+/// <param name="LineId">所属产线 Id，详情弹窗里「复位该设备」要用它定位。</param>
 /// <param name="LineName">所属产线名。</param>
+/// <param name="StationIndex">触发设备在工艺流里的序号；<c>-1</c> 表示产线级报警。</param>
 /// <param name="StationName">触发设备名。</param>
 /// <param name="RaisedAt">发生时刻，形如 <c>02:42:10</c>。</param>
 /// <param name="DurationText">已持续时长，形如 <c>00:08:25</c>。</param>
@@ -177,7 +207,9 @@ public sealed record MesAlarm(
     string Id,
     string Title,
     MesSeverity Severity,
+    string LineId,
     string LineName,
+    int StationIndex,
     string StationName,
     string RaisedAt,
     string DurationText,
@@ -226,6 +258,7 @@ public sealed record MesLine(
     string ControllerEndpoint,
     MesState State,
     MesKpi Kpi,
+    MesControls Controls,
     IReadOnlyList<MesStation> Stations,
     IReadOnlyList<MesSoloDevice> Solo);
 

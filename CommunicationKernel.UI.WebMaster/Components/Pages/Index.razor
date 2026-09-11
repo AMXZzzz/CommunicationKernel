@@ -7,13 +7,18 @@
    对着变量表里的实时读值算成快照。页面不认识设备表也不认识变量表，
    只认 MesSnapshot 这个形状。
 
-   本页<b>只读</b>：状态、产量、报警都是算出来的，不发任何 I/O。
-   启停复位那几个按钮要往 PLC 写，另作一处处理，不在本文件的职责里。
+   显示是<b>只读</b>的：状态、产量、报警都是算出来的，本文件不发任何读 I/O。
+   写 PLC 只有一条路——启停复位交给 IMesControlService，本文件只负责
+   「问清楚再按」和「把结果说出来」。
+
+   这是整个工程里唯一会让设备动起来的页面。改这里的按钮之前先看
+   MesControlGuard 与 MesControlService 的文件头。
    ----------------------------------------------------------------------------- *@
 
 @page "/"
 @inject EngineSession Session
 @inject IMesDataSource Mes
+@inject IMesControlService Control
 @* 下面三个只给「离散设备」弹窗用——那一处要改产线编排，得直接写 web-lines.json。
    页面本身的显示一律走 Mes，不从这三个里取数。 *@
 @inject WebLineStore Lines
@@ -34,13 +39,12 @@
     <div class="toolbar">
         <h2 class="page-title">MES 监控</h2>
 
-        @* 启停控制会往 PLC 写值，在点位绑定做完之前一律禁用。
-           保留按钮而不是隐藏：它们是这个页面最终形态的一部分，
-           先占住位置，也让人看得出还差哪一块。 *@
-        <button class="btn primary" type="button" disabled
-                title="需要先在「配置产线」里绑定整线启停点位">开始监控</button>
-        <button class="btn ghost" type="button" disabled
-                title="需要先在「配置产线」里绑定整线启停点位">停止</button>
+        @* 这两个管的是<b>本页的刷新</b>，不碰设备——要启停产线用下面产线头部那三个。
+           留着它的用处是排查：读数一直在跳时，先冻住屏幕才看得清刚才那一眼。 *@
+        <button class="btn primary" type="button" disabled="@_live"
+                title="恢复实时刷新" @onclick="() => SetLive(true)">开始监控</button>
+        <button class="btn ghost" type="button" disabled="@(!_live)"
+                title="冻结本页显示。后台轮询照常，设备不受影响" @onclick="() => SetLive(false)">停止</button>
         <a class="btn ghost" href="/lines">配置产线</a>
 
         <span class="spacer"></span>
@@ -54,12 +58,22 @@
             @(snap.ActiveAlarmCount > 0 ? "! 活动报警 " + snap.ActiveAlarmCount : "报警记录 " + snap.Alarms.Count)
         </button>
 
-        @if (Session.Online) {
+        @* 暂停时必须显著标出来。一屏冻住的读数，和实时的长得一模一样——
+           不标的话，操作员会拿着十分钟前的状态去下判断 *@
+        @if (!_live) {
+            <span class="paused" title="显示已冻结，后台轮询照常">⏸ 已暂停</span>
+        } else if (Session.Online) {
             @* 脉冲徽标只在真的连着 Host 时出现——离线还闪「实时」是假信号 *@
             <span class="live">实时</span>
         }
         <span class="meta">周期 <b>@snap.PollText</b> · 上次 <b>@snap.LastUpdate</b></span>
     </div>
+
+    @* 下发结果。放在工具栏之下、主体之上：产线区会滚动，
+       横幅跟着滚走的话，滚两下就看不见刚才那次下发成没成 *@
+    @if (_banner.Length > 0) {
+        <div class="status-msg banner-strip @_bannerClass">@_banner</div>
+    }
 
     <div class="page-body">
 
@@ -98,12 +112,21 @@
                     <span class="ctl">控制器 <b>@line.Controller</b> · @line.ControllerEndpoint</span>
                     <span class="state @MesDisplay.Css(line.State)">@MesDisplay.Code(line.State)</span>
 
-                    @* 整线启停同样禁用。这三个按钮一旦生效就是直接往 PLC 写，
-                       在没有明确绑定之前让它们可点，等于给误操作开了个口子。 *@
+                    @* 这三个按钮按下去 PLC 真的会动。启动与复位走确认弹窗，停止不走——
+                       挡住让设备动起来的那两个，绝不给「停」加一道门。 *@
                     <div class="line-ops">
-                        <button class="btn ok" type="button" disabled title="未绑定启动点位">▶ 启动</button>
-                        <button class="btn stop" type="button" disabled title="未绑定停止点位">■ 停止</button>
-                        <button class="btn reset" type="button" disabled title="未绑定复位点位">↺ 复位</button>
+                        <button class="btn ok" type="button"
+                                disabled="@(_busy || !line.Controls.Start.Allowed)"
+                                title="@line.Controls.Start.Reason"
+                                @onclick="() => Ask(line, -1, MesCommand.Start)">▶ 启动</button>
+                        <button class="btn stop" type="button"
+                                disabled="@(_busy || !line.Controls.Stop.Allowed)"
+                                title="@line.Controls.Stop.Reason"
+                                @onclick="() => Run(line.Id, -1, MesCommand.Stop)">■ 停止</button>
+                        <button class="btn reset" type="button"
+                                disabled="@(_busy || !line.Controls.Reset.Allowed)"
+                                title="@line.Controls.Reset.Reason"
+                                @onclick="() => Ask(line, -1, MesCommand.Reset)">↺ 复位</button>
                     </div>
 
                     @if (lineAlarms > 0) {
@@ -141,9 +164,18 @@
                                同一排卡片会高低不齐，工艺流看起来像断了 *@
                             <div class="sub">@(st.SubText.Length > 0 ? st.SubText : "—")</div>
                             <div class="ops">
-                                <button class="btn-sm ok" type="button" disabled title="未绑定启动点位">启</button>
-                                <button class="btn-sm stop" type="button" disabled title="未绑定停止点位">停</button>
-                                <button class="btn-sm reset" type="button" disabled title="未绑定复位点位">复</button>
+                                <button class="btn-sm ok" type="button"
+                                        disabled="@(_busy || !st.Controls.Start.Allowed)"
+                                        title="@st.Controls.Start.Reason"
+                                        @onclick="() => Ask(line, st.Index, MesCommand.Start)">启</button>
+                                <button class="btn-sm stop" type="button"
+                                        disabled="@(_busy || !st.Controls.Stop.Allowed)"
+                                        title="@st.Controls.Stop.Reason"
+                                        @onclick="() => Run(line.Id, st.Index, MesCommand.Stop)">停</button>
+                                <button class="btn-sm reset" type="button"
+                                        disabled="@(_busy || !st.Controls.Reset.Allowed)"
+                                        title="@st.Controls.Reset.Reason"
+                                        @onclick="() => Ask(line, st.Index, MesCommand.Reset)">复</button>
                             </div>
                         </div>
                     }
@@ -260,7 +292,16 @@
                 </span>
                 <button class="btn ghost" type="button" disabled="@(snap.ActiveAlarmCount == 0)"
                         @onclick="AckAll">全部确认</button>
-                <button class="btn primary" type="button" disabled title="未绑定复位点位">↻ 整线复位</button>
+                @* 抽屉是跨产线的，所以这个按钮只在报警全都出自同一条线时才放行。
+                   多条线同时有报警时不猜——各自到那条线的头部去复位。 *@
+                @{
+                    MesLine? only = SingleAlarmLine(snap);
+                    MesControlCheck reset = only?.Controls.Reset ?? new MesControlCheck(false, "没有活动报警。");
+                    bool canReset = only is not null && reset.Allowed && snap.ActiveAlarmCount == 0;
+                }
+                <button class="btn primary" type="button" disabled="@(_busy || !canReset)"
+                        title="@DrawerResetHint(snap, only, reset)"
+                        @onclick="() => Ask(only!, -1, MesCommand.Reset)">↻ 整线复位</button>
             </div>
         </aside>
     }
@@ -349,7 +390,13 @@
                     <span class="spacer"></span>
                     <button class="btn danger-fill" type="button" disabled="@detail.Acked"
                             @onclick="() => Ack(detail.Id)">@(detail.Acked ? "已确认" : "确认报警")</button>
-                    <button class="btn reset" type="button" disabled title="未绑定复位点位">↺ 复位该设备</button>
+                    @{
+                        MesLine? own = snap.Lines.FirstOrDefault(l => l.Id == detail.LineId);
+                        MesControlCheck dr = ResetOf(own, detail.StationIndex);
+                    }
+                    <button class="btn reset" type="button" disabled="@(_busy || own is null || !dr.Allowed)"
+                            title="@dr.Reason"
+                            @onclick="() => Ask(own!, detail.StationIndex, MesCommand.Reset)">↺ 复位该设备</button>
                 </div>
             </div>
         </div>
@@ -441,6 +488,50 @@
             </div>
         </div>
     }
+
+    @* ================= 下发确认 ================= *@
+    @* 只有「启动」和「复位」走这一步——这两个会让设备动起来。
+       「停止」不走：往安全方向去的动作，多一道门就是多一秒。 *@
+    @if (_ask is not null) {
+        <div class="add-form-overlay center" @onclick="() => _ask = null">
+            <div class="add-form cmd-dlg" @onclick:stopPropagation>
+                <div class="form-hd">
+                    <h3 class="@(_ask.Command == MesCommand.Start ? "go" : "warn")">
+                        @(_ask.Command == MesCommand.Start ? "确认启动" : "确认复位")
+                    </h3>
+                    <button class="close-btn" type="button" @onclick="() => _ask = null">×</button>
+                </div>
+
+                <div class="cmd-bd">
+                    <div class="who">
+                        <span class="k">对象</span>
+                        <span class="v">@_ask.Target</span>
+                    </div>
+                    <div class="who">
+                        <span class="k">将执行</span>
+                        <span class="v mono">@_ask.Detail</span>
+                    </div>
+
+                    @* 这句是整个弹窗的理由。写清楚会发生什么物理动作，
+                       而不是泛泛地问「确定吗」——后者人人都是直接点确定 *@
+                    <p class="warn-line">
+                        @if (_ask.Command == MesCommand.Start) {
+                            <text><b>设备会开始动作。</b>确认现场无人在设备行程内，防护门已关闭。</text>
+                        } else {
+                            <text><b>复位会清除已锁存的故障。</b>故障原因若未排除，设备可能随即再次动作。</text>
+                        }
+                    </p>
+                </div>
+
+                <div class="form-actions cmd-ft">
+                    <button class="btn ghost" type="button" @onclick="() => _ask = null">取消</button>
+                    <button class="btn @(_ask.Command == MesCommand.Start ? "primary" : "danger-fill")"
+                            type="button" disabled="@_busy"
+                            @onclick="Confirm">@(_busy ? "下发中…" : "确认" + MesControlService.Label(_ask.Command))</button>
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -496,14 +587,53 @@
             Mes.Acknowledge(a.Id);
     }
 
-    /// <summary>订阅会话变化，用于「实时」徽标随 Host 上下线切换。</summary>
-    protected override void OnInitialized() => Session.Changed += OnChanged;
+    /// <summary>监控是否在实时刷新。</summary>
+    /// <remarks>
+    /// 暂停只停<b>本页的重绘</b>，不停后台轮询，也不动设备——
+    /// 停的是眼睛，不是产线。暂停期间界面上必须看得出来，见工具栏那个徽标：
+    /// 一屏冻住的读数装成实时的，比什么都不显示危险得多。
+    /// </remarks>
+    private bool _live = true;
 
-    /// <summary>会话变化时重绘；事件来自后台线程，必须经 InvokeAsync 切回渲染上下文。</summary>
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    /// <summary>
+    /// 订阅会话与变量表的变更。
+    /// </summary>
+    /// <remarks>
+    /// <b>两个都要订</b>：<c>Session.Changed</c> 只在路由上下线时才触发，
+    /// 而设备接好之后它就不再响了——本页若只订它，一条稳定运行的产线
+    /// 会定格在最后一次路由变化那一刻，读数、状态、报警全部停更，
+    /// 界面上却还亮着「实时」。真正带来新读值的是 <c>Vars.Changed</c>，
+    /// 由 VariablePoller 每次回填时触发。
+    /// </remarks>
+    protected override void OnInitialized()
+    {
+        Session.Changed += OnChanged;
+        Vars.Changed += OnChanged;
+    }
 
-    /// <summary>退订会话事件；Session 是单例，漏退会泄漏本组件。</summary>
-    public void Dispose() => Session.Changed -= OnChanged;
+    /// <summary>有新数据时重绘；事件来自后台线程，必须经 InvokeAsync 切回渲染上下文。</summary>
+    /// <remarks>暂停期间不重绘——那正是暂停的全部含义。</remarks>
+    private void OnChanged()
+    {
+        if (!_live) return;
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>开始 / 暂停实时刷新。</summary>
+    /// <remarks>恢复时立刻重绘一次，否则要等下一个轮询节拍才动，看着像没生效。</remarks>
+    private void SetLive(bool on)
+    {
+        _live = on;
+        StateHasChanged();
+    }
+
+    /// <summary>退订两个事件；两个 Store 都是单例，漏退会泄漏本组件。</summary>
+    public void Dispose()
+    {
+        Session.Changed -= OnChanged;
+        Vars.Changed -= OnChanged;
+    }
 
     // ========================================================================
     // 离散设备
@@ -707,5 +837,171 @@
 
         int ms = picked.Min(v => v.ScanRateMs);
         return ms >= 1000 ? (ms / 1000.0).ToString("0.#") + " s" : ms + " ms";
+    }
+
+    // ========================================================================
+    // 控制下发
+    // ========================================================================
+    //
+    // 本页是整个工程里唯一能让设备动起来的界面。三条约定：
+    //   · 会让设备动的（启动、复位）先过确认弹窗；「停止」不过——
+    //     往安全方向去的动作多一道门就是多一秒
+    //   · 下发期间整页的控制按钮全部禁用，不只是按下的那一个：
+    //     连点两下不同按钮同样会让两帧写入挤在一起
+    //   · 结果一律落到横幅上，成功也报——没有回执的控制按钮，
+    //     按下去什么都没发生时没人知道是没发出去还是设备没反应
+
+    /// <summary>一次待确认的下发。</summary>
+    /// <param name="LineId">产线 Id。</param>
+    /// <param name="StationIndex">工站序号；-1 表示整线。</param>
+    /// <param name="Command">动作。</param>
+    /// <param name="Target">对象描述，显示在弹窗里。</param>
+    /// <param name="Detail">这次会写什么，显示在弹窗里。</param>
+    private sealed record PendingCommand(
+        string LineId, int StationIndex, MesCommand Command, string Target, string Detail);
+
+    /// <summary>待确认的下发；null 表示弹窗关闭。</summary>
+    private PendingCommand? _ask;
+
+    /// <summary>是否有下发在途。期间禁用全部控制按钮。</summary>
+    private bool _busy;
+
+    /// <summary>下发结果横幅文案。</summary>
+    private string _banner = string.Empty;
+
+    /// <summary>横幅样式类，取值与其他页面一致。</summary>
+    private string _bannerClass = string.Empty;
+
+    /// <summary>打开确认弹窗。</summary>
+    /// <remarks>
+    /// 弹窗里把「对象」和「会写什么」摊开——只问「确定吗」的话，
+    /// 点错了产线也照样会按确定。
+    /// </remarks>
+    private void Ask(MesLine line, int stationIndex, MesCommand command)
+    {
+        if (line is null) return;
+
+        string target = stationIndex < 0
+            ? line.Name + " · 整线（" + line.Controller + "）"
+            : line.Name + " · " + line.Stations[stationIndex].Name;
+
+        MesControlCheck check = stationIndex < 0
+            ? Pick(line.Controls, command)
+            : Pick(line.Stations[stationIndex].Controls, command);
+
+        // 已经不让按了就别开弹窗，直接把原因说出来
+        if (!check.Allowed)
+        {
+            Say(false, check.Reason);
+            return;
+        }
+
+        _ask = new PendingCommand(line.Id, stationIndex, command, target, check.Reason);
+    }
+
+    /// <summary>确认之后真正下发。</summary>
+    private async Task Confirm()
+    {
+        PendingCommand? cmd = _ask;
+        if (cmd is null) return;
+
+        _ask = null;
+        await Run(cmd.LineId, cmd.StationIndex, cmd.Command).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// 下发一个动作。
+    /// </summary>
+    /// <remarks>
+    /// 「停止」直接走这里，不经确认弹窗。
+    /// <para>
+    /// <c>_busy</c> 在 try 外面置位、finally 里复位：中途抛异常也必须放开，
+    /// 否则整页的控制按钮会永远灰着，而页面看起来一切正常。
+    /// </para>
+    /// </remarks>
+    private async Task Run(string lineId, int stationIndex, MesCommand command)
+    {
+        if (_busy) return;
+
+        _busy = true;
+        _banner = MesControlService.Label(command) + " 下发中…";
+        _bannerClass = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            MesControlOutcome r = await Control
+                .ExecuteAsync(lineId, stationIndex, command)
+                .ConfigureAwait(true);
+
+            Say(r.Success, r.Message);
+        }
+        catch (Exception ex)
+        {
+            // 这里兜的是下发路径上没预料到的异常。吞掉的话按钮会一直灰着，
+            // 而操作员完全不知道那一帧到底发没发出去
+            Say(false, "下发出错：" + ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>把一句结果放到横幅上。</summary>
+    private void Say(bool ok, string message)
+    {
+        _banner = message;
+        _bannerClass = ok ? "status-ok" : "status-err";
+    }
+
+    /// <summary>取某个动作对应的那一项可用性。</summary>
+    private static MesControlCheck Pick(MesControls c, MesCommand command) => command switch
+    {
+        MesCommand.Start => c.Start,
+        MesCommand.Stop => c.Stop,
+        _ => c.Reset,
+    };
+
+    /// <summary>取某条线或某个工站的复位可用性；产线不存在时给一条不可用。</summary>
+    private static MesControlCheck ResetOf(MesLine? line, int stationIndex)
+    {
+        if (line is null)
+            return new MesControlCheck(false, "这条报警所属的产线已不存在，刷新页面。");
+
+        if (stationIndex < 0) return line.Controls.Reset;
+
+        return stationIndex < line.Stations.Count
+            ? line.Stations[stationIndex].Controls.Reset
+            : new MesControlCheck(false, "这条报警所属的工站已不存在，刷新页面。");
+    }
+
+    /// <summary>
+    /// 活动报警是否全部出自同一条线；是则返回那条线，否则 null。
+    /// </summary>
+    /// <remarks>
+    /// 抽屉里的「整线复位」只在这种情况下才放行。多条线同时有报警时，
+    /// 一个按钮复位哪一条都是猜——而猜错的代价是复位了一条正在正常运行的线。
+    /// </remarks>
+    private static MesLine? SingleAlarmLine(MesSnapshot snap)
+    {
+        if (snap.Alarms.Count == 0) return null;
+
+        string first = snap.Alarms[0].LineId;
+        if (snap.Alarms.Any(a => !string.Equals(a.LineId, first, StringComparison.Ordinal)))
+            return null;
+
+        return snap.Lines.FirstOrDefault(l => l.Id == first);
+    }
+
+    /// <summary>抽屉里那个「整线复位」按钮的提示。</summary>
+    /// <remarks>三种不可用各有各的下一步，笼统写「不可用」等于让人自己猜。</remarks>
+    private static string DrawerResetHint(MesSnapshot snap, MesLine? only, MesControlCheck reset)
+    {
+        if (snap.Alarms.Count == 0) return "当前没有报警，无需复位。";
+        if (only is null) return "多条产线同时有报警。到各自的产线头部分别复位。";
+        if (snap.ActiveAlarmCount > 0) return "还有未确认的报警。先「全部确认」再复位。";
+
+        return reset.Reason;
     }
 }
