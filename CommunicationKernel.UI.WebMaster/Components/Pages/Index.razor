@@ -1031,6 +1031,17 @@
         // 一个工站都没有，说这个比说「未绑定点位」更靠近根因
         if (line.Stations.Count == 0) return "还没有工站，去添加";
 
+        // 启停点位是<b>逐站</b>配的：每台 PLC 的型号、地址都可能不一样，
+        // 所以必须说清「几站没配」，而不是笼统一句「未绑定点位」——
+        // 后者会让人以为是产线上某一处总开关没打开，然后到处去找那个开关
+        int missing = line.Stations.Count(s => !s.Controls.Start.Allowed && !s.Controls.Stop.Allowed);
+        if (missing > 0)
+            return missing + " 站未配启停点位，逐站去配";
+
+        // 点位配了但一台也连不上
+        int offline = line.Stations.Count(s => s.State == MesState.Offline);
+        if (offline == line.Stations.Count) return "全部工站未连接，去设备管理";
+
         string r = line.Controls.Start.Reason;
 
         // Aggregate 给的是「N 个工站都不能下发。<第一条原因>」，
