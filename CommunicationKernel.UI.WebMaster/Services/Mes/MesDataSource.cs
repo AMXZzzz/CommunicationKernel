@@ -190,7 +190,7 @@ public sealed class MesDataSource : IMesDataSource
                 Model: dev is null ? "设备已删除" : dev.ProtocolId,
                 State: StationState(st, line, vars),
                 Online: _session.IsRouteOnline(st.RouteId),
-                SubText: SubText(st, vars),
+                SubText: SubText(st, line, vars),
                 Controls: Controls(st.Start, st.Stop, st.Reset, st.RouteId, vars),
                 AlarmCount: mine));
         }
@@ -235,22 +235,29 @@ public sealed class MesDataSource : IMesDataSource
     /// 工站状态。
     /// </summary>
     /// <remarks>
-    /// 判断顺序即优先级，不能调换：
-    /// <list type="number">
-    ///   <item>路由不通 → OFFLINE。此刻状态点位上的值是上一次读到的，
-    ///         拿它判 RUN 就是在用过期数据下结论。</item>
-    ///   <item>没绑状态点位 → OFFLINE。装不出运行中，也不该装成停机。</item>
-    ///   <item>读值陈旧 → OFFLINE，理由同第一条。</item>
-    ///   <item>按状态映射翻译；映射不上的一律 OFFLINE，而不是猜一个。</item>
-    /// </list>
+    /// <b>OFFLINE 只表示一件事：这台设备连不上。</b>
+    /// <para>
+    /// 别的「读不出状态」一律给 STOP（待机）。设备卡上写着在线、工站却显示
+    /// OFFLINE，是两个指标在说同一台设备的两件事，而操作员只会读成「它掉线了」，
+    /// 然后去查一条根本没毛病的网线。连得上就不是离线；连得上但说不清在不在跑，
+    /// 那就是待机——这是三档里最保守的一档，既不谎称运行，也不谎称掉线。
+    /// </para>
+    /// <para>
+    /// 「说不清」的几种原因不会被吞掉，它们会写在卡片状态下面那行（见 SubText）：
+    /// 没绑点位、读取失败、读值陈旧、值不在状态映射里，各有各的说法。
+    /// 状态格保持保守，原因放在旁边——而不是把两件事挤进同一个格子。
+    /// </para>
     /// </remarks>
     private MesState StationState(WebStation st, WebLine line, Dictionary<string, WebVariable> vars)
     {
+        // 连不上。此刻状态点位上的值是上一次读到的，拿它判 RUN 就是在用过期数据下结论
         if (!_session.IsRouteOnline(st.RouteId)) return MesState.Offline;
-        if (!st.State.Bound) return MesState.Offline;
+
+        // 以下都是「连得上，但状态说不清」——一律待机
+        if (!st.State.Bound) return MesState.Stop;
 
         WebVariable? v = Lookup(st.State.VariableId, vars);
-        if (v is null || v.IsError || IsStale(v)) return MesState.Offline;
+        if (v is null || v.IsError || IsStale(v)) return MesState.Stop;
 
         WebStateMap map = st.StateMap ?? line.StateMap;
         return Translate(v.DisplayValue, map);
@@ -294,18 +301,54 @@ public sealed class MesDataSource : IMesDataSource
         if (Same(value, map.Run)) return MesState.Run;
         if (Same(value, map.Stop)) return MesState.Stop;
 
-        return MesState.Offline;
+        // 三条都对不上：映射填错了，或者 PLC 上出现了没配过的状态码。
+        // 给待机而不是 OFFLINE——设备明明连得上，说它掉线是错的；
+        // 也不给 RUN，那才是真正危险的猜测。具体是哪个值对不上，写在副值那行
+        return MesState.Stop;
     }
 
     /// <summary>状态值比对，复用报警那套数值/文本双路比较。</summary>
     private static bool Same(string value, string expected) =>
         AlarmOpInfo.Evaluate(AlarmOp.Equal, expected, value) == true;
 
-    /// <summary>卡片状态下方那行数字。</summary>
-    private string SubText(WebStation st, Dictionary<string, WebVariable> vars)
+    /// <summary>
+    /// 卡片状态下方那行。
+    /// </summary>
+    /// <remarks>
+    /// 状态格只有四档，装不下「为什么说不清」。那句话放在这里：
+    /// 工站显示成待机时，这一行要回答「是本来就没配，还是读不上来，
+    /// 还是读到了一个没见过的值」——否则一屏待机全长一个样，无从查起。
+    /// <para>
+    /// 设备连得上、状态也读得好时，这一行才让位给操作员配的那个副值。
+    /// </para>
+    /// </remarks>
+    private string SubText(WebStation st, WebLine line, Dictionary<string, WebVariable> vars)
     {
+        // 连不上时状态格已经写着 OFFLINE，这一行不必重复
+        if (!_session.IsRouteOnline(st.RouteId)) return SubValue(st, vars);
+
         if (!st.State.Bound) return "未绑定状态点位";
 
+        WebVariable? sv = Lookup(st.State.VariableId, vars);
+        if (sv is null) return "状态点位的变量已删除";
+        if (sv.IsError) return "状态读取失败 " + sv.DisplayValue;
+        if (IsStale(sv)) return sv.Polling ? "状态已陈旧" : "状态点位未开轮询";
+
+        WebStateMap map = st.StateMap ?? line.StateMap;
+        if (Translate(sv.DisplayValue, map) == MesState.Stop
+            && !Same(sv.DisplayValue, map.Stop))
+        {
+            // 读到了，但三条映射都对不上。把那个值写出来——
+            // 不写的话，映射填错和设备真停着长得一模一样
+            return "状态值 " + sv.DisplayValue + " 不在映射中";
+        }
+
+        return SubValue(st, vars);
+    }
+
+    /// <summary>操作员配的那个副值。</summary>
+    private string SubValue(WebStation st, Dictionary<string, WebVariable> vars)
+    {
         WebVariable? v = Lookup(st.SubValueVariableId, vars);
         if (v is null) return string.Empty;
 

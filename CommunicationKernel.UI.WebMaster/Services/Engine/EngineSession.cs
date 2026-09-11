@@ -253,19 +253,33 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// <summary>从宿主重新拉取路由清单。注册 / 注销后由页面显式调用。</summary>
     public async Task RefreshRoutesAsync (CancellationToken ct = default) {
         try {
-            IReadOnlyList<RouteDto> live = await Client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
-            bool changed;
-            lock (_routesGate) {
-                changed = !SameRoutes(_routes, live);
-                if (changed)
-                    _routes = live.ToList();
-            }
-            RouteCount = live.Count;
-            if (changed)
-                RaiseChanged();
+            PublishRoutes(await Client.QueryRoutesAsync(ct: ct).ConfigureAwait(false));
         } catch (OperationCanceledException) { throw; } catch (Exception ex) {
             _logger.LogWarning(ex, "刷新路由清单失败");
         }
+    }
+
+    /// <summary>
+    /// 把刚拉到的路由清单发布出去。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="RefreshRoutesAsync"/> 分开，是为了让对账能复用它<b>已经拉到</b>
+    /// 的那一份，不必再发一次 QueryRoutes。
+    /// <para>
+    /// 内容没变就不触发 <see cref="Changed"/>：清单五秒拉一次，绝大多数时候
+    /// 一模一样，每次都通知会让所有页面持续重绘。
+    /// </para>
+    /// </remarks>
+    private void PublishRoutes (IReadOnlyList<RouteDto> live) {
+        bool changed;
+        lock (_routesGate) {
+            changed = !SameRoutes(_routes, live);
+            if (changed)
+                _routes = live.ToList();
+        }
+        RouteCount = live.Count;
+        if (changed)
+            RaiseChanged();
     }
 
     /// <summary>操作员手动触发对账（Host 已在线但部分本地设备未上线路由）。</summary>
@@ -391,9 +405,22 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
                 }
             }
 
-            // 一台都没动过就不必再拉一次清单——上面那次 QueryRoutes 已经是最新的
-            if (touched)
+            // 清单<b>每一拍都要发布</b>，不能只在本拍动过设备时才发。
+            //
+            // 对账改成常驻之后，这里曾写成「没动过就不发」——于是稳定运行时
+            // _routes 永远停在最后一次注册那一刻。别的路径（操作员点「连接」、
+            // 另一个浏览器会话增删设备）改动了路由，这一份就再也追不上，
+            // 表现为设备卡右上角徽标写「在线」，下面「宿主」那行却写「未连接」，
+            // 同一张卡自相矛盾，MES 页跟着把那台显示成离线。
+            //
+            // 不必再发一次 QueryRoutes——上面那次拉到的 live 就是最新的。
+            // 内容没变时 PublishRoutes 自己会静默返回，不会引起重绘。
+            if (touched) {
+                // 刚注册过，上面那份 live 已经过期，重新拉一次
                 await RefreshRoutesAsync(ct).ConfigureAwait(false);
+            } else {
+                PublishRoutes(live);
+            }
         } catch (OperationCanceledException) { throw; } catch (Exception ex) {
             _log.Warn("Reconcile", "对账失败: " + ex.Message);
         } finally {
