@@ -133,11 +133,16 @@ public sealed class VariablePoller : IHostedService {
             // 那种情况下会平白往链路上压一批必然无意义的读——几十台设备时不是小数目。
             if (!v.CanRead) continue;
 
-            // 路由已知离线：标记一次 OFFLINE 就不再发起 I/O。
+            // 路由不通就标一次 OFFLINE，之后不再发起 I/O。
             // 判断 DisplayValue 是为了避免每个节拍都触发 Changed 事件把界面刷爆——
-            // 状态没变就不用通知
+            // 状态没变就不用通知。
+            //
+            // st 为 null 表示这条路由<b>压根没在宿主上注册</b>（设备配了但连不上）。
+            // 这里曾只挡「已知离线」，让「从未注册」漏了过去——于是每个扫描周期
+            // 都往下压一批必然失败的读，而失败回来的错误码还会盖掉那一格，
+            // 看不出到底是设备没连上还是地址写错了。两者都是读不到，一并挡掉。
             RouteStatusDto? st = _session.GetStatus(v.RouteId);
-            if (st is { Online: false }) {
+            if (st is null or { Online: false }) {
                 if (v.DisplayValue != "OFFLINE" || !v.IsError)
                     _store.ApplyRead(v.Id, "OFFLINE", error: true);
                 continue;

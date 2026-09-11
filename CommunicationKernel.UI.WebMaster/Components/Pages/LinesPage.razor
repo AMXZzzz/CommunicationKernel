@@ -805,15 +805,22 @@
     private void SetController(WebLine line, string? routeId) => Set(() =>
     {
         string id = routeId ?? string.Empty;
-        if (string.Equals(id, line.ControllerRouteId, StringComparison.Ordinal)) return;
+
+        // 与设备库同样按不区分大小写比。用 Ordinal 的话，大小写不同的同一个
+        // RouteId 会被当成「换了设备」，把下面那些绑定连同报警规则一起清掉——
+        // 而操作员什么都没改
+        if (string.Equals(id, line.ControllerRouteId, StringComparison.OrdinalIgnoreCase)) return;
 
         line.ControllerRouteId = id;
         line.State = new WebPointRef();
         line.Alarms.Clear();
-        line.Output = new WebKpiItem { Unit = "pcs" };
-        line.Target = new WebKpiItem { Constant = "1500" };
-        line.Yield = new WebKpiItem { Unit = "%" };
-        line.Cycle = new WebKpiItem { Unit = "s" };
+
+        // 只清<b>指向旧设备变量</b>的那部分。单位和常量与是哪台 PLC 无关——
+        // 连着一起重置的话，换一次控制器，操作员填的目标产量就被悄悄改回 1500
+        line.Output.VariableId = string.Empty;
+        line.Target.VariableId = string.Empty;
+        line.Yield.VariableId = string.Empty;
+        line.Cycle.VariableId = string.Empty;
     });
 
     /// <summary>把拖动中的工站放到目标位置。</summary>

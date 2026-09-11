@@ -114,11 +114,19 @@ public sealed class MesDataSource : IMesDataSource
             .GroupBy(v => v.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+        // 设备视图<b>整帧只合成一次</b>。此前是每用到一台就现合一次——
+        // 而那一次要把全部设备深拷贝一遍再逐台合成视图，结果只取其中一条。
+        // 一条十站的线每帧要白做十一次，而本方法在每次轮询回填后都会被调用
+        Dictionary<string, DeviceView> devices = DeviceViewBuilder
+            .Build(_session.Routes, _devices.GetAll())
+            .GroupBy(d => d.RouteId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         List<MesAlarm> alarms = new();
         List<MesLine> views = new(lines.Count);
 
         foreach (WebLine line in lines)
-            views.Add(BuildLine(line, vars, alarms));
+            views.Add(BuildLine(line, vars, devices, alarms));
 
         return new MesSnapshot(
             views,
@@ -153,10 +161,13 @@ public sealed class MesDataSource : IMesDataSource
 
     /// <summary>把一条编排算成一条可画的产线。</summary>
     private MesLine BuildLine(
-        WebLine line, Dictionary<string, WebVariable> vars, List<MesAlarm> alarms)
+        WebLine line,
+        Dictionary<string, WebVariable> vars,
+        Dictionary<string, DeviceView> devices,
+        List<MesAlarm> alarms)
     {
         string lineName = line.Name.Length > 0 ? line.Name : line.Id;
-        DeviceView? ctl = DeviceOf(line.ControllerRouteId);
+        DeviceView? ctl = DeviceOf(line.ControllerRouteId, devices);
 
         // 产线级报警挂在控制器上
         CollectAlarms(line.Alarms, vars, line.Id, lineName, -1, ctl?.Name ?? "整线", ctl, alarms);
@@ -165,7 +176,7 @@ public sealed class MesDataSource : IMesDataSource
         for (int i = 0; i < line.Stations.Count; i++)
         {
             WebStation st = line.Stations[i];
-            DeviceView? dev = DeviceOf(st.RouteId);
+            DeviceView? dev = DeviceOf(st.RouteId, devices);
             string stName = dev?.Name ?? st.RouteId;
 
             int before = alarms.Count;
@@ -178,6 +189,7 @@ public sealed class MesDataSource : IMesDataSource
                 Name: stName,
                 Model: dev is null ? "设备已删除" : dev.ProtocolId,
                 State: StationState(st, line, vars),
+                Online: _session.IsRouteOnline(st.RouteId),
                 SubText: SubText(st, vars),
                 Controls: Controls(st.Start, st.Stop, st.Reset, st.RouteId, vars),
                 AlarmCount: mine));
@@ -199,7 +211,7 @@ public sealed class MesDataSource : IMesDataSource
                 MesControlGuard.Aggregate(stations.Select(s => s.Controls.Stop).ToList()),
                 MesControlGuard.Aggregate(stations.Select(s => s.Controls.Reset).ToList())),
             stations,
-            line.Solo.Select(s => BuildSolo(s, vars)).ToList());
+            line.Solo.Select(s => BuildSolo(s, vars, devices)).ToList());
     }
 
     /// <summary>算出三个控制按钮此刻的可用性。</summary>
@@ -307,8 +319,19 @@ public sealed class MesDataSource : IMesDataSource
     /// 读失败时这一格是错误码，不是读数，单位一律不加——
     /// 拼出来的「OFFLINE MPa」既不是错误也不是读数，只会让人多看两眼才反应过来。
     /// </remarks>
-    private static string WithUnit(WebVariable v, string unit) =>
-        v.IsError || unit.Length == 0 ? v.DisplayValue : v.DisplayValue + " " + unit;
+    private static string WithUnit(WebVariable v, string unit)
+    {
+        // 陈旧的值一律不显示。
+        //
+        // 本类别处（工站状态、离散设备卡）都判了陈旧，只有产量/良率这几格和
+        // 卡片副值漏了——而漏掉的后果更重：一条绑在<b>没开轮询</b>的变量上的
+        // 「班次产量」，会把某一次手动读回来的数字当成当前产量一直挂着，
+        // 而那个数永远不会再变，界面上也看不出任何异样。
+        if (v.IsError) return v.DisplayValue;
+        if (IsStale(v)) return "—";
+
+        return unit.Length == 0 ? v.DisplayValue : v.DisplayValue + " " + unit;
+    }
 
     // =========================================================================
     // KPI 与离散设备
@@ -379,9 +402,10 @@ public sealed class MesDataSource : IMesDataSource
     }
 
     /// <summary>把一台离散设备算成一张只读卡片。</summary>
-    private MesSoloDevice BuildSolo(WebSoloDevice d, Dictionary<string, WebVariable> vars)
+    private MesSoloDevice BuildSolo(
+        WebSoloDevice d, Dictionary<string, WebVariable> vars, Dictionary<string, DeviceView> devices)
     {
-        DeviceView? dev = DeviceOf(d.RouteId);
+        DeviceView? dev = DeviceOf(d.RouteId, devices);
 
         List<WebVariable> picked = d.FieldVariableIds
             .Select(id => Lookup(id, vars))
@@ -582,12 +606,11 @@ public sealed class MesDataSource : IMesDataSource
     }
 
     /// <summary>合并宿主路由与本地配置，取一台设备的显示信息。</summary>
-    private DeviceView? DeviceOf(string routeId)
+    private static DeviceView? DeviceOf(string routeId, Dictionary<string, DeviceView> devices)
     {
         if (string.IsNullOrWhiteSpace(routeId)) return null;
 
-        return DeviceViewBuilder.Build(_session.Routes, _devices.GetAll())
-            .FirstOrDefault(d => string.Equals(d.RouteId, routeId, StringComparison.OrdinalIgnoreCase));
+        return devices.GetValueOrDefault(routeId);
     }
 
     /// <summary>整页顶部那个采集周期：全部被引用点位里最快的那个。</summary>

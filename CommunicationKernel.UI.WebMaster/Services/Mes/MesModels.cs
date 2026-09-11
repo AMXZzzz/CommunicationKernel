@@ -135,15 +135,28 @@ public sealed record MesControls(
 /// <param name="Name">工站名，例如「回流焊」。</param>
 /// <param name="Model">设备型号或路由标识，显示在名字下方一行。</param>
 /// <param name="State">当前状态。</param>
+/// <param name="Online">
+/// 这台设备此刻通不通。
+/// </param>
 /// <param name="SubText">主显值，例如产量、温度、良率。空串时该行留空占位。</param>
 /// <param name="Controls">三个控制按钮的可用性。</param>
 /// <param name="AlarmCount">该站未确认的报警条数，0 表示不显示角标。</param>
+/// <remarks>
+/// <paramref name="Online"/> 与 <paramref name="State"/> 是<b>两件事</b>，不能互相代替：
+/// 前者是「链路通不通」，后者是「状态点位读出来是什么」。一台设备完全可以连得好好的，
+/// 却因为没绑状态点位而显示 OFFLINE——它照样指挥得动。
+/// <para>
+/// 这两者曾被混用：产线头部的「N 站 · M 在线」按 <paramref name="State"/> 算，
+/// 而按钮按链路算，于是同一屏上出现过「0 在线」和确认弹窗「向 2 个工站下发」并存。
+/// </para>
+/// </remarks>
 public sealed record MesStation(
     string Id,
     int Index,
     string Name,
     string Model,
     MesState State,
+    bool Online,
     string SubText,
     MesControls Controls,
     int AlarmCount = 0);
@@ -274,7 +287,7 @@ public sealed record MesLine(
     /// 没有线主控时，产线头部用「N 站 · M 在线」代替控制器那一行——
     /// 它回答的是同一个问题：这条线现在能指挥得动几台。
     /// </remarks>
-    public int OnlineCount => Stations.Count(s => s.State != MesState.Offline);
+    public int OnlineCount => Stations.Count(s => s.Online);
 }
 
 /// <summary>监控页一次渲染要用到的全部数据。</summary>

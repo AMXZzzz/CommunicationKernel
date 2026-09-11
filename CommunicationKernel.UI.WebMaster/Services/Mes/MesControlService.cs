@@ -388,9 +388,17 @@ public sealed class MesControlService : IMesControlService
             return t;
         }
 
-        // 连上了，重判一次——这次 routeOnline 应当已经是 true
-        MesControlCheck again = MesControlGuard.Check(
-            t.Point!, t.Variable, _session.IsRouteOnline(t.RouteId));
+        // 复判时<b>直接给 true</b>，不去问 _session.IsRouteOnline。
+        //
+        // 那个方法读的是状态流填的表，而状态流是另一条<b>异步</b>通路：
+        // ConnectAsync 返回时，注册成功的消息还没走完「引擎事件 → gRPC 流 →
+        // 客户端回调 → 写入状态表」这一圈。去问它多半会得到 false，
+        // 于是刚刚连上的设备仍被判成「未连接」而跳过——连了等于没连，
+        // 而日志里还留着一条「自动连接」的成功记录，对不上。
+        //
+        // 注册成功本身就是权威信号：RegisterRoute 失败时报的正是 TCP 连接失败，
+        // 它返回成功就意味着链路已经建起来了。
+        MesControlCheck again = MesControlGuard.Check(t.Point!, t.Variable, routeOnline: true);
 
         return t with { Check = again };
     }

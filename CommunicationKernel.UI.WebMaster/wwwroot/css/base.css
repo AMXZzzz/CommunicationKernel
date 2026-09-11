@@ -334,15 +334,6 @@ button:disabled { cursor: not-allowed; }
     font: inherit;
     max-width: 180px;
 }
-.tpl-meta {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border);
-}
-.tpl-meta label { color: var(--text-muted); }
-.tpl-meta input { max-width: 240px; }
 
 /* 实时脉冲徽标 */
 .live {
@@ -436,8 +427,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 .data-table tbody td { padding: 8px 10px; border-bottom: 1px solid #222; }
 .data-table tbody tr:hover td { background: #1c1c1c; }
-.data-table tbody tr.row-error td { background: #2a1212; }
-.empty-cell { text-align: center; color: var(--text-dim); padding: 28px !important; }
 
 .device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-min)), 1fr)); gap: 14px; }
 
@@ -597,7 +586,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .val-green { color: var(--success); }
 .mono { font-family: var(--font-mono); }
 .addr { font-family: var(--font-mono); color: #93c5fd; }
-.route-id { font-weight: 650; }
 .busy-hint { color: var(--accent); font-size: 12px; }
 
 .empty-state { text-align: center; padding: 48px 16px; color: var(--text-muted); }
@@ -1069,10 +1057,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
 }
-.write-cell { display: flex; gap: 4px; align-items: center; }
-.write-input { width: 92px; padding: 4px 6px; }
-.type-pill { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #1e3a5f; color: #93c5fd; }
-.poll-toggle { display: inline-flex; }
 .file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
 .file-btn input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .export-box { width: 100%; min-height: 240px; font-family: var(--font-mono); font-size: 12px; }
@@ -1135,7 +1119,6 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 }
 .hint-line b { color: var(--accent-ink); font-family: var(--font-mono); }
 
-.row-btns { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
 
 .label-note { color: var(--text-dim); font-weight: 400; }
 

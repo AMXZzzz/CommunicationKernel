@@ -141,13 +141,6 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     public RouteStatusDto? GetStatus (string routeId) =>
         _status.TryGetValue(routeId, out RouteStatusDto? dto) ? dto : null;
 
-    /// <summary>取全部路由状态的快照副本，供页面一次性渲染。</summary>
-    /// <remarks>
-    /// 返回副本而非底层字典：渲染期间状态流仍在写入，
-    /// 直接交出并发字典会让同一次渲染里前后两行读到不同代的数据。
-    /// </remarks>
-    public IReadOnlyDictionary<string, RouteStatusDto> StatusSnapshot () =>
-        new Dictionary<string, RouteStatusDto>(_status, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 启动健康探测与状态流两个后台循环。

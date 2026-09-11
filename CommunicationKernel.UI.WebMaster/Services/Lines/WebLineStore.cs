@@ -153,9 +153,6 @@ public sealed class WebAlarmRule
         }
     }
 
-    /// <summary>拼好的条件文本，供只读展示与日志。</summary>
-    [JsonIgnore]
-    public string ConditionText => AlarmOpInfo.Text(Op, Operand);
 
     /// <summary>报警名称，操作员一眼要看懂的那句话。</summary>
     public string Title { get; set; } = string.Empty;

@@ -930,8 +930,13 @@
 
         // 下发不了就别开确认弹窗——那个弹窗是用来问「真要让设备动吗」的，
         // 而这里根本动不了。直接把原因摆到横幅上，按一下就看见。
-        // 按钮本身不置灰：灰着只会让人反复点，点到怀疑是程序卡了
-        if (!check.Allowed)
+        // 按钮本身不置灰：灰着只会让人反复点，点到怀疑是程序卡了。
+        //
+        // 唯独<b>「没连上」要放行</b>：下发路径会先去连一次再写（见
+        // MesControlService.EnsureConnectedAsync），这一层拦掉的话，
+        // 「点启动先连接」就永远走不到——那正是这里曾经犯的错：
+        // 「停止」不过弹窗所以能连上，「启动」过弹窗反而被自己拦死。
+        if (!check.Allowed && check.Block != MesBlock.Offline)
         {
             Say(MesOutcomeLevel.Error, check.Reason);
             return;
@@ -952,17 +957,29 @@
     private static string StationList(MesLine line, MesCommand command)
     {
         List<string> go = new();
+        List<string> retry = new();
         List<string> skip = new();
 
         foreach (MesStation s in line.Stations)
         {
-            if (Pick(s.Controls, command).Allowed) go.Add(s.Name);
+            MesControlCheck c = Pick(s.Controls, command);
+
+            if (c.Allowed) go.Add(s.Name);
+
+            // 「没连上」不是跳过，是<b>会先去连一次</b>。列到跳过里，
+            // 操作员会以为这几台不会动，而它们连上之后照样动——
+            // 确认弹窗问的正是「这些设备周围有没有人」，答错了就白问了
+            else if (c.Block == MesBlock.Offline) retry.Add(s.Name);
             else skip.Add(s.Name);
         }
 
-        string text = "将动作：" + (go.Count > 0 ? string.Join("、", go) : "（无）");
+        List<string> parts = new();
 
-        return skip.Count > 0 ? text + "  ·  跳过：" + string.Join("、", skip) : text;
+        if (go.Count > 0) parts.Add("将动作：" + string.Join("、", go));
+        if (retry.Count > 0) parts.Add("先连接再动作：" + string.Join("、", retry));
+        if (skip.Count > 0) parts.Add("跳过：" + string.Join("、", skip));
+
+        return parts.Count > 0 ? string.Join("  ·  ", parts) : "将动作：（无）";
     }
 
     /// <summary>确认之后真正下发。</summary>

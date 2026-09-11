@@ -216,24 +216,6 @@
         font-size: 13px;
         border-radius: 6px;
     }
-    .row-btns { gap: 8px; }
-    .row-btns .btn-sm { flex: 1; }
-
-    /* 轮询开关。原生 checkbox 在手机上渲染成 13×13，几乎点不到，
-       而它控制的是「这条变量要不要一直读」——误触和点不中都有实际后果。
-       放大到 22px 并把整个 label 撑成 44px 的可点区域。 */
-    .poll-toggle {
-        min-height: 44px;
-        min-width: 44px;
-        align-items: center;
-        justify-content: flex-end;
-        cursor: pointer;
-    }
-    .poll-toggle input[type="checkbox"] {
-        width: 22px;
-        height: 22px;
-        margin: 0;
-    }
 
     /* 全站复选框统一放大。原生 checkbox 在手机上默认渲染成 13×13，
        无论它出现在哪个页面都点不中——日志页的「自动滚动」就是一例。
@@ -252,9 +234,6 @@
     }
 
     /* 写入格：输入框独占一行，两个按钮并排铺满，避免挤成三个小方块 */
-    .write-cell { width: auto; flex-wrap: wrap; gap: 8px; }
-    .write-input { width: 100%; flex: 1 0 100%; min-width: 0; min-height: 40px; }
-    .write-cell .btn-sm { flex: 1; }
 
     .var-layout { flex-direction: column; }
     .device-panel {
