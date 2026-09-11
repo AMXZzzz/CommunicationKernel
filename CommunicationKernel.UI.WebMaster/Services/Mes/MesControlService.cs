@@ -105,6 +105,9 @@ public sealed class MesControlService : IMesControlService
     /// <summary>底层写入。编码与字节序都在它里面。</summary>
     private readonly IWebVariableService _io;
 
+    /// <summary>设备连接。下发前把没连上的那台拉起来，见 EnsureConnectedAsync。</summary>
+    private readonly IWebDeviceService _link;
+
     /// <summary>应用日志。控制动作的审计就靠它。</summary>
     private readonly AppLogStore _log;
 
@@ -130,6 +133,7 @@ public sealed class MesControlService : IMesControlService
     /// <param name="devices">设备配置。</param>
     /// <param name="session">会话。</param>
     /// <param name="io">底层写入。</param>
+    /// <param name="link">设备连接。</param>
     /// <param name="log">应用日志。</param>
     public MesControlService(
         WebLineStore lines,
@@ -137,6 +141,7 @@ public sealed class MesControlService : IMesControlService
         WebDeviceStore devices,
         EngineSession session,
         IWebVariableService io,
+        IWebDeviceService link,
         AppLogStore log)
     {
         _lines = lines;
@@ -144,6 +149,7 @@ public sealed class MesControlService : IMesControlService
         _devices = devices;
         _session = session;
         _io = io;
+        _link = link;
         _log = log;
     }
 
@@ -174,7 +180,9 @@ public sealed class MesControlService : IMesControlService
         WebStation st = line.Stations[stationIndex];
         string target = Name(line) + " · " + DeviceName(st.RouteId);
 
-        StationTarget t = Resolve(st, command);
+        // 没连上就先连一次，再判——不该要求操作员先去设备页点「连接」
+        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), command)
+            .ConfigureAwait(false);
 
         // 关口。界面上的灰只是护栏——从渲染到点击之间，路由可能掉线、
         // 变量可能被删、方向可能被改成只读
@@ -211,19 +219,35 @@ public sealed class MesControlService : IMesControlService
         if (line.Stations.Count == 0)
             return Fail("NO_STATION", "这条线还没有工站。到「产线配置」里添加。");
 
-        List<StationTarget> runnable = new();
+        _log.Info(Cat, "整线" + Label(command) + " 下发：" + Name(line) + " — " + line.Stations.Count + " 站");
+
+        // 每一站各走各的「连接 → 下发」，整条流水线并行。
+        //
+        // 关键是<b>不能</b>先把所有站的连接等完再统一下发：一台拔了网线的设备
+        // 要耗掉整个 TCP 连接超时，在线的那几台就得陪着一起等。实测过——
+        // 三站里一台连不上时，另外两台被拖了两秒才收到指令。
+        // 对启动只是慢，对停止就是两秒的危险。
+        StationRun[] runs = await Task.WhenAll(
+            line.Stations.Select(st => RunOneAsync(line, st, command)))
+            .ConfigureAwait(false);
+
         List<string> skipped = new();
+        List<string> ranNames = new();
+        List<MesControlOutcome> results = new();
 
-        for (int i = 0; i < line.Stations.Count; i++)
+        foreach (StationRun r in runs)
         {
-            WebStation st = line.Stations[i];
-            StationTarget t = Resolve(st, command);
+            if (r.Outcome is null)
+            {
+                skipped.Add(r.Name + "（" + r.SkipReason + "）");
+                continue;
+            }
 
-            if (t.Check.Allowed) runnable.Add(t);
-            else skipped.Add(t.Name + "（" + Short(t.Check.Reason) + "）");
+            ranNames.Add(r.Name);
+            results.Add(r.Outcome);
         }
 
-        if (runnable.Count == 0)
+        if (results.Count == 0)
         {
             string why = string.Join("、", skipped);
             _log.Warn(Cat, "整线" + Label(command) + " 被拒绝：" + Name(line) + " — 无可下发工站；" + why);
@@ -231,18 +255,30 @@ public sealed class MesControlService : IMesControlService
             return Fail("NONE_RUNNABLE", "没有一个工站能下发" + Label(command) + "：" + why);
         }
 
-        _log.Info(
-            Cat,
-            "整线" + Label(command) + " 下发：" + Name(line)
-            + " — " + runnable.Count + "/" + line.Stations.Count + " 站"
-            + (skipped.Count > 0 ? "，跳过 " + string.Join("、", skipped) : string.Empty));
+        return Summarize(line, command, ranNames, results, skipped);
+    }
 
-        MesControlOutcome[] results = await Task.WhenAll(
-            runnable.Select(t => PulseAsync(t.Point!, t.Variable!, command, Name(line) + " · " + t.Name)))
+    /// <summary>一站的完整过程：没连上先连，能下发就下发。</summary>
+    /// <returns>下发过的带 <c>Outcome</c>；被跳过的带 <c>SkipReason</c>。</returns>
+    private async Task<StationRun> RunOneAsync(WebLine line, WebStation st, MesCommand command)
+    {
+        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), command)
             .ConfigureAwait(false);
 
-        return Summarize(line, command, runnable, results, skipped);
+        if (!t.Check.Allowed)
+            return new StationRun(t.Name, Short(t.Check.Reason), null);
+
+        MesControlOutcome o = await PulseAsync(
+            t.Point!, t.Variable!, command, Name(line) + " · " + t.Name).ConfigureAwait(false);
+
+        return new StationRun(t.Name, null, o);
     }
+
+    /// <summary>整线下发时，一个工站的去向。</summary>
+    /// <param name="Name">工站显示名。</param>
+    /// <param name="SkipReason">被跳过的原因；下发过则为 null。</param>
+    /// <param name="Outcome">下发结果；被跳过则为 null。</param>
+    private sealed record StationRun(string Name, string? SkipReason, MesControlOutcome? Outcome);
 
     /// <summary>把逐站结果汇成一句话。</summary>
     /// <remarks>
@@ -252,18 +288,18 @@ public sealed class MesControlService : IMesControlService
     private MesControlOutcome Summarize(
         WebLine line,
         MesCommand command,
-        List<StationTarget> runnable,
-        MesControlOutcome[] results,
+        List<string> ranNames,
+        List<MesControlOutcome> results,
         List<string> skipped)
     {
         List<string> failed = new();
-        for (int i = 0; i < results.Length; i++)
+        for (int i = 0; i < results.Count; i++)
         {
             if (!results[i].Success)
-                failed.Add(runnable[i].Name + "（" + Short(results[i].Message) + "）");
+                failed.Add(ranNames[i] + "（" + Short(results[i].Message) + "）");
         }
 
-        int ok = results.Length - failed.Count;
+        int ok = results.Count - failed.Count;
         string head = "整线" + Label(command) + " ";
         int total = line.Stations.Count;
 
@@ -300,12 +336,13 @@ public sealed class MesControlService : IMesControlService
     }
 
     /// <summary>一个工站在本次动作里的下发对象。</summary>
+    /// <param name="RouteId">该工站那台设备，没连上时要拿它去连。</param>
     /// <param name="Name">工站显示名，用于提示与日志。</param>
     /// <param name="Point">点位；未绑定时为 null。</param>
     /// <param name="Variable">点位指向的变量；未绑定或已删除时为 null。</param>
     /// <param name="Check">这一站此刻能不能下发。</param>
     private sealed record StationTarget(
-        string Name, WebPointRef? Point, WebVariable? Variable, MesControlCheck Check);
+        string RouteId, string Name, WebPointRef? Point, WebVariable? Variable, MesControlCheck Check);
 
     /// <summary>把一个工站解析成下发对象，并当场过一遍关口。</summary>
     private StationTarget Resolve(WebStation st, MesCommand command)
@@ -314,7 +351,48 @@ public sealed class MesControlService : IMesControlService
         WebVariable? v = p is null || !p.Bound ? null : Lookup(p.VariableId);
         MesControlCheck c = MesControlGuard.Check(p!, v, _session.IsRouteOnline(st.RouteId));
 
-        return new StationTarget(DeviceName(st.RouteId), p, v, c);
+        return new StationTarget(st.RouteId, DeviceName(st.RouteId), p, v, c);
+    }
+
+    /// <summary>
+    /// 没连上就先连，连上了再下发。
+    /// </summary>
+    /// <remarks>
+    /// 操作员按的是「启动」，不该被要求先去设备页点一遍「连接」——
+    /// 那是把软件的内部状态摊给人去维护。后台本来就在自动重连（见 EngineSession
+    /// 的对账），这里是<b>不等它那一拍</b>：按下去立刻试一次。
+    /// <para>
+    /// 只对<b>确实没连上</b>的那几台做。已经在线的一台都不碰，
+    /// 也就一毫秒都不耽误——这一点对「停止」很要紧：
+    /// 为了旁边一台掉线的设备让停止指令多等几秒，是拿在跑的设备去等不在跑的。
+    /// </para>
+    /// <para>
+    /// 连不上也不算错，按原样返回那条「设备未连接」——整线下发会把它跳过去，
+    /// 其余工站照常。这正是「连不上的就不管他」。
+    /// </para>
+    /// </remarks>
+    private async Task<StationTarget> EnsureConnectedAsync(StationTarget t, MesCommand command)
+    {
+        // 只救「就差没连上」的那种。没配点位、变量被删、只读，连上了也没用
+        if (t.Check.Block != MesBlock.Offline) return t;
+
+        _log.Info(Cat, Label(command) + " 前自动连接：" + t.Name);
+
+        DeviceOperationResult r = await _link
+            .ConnectAsync(t.RouteId)
+            .ConfigureAwait(false);
+
+        if (!r.Success)
+        {
+            _log.Warn(Cat, "自动连接失败：" + t.Name + " — " + r.ErrorMessage);
+            return t;
+        }
+
+        // 连上了，重判一次——这次 routeOnline 应当已经是 true
+        MesControlCheck again = MesControlGuard.Check(
+            t.Point!, t.Variable, _session.IsRouteOnline(t.RouteId));
+
+        return t with { Check = again };
     }
 
     /// <summary>

@@ -51,6 +51,32 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// </remarks>
     private int _reconcileGate;
 
+    /// <summary>
+    /// 连不上的路由各自的重试节奏，按 RouteId 索引。
+    /// </summary>
+    /// <remarks>
+    /// 对账此前<b>只在宿主离线→在线的跃迁时跑一次</b>。本进程自带宿主，
+    /// 那一跃迁一辈子只发生一次——于是开机时还没上电的 PLC、网线还没插上的设备，
+    /// 注册失败之后就再也没有人管它，只能等操作员自己去设备页点「连接」。
+    /// 而客户要的是配好之后打开就能用。
+    /// <para>
+    /// 现在每个健康节拍都会来对账一次，靠这张表退避：连不上的设备一次比一次
+    /// 等得久（10 → 20 → 40 → 60 秒封顶）。没有退避的话，一台拔了网线的设备
+    /// 会让每个节拍都卡在 TCP 连接超时上，健康循环跟着一起停摆。
+    /// </para>
+    /// </remarks>
+    private readonly Dictionary<string, RouteRetry> _retry = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>一条连不上的路由的重试状态。</summary>
+    private sealed class RouteRetry
+    {
+        /// <summary>连续失败次数，决定退避多久，也决定这一次要不要写日志。</summary>
+        public int Failures;
+
+        /// <summary>下一次可以再试的时刻。</summary>
+        public DateTime NextAt;
+    }
+
     /// <summary>0 = 存活，1 = 已释放。见 <see cref="DisposeAsync"/> 中关于重复释放的说明。</summary>
     private int _disposed;
 
@@ -216,12 +242,13 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         RouteCount = count;
         LastError = ok ? string.Empty : "本进程宿主无响应";
 
-        if (ok && !wasOnline)
-            // 刚恢复：按本地配置补注册所有设备
+        // 每个节拍都对账。看着像"注册风暴"，其实不是：已经在线的设备会被直接跳过，
+        // 连不上的按 _retry 退避，真正发起注册的只有"到点该重试的那几台"。
+        //
+        // 从"只在跃迁时对账"改成常驻，是因为本进程自带宿主——那一次跃迁
+        // 一辈子只发生在开机，之后哪怕 PLC 上了电、网线插回去了，也没有人再去连它。
+        if (ok)
             _ = ReconcileAsync(ct);
-        else if (ok)
-            // 持续在线：只同步路由清单，别的 UI 可能也在增删设备
-            _ = RefreshRoutesAsync(ct);
 
         // 宿主不可达时，所有路由状态一律置为离线——
         // 保留旧的"在线"会让操作员对着绿灯以为还能读写
@@ -316,16 +343,35 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         }
     }
 
-    /// <summary>宿主从离线恢复：把本地配置里尚未在 Host 上的路由重新注册。</summary>
+    /// <summary>
+    /// 把本地配置里尚未在 Host 上的路由注册回去。每个健康节拍跑一次。
+    /// </summary>
+    /// <remarks>
+    /// 这是"配好之后打开就能用"的实现处：设备只要在本地配置里，就由它一直去连，
+    /// 不需要人到设备页点「连接」。连不上的按 <see cref="_retry"/> 退避，
+    /// 上电之后自己会接上。
+    /// </remarks>
     private async Task ReconcileAsync (CancellationToken ct) {
         if (Interlocked.CompareExchange(ref _reconcileGate, 1, 0) != 0)
             return;
         try {
             IReadOnlyList<RouteDto> live = await Client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
             HashSet<string> present = new(live.Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase);
+            DateTime now = DateTime.UtcNow;
+            bool touched = false;
+
             foreach (WebDeviceRecord rec in _devices.GetAll()) {
                 if (string.IsNullOrWhiteSpace(rec.RouteId)) continue;
-                if (present.Contains(rec.RouteId)) continue;
+
+                // 已经在线：清掉退避记录，下次掉线时从最短间隔重新开始
+                if (present.Contains(rec.RouteId)) {
+                    lock (_routesGate) _retry.Remove(rec.RouteId);
+                    continue;
+                }
+
+                if (!DueForRetry(rec.RouteId, now)) continue;
+
+                touched = true;
                 var (ok, code, msg, _) = await Client.RegisterRouteAsync(
                     rec.RouteId,
                     rec.ProtocolId,
@@ -337,17 +383,71 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
                     rec.BaudRate,
                     rec.MinIoIntervalMs,
                     ct).ConfigureAwait(false);
-                if (ok)
-                    _log.Info("Reconcile", "已恢复路由 " + rec.RouteId);
-                else
-                    _log.Warn("Reconcile", rec.RouteId + " 恢复失败: [" + code + "] " + msg);
+
+                if (ok) {
+                    int tries;
+                    lock (_routesGate) {
+                        tries = _retry.TryGetValue(rec.RouteId, out RouteRetry? r) ? r.Failures : 0;
+                        _retry.Remove(rec.RouteId);
+                    }
+                    _log.Info(
+                        "Reconcile",
+                        "已连接 " + rec.RouteId + (tries > 0 ? "（自动重试第 " + (tries + 1) + " 次）" : string.Empty));
+                } else {
+                    NoteFailure(rec.RouteId, now, code, msg);
+                }
             }
-            await RefreshRoutesAsync(ct).ConfigureAwait(false);
+
+            // 一台都没动过就不必再拉一次清单——上面那次 QueryRoutes 已经是最新的
+            if (touched)
+                await RefreshRoutesAsync(ct).ConfigureAwait(false);
         } catch (OperationCanceledException) { throw; } catch (Exception ex) {
             _log.Warn("Reconcile", "对账失败: " + ex.Message);
         } finally {
             Interlocked.Exchange(ref _reconcileGate, 0);
             RaiseChanged();
+        }
+    }
+
+    /// <summary>这条连不上的路由，现在到点该再试一次了吗。</summary>
+    private bool DueForRetry (string routeId, DateTime now) {
+        lock (_routesGate) {
+            // 没有记录 = 头一回见它不在线，立刻试
+            if (!_retry.TryGetValue(routeId, out RouteRetry? r)) return true;
+            return now >= r.NextAt;
+        }
+    }
+
+    /// <summary>
+    /// 记一次连接失败，并把下次重试往后推。
+    /// </summary>
+    /// <remarks>
+    /// 退避 10 → 20 → 40 → 60 秒封顶。封顶是必要的：现场设备可能整天关着，
+    /// 指数涨上去会变成几小时才试一次，人把它上电之后要等很久才自己接上，
+    /// 那就又回到"得去点连接"了。
+    /// <para>
+    /// 日志只记第一次，以及之后每 10 次一条。每次都记的话，三台关机的设备
+    /// 一夜之间能刷出几千条一模一样的告警，把真正的故障淹掉。
+    /// </para>
+    /// </remarks>
+    private void NoteFailure (string routeId, DateTime now, string code, string message) {
+        int failures;
+        lock (_routesGate) {
+            if (!_retry.TryGetValue(routeId, out RouteRetry? r)) {
+                r = new RouteRetry();
+                _retry[routeId] = r;
+            }
+            r.Failures++;
+            failures = r.Failures;
+
+            int seconds = failures switch { 1 => 10, 2 => 20, 3 => 40, _ => 60 };
+            r.NextAt = now.AddSeconds(seconds);
+        }
+
+        if (failures == 1 || failures % 10 == 0) {
+            _log.Warn(
+                "Reconcile",
+                routeId + " 连接失败（第 " + failures + " 次，稍后自动重试）: [" + code + "] " + message);
         }
     }
 
