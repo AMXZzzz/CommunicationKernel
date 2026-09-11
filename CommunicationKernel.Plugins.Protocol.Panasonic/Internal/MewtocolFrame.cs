@@ -274,9 +274,18 @@ internal static class MewtocolFrame
         if (string.Equals(expected, bcc, StringComparison.OrdinalIgnoreCase))
             return OperationResult.Ok;
 
+        // 提示语<b>不预设介质</b>。此前只写「多为串口干扰或接线问题，可降低波特率
+        // 或缩短线缆」——而这条协议同样跑在 TCP 上，那里有自己的校验和，
+        // 线路把一位翻掉几乎不可能。照着这句去查网线，方向就完全错了。
+        //
+        // TCP 上出现 BCC 不符，绝大多数是<b>对方把校验算错了</b>。
+        // 最常见的一种写法错误直接点名：BCC 要从帧头 '%' 起算，漏掉它
+        // 会让每一帧都差一个固定值。
         return OperationResult.Fail(
             $"MEWTOCOL BCC 校验失败：帧内 {bcc}，按内容应为 {expected}。" +
-            "多为串口干扰或接线问题，可降低波特率或缩短线缆后重试。",
+            "串口链路上多为干扰或接线问题，可降低波特率、缩短线缆后重试；" +
+            "TCP 链路上线路出错的可能极低，应查对方是不是把 BCC 算错了" +
+            "（最常见是漏了帧头 '%' 没参与异或）。",
             KernelErrorCode.ProtocolError);
     }
 
