@@ -256,7 +256,10 @@ public sealed class EngineRuntime : IAsyncDisposable {
 
             if (!ShouldAttemptReconnect(probe.ErrorCode))
             {
-                PublishStatus(registration.RouteId, online: false, probe.ErrorCode, probe.ErrorMessage);
+                // 探活失败不等于掉线：对方回了一句「不认识这个地址」，
+                // 恰恰证明链路是通的。判成离线的话，探活地址在这台 PLC 上
+                // 不存在就会让一台通讯完全正常的设备永远显示成掉线
+                ApplyVerdict(registration.RouteId, probe.ErrorCode, probe.ErrorMessage);
                 return false;
             }
 
@@ -714,8 +717,11 @@ public sealed class EngineRuntime : IAsyncDisposable {
                 }
             }
 
-            // 不可重连的业务错误，或重连失败：标为离线并原样返回
-            PublishStatus(registration.RouteId, online: false, result.ErrorCode, result.ErrorMessage);
+            // 不可重连的业务错误，或重连失败。
+            // <b>不是一律标离线</b>：PLC 回了 NACK 说明链路好得很，只是这一帧被拒了；
+            // 参数非法则根本没发出去。把这两种判成掉线，会让一次写错地址
+            // 变成「整台设备不见了」，轮询跟着停掉，人去查一条没毛病的网线
+            ApplyVerdict(registration.RouteId, result.ErrorCode, result.ErrorMessage);
             _logger.LogWarning("Route '{RouteId}': IO failed: {Code} {Error}", registration.RouteId, result.ErrorCode, result.ErrorMessage);
             return result;
         } catch (Exception ex) {
@@ -772,8 +778,8 @@ public sealed class EngineRuntime : IAsyncDisposable {
                 }
             }
 
-            // 不可重连或重连失败：标离线，把原始错误交给调用方
-            PublishStatus(registration.RouteId, online: false, result.ErrorCode, result.ErrorMessage);
+            // 不可重连或重连失败。判定见 ApplyVerdict——写失败不等于设备掉线
+            ApplyVerdict(registration.RouteId, result.ErrorCode, result.ErrorMessage);
             _logger.LogWarning("Route '{RouteId}': write failed: {Code} {Error}", registration.RouteId, result.ErrorCode, result.ErrorMessage);
             return result;
         } catch (Exception ex) {
@@ -794,9 +800,36 @@ public sealed class EngineRuntime : IAsyncDisposable {
     /// 误判会在批量停止轮询时引发几十条路由同时重连。
     /// </remarks>
     private static bool ShouldAttemptReconnect(KernelErrorCode errorCode) =>
-        errorCode is KernelErrorCode.TransportIoError
-            or KernelErrorCode.TransportUnavailable
-            or KernelErrorCode.Timeout;
+        LinkHealth.ShouldAttemptReconnect(errorCode);
+
+    /// <summary>
+    /// 按这次失败对链路的判定去发布状态。
+    /// </summary>
+    /// <remarks>
+    /// 三条出路，见 <see cref="LinkVerdict"/>：对方答了话就标在线（带上错误码），
+    /// 压根没发出去就<b>什么都不改</b>，其余才标离线。
+    /// <para>
+    /// 此前这里一律标离线。于是往一个不存在的地址写一次，整台设备就在界面上
+    /// 消失了——而 KernelErrorCode.ProtocolError 的注释本来就写着
+    /// 「属报文问题，不是传输中断」。
+    /// </para>
+    /// </remarks>
+    private void ApplyVerdict(string routeId, KernelErrorCode errorCode, string errorMessage) {
+        switch (LinkHealth.Judge(errorCode)) {
+            case LinkVerdict.Alive:
+                // 在线，但把错误码一并带上——界面要看得出「通着，可是这一帧被拒了」
+                PublishStatus(routeId, online: true, errorCode, errorMessage);
+                break;
+
+            case LinkVerdict.Untouched:
+                // 没碰到链路，这次失败对它的状态一个字也没说
+                break;
+
+            default:
+                PublishStatus(routeId, online: false, errorCode, errorMessage);
+                break;
+        }
+    }
 
     /// <summary>
     /// 尝试重建该路由的物理连接。

@@ -966,6 +966,11 @@
     {
         if (v.LastReadAt is null) return "—";
 
+        // 只写点位不参与轮询（见 VariablePoller），它这一格的时间只会一路涨下去。
+        // 涨到「32.2s」时看着像通讯停了，而实际上那只是上一次手动读的时刻——
+        // 从来就没有人在替它刷新。给短横，别让它冒充一个在走的时钟
+        if (!v.CanRead) return "—";
+
         double s = (DateTime.Now - v.LastReadAt.Value).TotalSeconds;
         if (s < 0) return "0.0s";                        // 系统对时回拨
         if (s < 60) return s.ToString("0.0") + "s";

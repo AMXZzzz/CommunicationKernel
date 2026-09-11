@@ -12,6 +12,13 @@
     CommunicationKernel.Core.EngineRuntime.IRouteAssemblyService.AssembleAsync(CommunicationKernel.Core.EngineRuntime.Models.RegisterRouteCommand command, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<CommunicationKernel.Core.Abstractions.Results.OperationResult<CommunicationKernel.Core.EngineRuntime.RouteAssemblyResult>>
     CommunicationKernel.Core.EngineRuntime.IRouteAssemblyService.GetAvailableProtocols() -> System.Collections.Generic.IReadOnlyList<CommunicationKernel.Core.Protocol.Abstractions.ProtocolMetadata>
     CommunicationKernel.Core.EngineRuntime.IRouteAssemblyService.GetAvailableSerialPorts() -> System.Collections.Generic.IReadOnlyList<CommunicationKernel.Core.Transport.Abstractions.SerialPortInfo>
+    CommunicationKernel.Core.EngineRuntime.LinkHealth.Judge(CommunicationKernel.Core.Abstractions.Errors.KernelErrorCode errorCode) -> CommunicationKernel.Core.EngineRuntime.LinkVerdict
+    CommunicationKernel.Core.EngineRuntime.LinkHealth.ShouldAttemptReconnect(CommunicationKernel.Core.Abstractions.Errors.KernelErrorCode errorCode) -> System.Boolean
+    CommunicationKernel.Core.EngineRuntime.LinkVerdict.Alive : CommunicationKernel.Core.EngineRuntime.LinkVerdict
+    CommunicationKernel.Core.EngineRuntime.LinkVerdict.Down : CommunicationKernel.Core.EngineRuntime.LinkVerdict
+    CommunicationKernel.Core.EngineRuntime.LinkVerdict.Reconnect : CommunicationKernel.Core.EngineRuntime.LinkVerdict
+    CommunicationKernel.Core.EngineRuntime.LinkVerdict.Untouched : CommunicationKernel.Core.EngineRuntime.LinkVerdict
+    CommunicationKernel.Core.EngineRuntime.LinkVerdict.value__ : System.Int32
     CommunicationKernel.Core.EngineRuntime.Models.RegisterRouteCommand..ctor()
     CommunicationKernel.Core.EngineRuntime.Models.RegisterRouteCommand.Address { get; set; } -> System.String
     CommunicationKernel.Core.EngineRuntime.Models.RegisterRouteCommand.BaudRate { get; set; } -> System.Int32
@@ -60,4 +67,6 @@ class sealed CommunicationKernel.Core.EngineRuntime.Models.RouteStatusSnapshot
 class sealed CommunicationKernel.Core.EngineRuntime.PluginRouteAssemblyService
 class sealed CommunicationKernel.Core.EngineRuntime.RouteAssemblyResult
 class sealed CommunicationKernel.Core.EngineRuntime.StaticRouteAssemblyService
+class static CommunicationKernel.Core.EngineRuntime.LinkHealth
+enum CommunicationKernel.Core.EngineRuntime.LinkVerdict
 interface CommunicationKernel.Core.EngineRuntime.IRouteAssemblyService
