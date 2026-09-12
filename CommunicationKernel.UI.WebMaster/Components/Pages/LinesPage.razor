@@ -252,6 +252,7 @@
                                         <div class="pm-tb">
                                             <span class="h">参数名</span>
                                             <span class="h">单位</span>
+                                            <span class="h" title="只管 MES 页回显保留几位；写下去的换算仍按各工站那条变量自己的小数位">小数位</span>
                                             <span class="h">已指定变量</span>
                                             <span class="h"></span>
                                             @foreach (WebParam p in line.Params.ToList()) {
@@ -262,6 +263,12 @@
                                                     <input class="mono u" value="@p.Unit" placeholder="s / ℃"
                                                            aria-label="单位"
                                                            @onchange="e => Set(() => p.Unit = e.Value?.ToString() ?? string.Empty)" />
+                                                    @* 小数位由参数统一定，不跟着各站的变量走——
+                                                       否则甲站读出 340.0、乙站读出 340.00，
+                                                       界面会报一次根本不存在的「各站不一致」 *@
+                                                    <input class="mono u" type="number" min="0" max="6"
+                                                           value="@p.Decimals" aria-label="小数位"
+                                                           @onchange="e => Set(() => p.Decimals = Digits(e.Value?.ToString()))" />
                                                     <span class="cnt @(ParamBound(line, p) == 0 ? "warn" : null)">
                                                         @ParamBound(line, p) / @line.Stations.Count 站
                                                     </span>
@@ -991,6 +998,14 @@
         _panel = Panel.Line;
         _stationIndex = -1;
     }
+
+    /// <summary>把小数位输入框里的文本收进 0–6。</summary>
+    /// <remarks>
+    /// 认不出就当 0。输入框虽然限了 min/max，但那只拦得住上下箭头——
+    /// 直接粘一个 <c>99</c> 进去照样过得来，而 <c>F99</c> 会抛。
+    /// </remarks>
+    private static int Digits(string? text) =>
+        int.TryParse(text, out int n) ? Math.Clamp(n, 0, 6) : 0;
 
     /// <summary>这个参数已经有几个工站为它指定了变量。</summary>
     private static int ParamBound(WebLine line, WebParam p) =>

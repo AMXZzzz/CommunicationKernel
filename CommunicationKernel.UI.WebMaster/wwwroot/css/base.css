@@ -2039,15 +2039,28 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     margin-left: 8px;
     border-left: 1px solid var(--border);
 }
-.page-mes .line-params .pm { display: flex; align-items: center; gap: 6px; }
+/* 一个参数是一组，组内<b>绝不换行</b>。允许换行的话，「一轨宽度」会留在上一行，
+   而它的输入框和「下发」掉到下一行——操作员没法确定这个按钮发的是哪个参数。
+   宁可整组一起挤到下一行去。 */
+.page-mes .line-params .pm {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+}
 .page-mes .line-params .pm-n { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+/* 全局那条 input{width:100%} 在这里必须被摁住，而且要连 flex 一起摁：
+   只写 width 的话，flex 容器仍然会按剩余空间把它拉长。
+   设定值最多也就几位数，给宽了只是让一行里塞不下第二个参数。 */
 .page-mes .line-params .pm input {
-    width: 78px;
+    width: 64px;
+    min-width: 0;
+    flex: none;
     padding: 2px 6px;
     font-size: 12px;
     text-align: right;
 }
-.page-mes .line-params .pm-u { font-size: 11px; color: var(--text-dim); }
+.page-mes .line-params .pm-u { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
 /* 回显。「现在」两个字必须留着：不写的话，这个数字会被当成
    输入框里待发的值，而它其实是设备上已经生效的值 */
 .page-mes .line-params .pm-cur {
@@ -3274,7 +3287,7 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
    哪个参数还没有工站选变量。 */
 .page-lines .pm-tb {
     display: grid;
-    grid-template-columns: minmax(140px, 1fr) 90px max-content max-content;
+    grid-template-columns: minmax(140px, 1fr) 80px 64px max-content max-content;
     gap: 6px 12px;
     align-items: center;
     font-size: 13px;

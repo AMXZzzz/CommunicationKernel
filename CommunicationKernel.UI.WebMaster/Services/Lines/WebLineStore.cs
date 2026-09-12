@@ -195,6 +195,20 @@ public sealed class WebParam
 
     /// <summary>单位，例如 <c>s</c>、<c>℃</c>。可空。</summary>
     public string Unit { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 回显保留几位小数。
+    /// </summary>
+    /// <remarks>
+    /// 这一位<b>只管显示</b>，写下去的换算仍由各工站那条变量自己的 Decimals 负责——
+    /// 工程量怎么放进寄存器是设备的事，一条产线管不着。
+    /// <para>
+    /// 但显示必须由参数统一定，否则「各站设定一不一致」会误报：同一个宽度，
+    /// 甲站的变量配 1 位小数读出 <c>340.0</c>，乙站配 2 位读出 <c>340.00</c>，
+    /// 两个字符串不相等，界面就报一次根本不存在的不一致。
+    /// </para>
+    /// </remarks>
+    public int Decimals { get; set; }
 }
 
 /// <summary>某个工站把某个参数落在哪条变量上。</summary>

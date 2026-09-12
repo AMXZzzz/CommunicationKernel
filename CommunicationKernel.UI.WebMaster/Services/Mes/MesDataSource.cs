@@ -15,6 +15,8 @@
 // 与通讯层的关系：无。协议、字节序、小数位换算全在拿到这里之前就做完了。
 // -----------------------------------------------------------------------------
 
+using System.Globalization;
+
 using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
@@ -248,22 +250,53 @@ public sealed class MesDataSource : IMesDataSource
             // 不知道不等于不一样，拿读不到的那几站去凑「不一致」，
             // 只会让这条线上永远挂着一个假警报
             bool known = v is not null && stations[i].Online && !v.IsError && !IsStale(v);
-            string text = known ? WithUnit(v!, p.Unit) : Dash;
+            string text = known ? Round(v!.DisplayValue, p.Decimals) : Dash;
+
+            // 比对用的是<b>统一格式化之后</b>的文本，见 WebParam.Decimals：
+            // 甲站变量配 1 位小数、乙站配 2 位，同一个宽度会读成 340.0 和 340.00，
+            // 直接比字符串就报一次根本不存在的不一致
             if (known) seen.Add(text);
+
+            if (known && p.Unit.Length > 0) text += " " + p.Unit;
 
             rows.Add(new MesParamStation(i, stations[i].Name, bound, stations[i].Online, text));
         }
 
         bool mixed = seen.Distinct(StringComparer.Ordinal).Count() > 1;
 
+        string summary = seen.Count == 0
+            ? Dash
+            : mixed
+                ? "不一致"
+                : p.Unit.Length > 0 ? seen[0] + " " + p.Unit : seen[0];
+
         return new MesParam(
             p.Id,
             p.Name,
             p.Unit,
             rows.Count(r => r.Bound),
-            seen.Count == 0 ? Dash : mixed ? "不一致" : seen[0],
+            summary,
             mixed,
             rows);
+    }
+
+    /// <summary>
+    /// 把一个读回来的数按参数定的小数位重新格式化。
+    /// </summary>
+    /// <param name="text">变量给出的显示值，已按<b>变量自己</b>的小数位换算过。</param>
+    /// <param name="decimals">参数要求保留几位。</param>
+    /// <remarks>
+    /// 认不出是数的原样退回——读失败时这一格是错误码而不是读数，
+    /// 硬套 <c>F2</c> 会把「OFFLINE」变成一个看不懂的空串。
+    /// </remarks>
+    private static string Round(string text, int decimals)
+    {
+        if (decimals <= 0) return text;
+
+        return decimal.TryParse(
+            text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal d)
+            ? d.ToString("F" + Math.Clamp(decimals, 0, 6), CultureInfo.InvariantCulture)
+            : text;
     }
 
     /// <summary>算出三个控制按钮此刻的可用性。</summary>
