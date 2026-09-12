@@ -259,7 +259,7 @@ public sealed class MesDataSource : IMesDataSource
 
             if (known && p.Unit.Length > 0) text += " " + p.Unit;
 
-            rows.Add(new MesParamStation(i, stations[i].Name, bound, stations[i].Online, text));
+            rows.Add(new MesParamStation(stations[i].Name, bound, text));
         }
 
         bool mixed = seen.Distinct(StringComparer.Ordinal).Count() > 1;

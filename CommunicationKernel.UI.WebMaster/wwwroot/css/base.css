@@ -2581,40 +2581,6 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
    ============================================================================ */
 .add-form.cmd-dlg { width: 420px; max-width: 100%; }
 
-/* 参数逐站明细。比确认框宽：它要把每一站摊开，
-   而「哪一站没写到」正是打开这个弹窗的唯一理由 */
-.add-form.pm-dlg { width: 560px; max-width: 100%; }
-.pm-dlg .pm-bd { display: grid; gap: 14px; max-height: 62vh; overflow-y: auto; }
-.pm-dlg .pm-blk { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.pm-dlg .pm-blk-t {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 10px;
-    background: var(--surface3);
-    border-bottom: 1px solid var(--border);
-    font-size: 13px;
-}
-.pm-dlg .pm-blk-t .u { font-size: 11px; color: var(--text-dim); }
-.pm-dlg .pm-blk-t .cnt { font-size: 11.5px; color: var(--text-dim); }
-.pm-dlg .pm-blk-t .push { margin-left: auto; }
-.pm-dlg .pm-blk-t input { width: 88px; padding: 2px 6px; font-size: 12px; text-align: right; }
-.pm-dlg .pm-blk .notice { margin: 10px; }
-/* 逐站两列：站名 | 当前值。用 grid 而不是表格，
-   站名长度差得很多，表格会被最长的那个撑出一列空白 */
-.pm-dlg .pm-st {
-    display: grid;
-    grid-template-columns: minmax(90px, max-content) 1fr;
-    gap: 4px 14px;
-    padding: 8px 10px;
-    font-size: 12px;
-}
-.pm-dlg .pm-st .n { color: var(--text-muted); }
-.pm-dlg .pm-st .n.none { color: var(--text-dim); }
-.pm-dlg .pm-st .v { font-family: var(--font-mono); }
-.pm-dlg .pm-st .v.dim { color: var(--text-dim); font-family: var(--font-sans, inherit); }
-
 /* 标题按动作着色：启动是绿的，复位是琥珀的。
    两个弹窗长得一样时，连点两下很容易在第二个上按下不该按的那个 */
 .cmd-dlg .form-hd h3.go { color: var(--success-ink); }

@@ -271,17 +271,19 @@ public sealed record MesRelatedValue(
 /// 这个顺序是工艺信息本身——上板机在回流焊后面是错的。
 /// 因此排序责任在数据源，页面不得重排。
 /// </remarks>
-/// <summary>某个可下发参数在某一个工站上的现状。</summary>
-/// <param name="Index">工站序号。</param>
+/// <summary>
+/// 某个可下发参数在某一个工站上的现状。
+/// </summary>
 /// <param name="Name">工站显示名。</param>
 /// <param name="Bound">这一站有没有为这个参数指定变量。没指定＝这一站没有这个参数。</param>
-/// <param name="Online">这一站现在连得上吗。</param>
-/// <param name="ValueText">读回来的当前值，已带单位；读不到时是一条短横。</param>
+/// <param name="ValueText">读回来的当前值；读不到（没绑、离线、失败、陈旧）时是一条短横。</param>
+/// <remarks>
+/// 没有「在不在线」这一项：连不上时 <paramref name="ValueText"/> 本来就是短横，
+/// 再单列一个布尔量，就成了同一件事的两处表达，迟早有一处忘了跟着改。
+/// </remarks>
 public sealed record MesParamStation(
-    int Index,
     string Name,
     bool Bound,
-    bool Online,
     string ValueText);
 
 /// <summary>
