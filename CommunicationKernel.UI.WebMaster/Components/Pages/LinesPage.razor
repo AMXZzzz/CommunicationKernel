@@ -89,17 +89,27 @@
 
                         @* ================= 配置预览 ================= *@
                         <div class="preview">
+                            @* 标题先回答「这是什么」，再回答「能怎么操作」。
+                               原先第一行直接就是「点击整线头部 / 工站卡片编辑」——
+                               那是操作说明，而看的人还没弄清这一片画的是什么东西，
+                               于是整块看上去像一排来历不明的灰卡片。 *@
                             <div class="pv-hd">
                                 <b>配置预览</b>
-                                点击整线头部 / 工站卡片编辑 · 拖动 ⋮⋮ 调整顺序
+                                <span class="pv-what">这条线在 MES 页会排成什么样</span>
+                                <span class="pv-how">点整线条 / 工站卡片改它的配置 · 拖 ⋮⋮ 调工艺顺序</span>
                                 @* 这条标签必须有：预览画的是「配置成什么样」，不读设备。
                                    不写清楚的话，看到卡片上没有状态会以为设备掉线了。 *@
                                 <span class="tag">静态预览，不读设备</span>
                             </div>
 
                             <div class="pv-card">
+                                @* 整线条与工站卡是两类东西，必须长得不一样：
+                                   前者是这条线本身（线主控、整线报警、状态映射），
+                                   后者是线上的一台设备。原先两者都是灰底方块，
+                                   点开之后才发现配的不是同一层。 *@
                                 <button class="pv-line @(_panel == Panel.Line ? "sel" : null)" type="button"
                                         @onclick="() => _panel = Panel.Line">
+                                    <span class="kind">整线</span>
                                     <span class="h3">@(line.Name.Length > 0 ? line.Name : line.Id)</span>
                                     <span class="ctl">@ControllerText(line)</span>
                                     <span class="alarms">产线报警 <b>@line.Alarms.Count</b></span>
@@ -120,12 +130,22 @@
                                              @onclick="() => SelectStation(idx)">
                                             <span class="grip" title="按住拖动可调整工艺顺序">⋮⋮</span>
                                             <span class="n @(st.Alarms.Count > 0 ? "c" : null)" title="该站报警定义数">@st.Alarms.Count</span>
+                                            @* 工位号。这里的数字<b>是真的有含义</b>的——它就是工艺顺序，
+                                               拖动卡片改的正是它。不给号的话，一排卡片看上去是并列关系，
+                                               而它们其实是有先后的一条流水线。 *@
+                                            <span class="seq">@(idx + 1)</span>
                                             <div class="nm">@DeviceName(st.RouteId)</div>
                                             <div class="sub">@DeviceSub(st.RouteId)</div>
+                                            @* 三个点位的配没配。原先只把没配的调到 30% 透明度——
+                                               在深底上那和「配了但颜色浅」几乎分不出，得逐个悬停才知道。
+                                               现在配了的是实边，没配的是琥珀虚边，和卡片本身的琥珀边一套语言。 *@
                                             <div class="ops">
-                                                <i class="@(st.Start.Bound ? null : "off")" title="启动点位">启</i>
-                                                <i class="@(st.Stop.Bound ? null : "off")" title="停止点位">停</i>
-                                                <i class="@(st.Reset.Bound ? null : "off")" title="复位点位">复</i>
+                                                <i class="@(st.Start.Bound ? null : "off")"
+                                                   title="@(st.Start.Bound ? "已选启动点位" : "未选启动点位——MES 页按启动时这一站会被跳过")">启</i>
+                                                <i class="@(st.Stop.Bound ? null : "off")"
+                                                   title="@(st.Stop.Bound ? "已选停止点位" : "未选停止点位——MES 页按停止时这一站会被跳过")">停</i>
+                                                <i class="@(st.Reset.Bound ? null : "off")"
+                                                   title="@(st.Reset.Bound ? "已选复位点位" : "未选复位点位——MES 页按复位时这一站会被跳过")">复</i>
                                             </div>
                                         </div>
                                     }
@@ -136,8 +156,12 @@
                                     </button>
                                 </div>
 
+                                @* 图例。卡片上那几个记号原先只有 title，要悬停才看得见——
+                                   而「一眼过去这是什么」恰恰不允许悬停。 *@
                                 <div class="pv-ft">
-                                    <span>右上数字 = 该站报警定义数</span>
+                                    <span><b class="lg-seq">1</b> = 工位号，即工艺顺序</span>
+                                    <span><b class="lg-n">0</b> = 该站报警定义数</span>
+                                    <span><i class="lg-i">启</i><i class="lg-i off">停</i> = 启停复位点位，虚框为未选</span>
                                     <span>卡片名称与连接继承设备管理</span>
                                     @if (UnboundText(line) is { Length: > 0 } warn) {
                                         <span class="warn">⚠ @warn</span>

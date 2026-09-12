@@ -33,6 +33,11 @@
 @{
     MesSnapshot snap = Mes.Snapshot();
     MesAlarm? detail = snap.Alarms.FirstOrDefault(a => a.Id == _detailId);
+
+    // 保持清单也只取一份。Control.Holds 每次调用都现算一份新列表，
+    // 而下面每条产线的状态徽标和启停按钮都要问它一次——
+    // 在循环里取的话，一屏五条线就是三十次重算，还可能各自看到不同时刻的状态
+    IReadOnlyList<MesHold> holds = Control.Holds;
 }
 
 <div class="page page-mes">
@@ -69,19 +74,20 @@
         <span class="meta">周期 <b>@snap.PollText</b> · 上次 <b>@snap.LastUpdate</b></span>
     </div>
 
-    @* 正在重试启动。这一条<b>必须常驻可见</b>：后台每几秒就往设备发一次启动，
-       而操作员可能已经走开了。旁边那个「中止」是他随时能踩的刹车。 *@
-    @foreach (MesRetry r in Control.Retries) {
-        <div class="status-msg banner-strip status-warn retry-strip" @key="r.LineId">
+    @* 有指令在保持。这一条<b>必须常驻可见</b>：后台每几秒就核一次，掉出目标状态的
+       工站会被重新下发，而操作员可能已经走开了。旁边那个「撤销」是他随时能踩的刹车。 *@
+    @foreach (MesHold h in holds) {
+        <div class="status-msg banner-strip status-warn retry-strip" @key="h.LineId">
             <span class="spin"></span>
             <span>
-                <b>@r.LineName</b> 正在重试启动（第 @r.Round 轮，还剩 @r.SecondsLeft 秒）
-                @if (r.Pending.Count > 0) {
-                    <text> · 未启动：@string.Join("、", r.Pending)</text>
+                <b>@h.LineName</b> 指令保持中 @HoldWhat(h)
+                <span class="dim">（已 @h.Elapsed，已重发 @h.Round 轮）</span>
+                @if (h.Pending.Count > 0) {
+                    <text> · 未到位：@string.Join("、", h.Pending)</text>
                 }
             </span>
             <button class="btn-sm danger" type="button"
-                    @onclick="() => Control.CancelRetry(r.LineId)">中止重试</button>
+                    @onclick="() => Control.CancelHold(h.LineId)">撤销保持</button>
         </div>
     }
 
@@ -122,6 +128,10 @@
         @foreach (MesLine line in snap.Lines) {
             int lineAlarms = snap.Alarms.Count(a => a.LineName == line.Name && !a.Acked);
 
+            @* 这条线保持着什么。整线徽标、整线三个按钮、每张工站卡片上的三个小按钮
+               都读它——取一次传下去，免得同一帧里各处看到不同时刻的保持状态 *@
+            MesHold? hold = holds.FirstOrDefault(h => string.Equals(h.LineId, line.Id, StringComparison.Ordinal));
+
             <section class="line @(lineAlarms > 0 ? "alarm" : null)" @key="line.Id">
                 <div class="line-hd">
                     <h2>@line.Name</h2>
@@ -133,7 +143,16 @@
                     } else {
                         <span class="ctl">@line.Stations.Count 站 · @line.OnlineCount 在线</span>
                     }
-                    <span class="state @MesDisplay.Css(line.State)">@MesDisplay.Code(line.State)</span>
+                    @* 按钮左边这枚徽标说的是 <b>MES 把这条线指到哪儿了</b>，
+                       而不是单纯把状态点位读出来。两者会不一致，而那种不一致
+                       恰恰是最该看见的：指令已经发下去了，设备却没跑起来。
+
+                       任一工站报警时一律先报警——那一刻别的都要让位，
+                       而且报警的工站已经退出了启动保持，得有人去现场再按一次。
+
+                       没有保持中的指令时退回读回来的状态：现场从本地按钮起的线
+                       在 MES 这边没有任何意图，此时报「未下发」会盖掉「它其实在跑」。 *@
+                    <span class="state @CmdCss(line, hold)" title="@CmdWhy(line, hold)">@CmdText(line, hold)</span>
 
                     @* 这三个按钮按下去 PLC 真的会动。启动与复位走确认弹窗，停止不走——
                        挡住让设备动起来的那两个，绝不给「停」加一道门。
@@ -146,12 +165,18 @@
 
                        唯一仍然置灰的是下发在途（_busy）：那不是「不能做」，
                        是「正在做」，此时再按会让两帧写入挤在一起。 *@
+                    @* 启动与停止互斥：按下的那个亮着，另一个退成描边。
+                       这两个是一对<b>状态</b>而不是一对动作——按下启动之后，
+                       MES 会一直把这条线维持在启动上，直到有人按停止。
+                       不标出来的话，两个一样亮的按钮看不出这条线正被往哪个方向拉。
+
+                       互斥只做在<b>外观</b>上，绝不禁用另一个：任何时候都必须能按停止。 *@
                     <div class="line-ops">
-                        <button class="btn ok" type="button"
+                        <button class="btn ok @(hold is { StartHeld: > 0 } ? "on" : null)" type="button"
                                 disabled="@_busy"
                                 title="@line.Controls.Start.Reason"
                                 @onclick="() => Ask(line, -1, MesCommand.Start)">▶ 启动</button>
-                        <button class="btn stop" type="button"
+                        <button class="btn stop @(hold is { StopHeld: > 0 } ? "on" : null)" type="button"
                                 disabled="@_busy"
                                 title="@line.Controls.Stop.Reason"
                                 @onclick="() => Run(line.Id, -1, MesCommand.Stop)">■ 停止</button>
@@ -204,12 +229,19 @@
                             @* 主显值那行始终占位：空着时不留高度的话，
                                同一排卡片会高低不齐，工艺流看起来像断了 *@
                             <div class="sub">@(st.SubText.Length > 0 ? st.SubText : "—")</div>
+                            @* 工站卡片上的互斥要<b>按站算</b>，不能跟着整线走。
+                               整条线保持着启动、其中一站被单独按停，是现场常态
+                               （那一站有人在处理料）。跟着整线画的话，
+                               这张卡片会亮着「启」，而它实际上正被保持在停止上——
+                               而那恰恰是唯一一张旁边站着人的卡片。 *@
                             <div class="ops">
-                                <button class="btn-sm ok" type="button"
+                                <button class="btn-sm ok @(Held(hold, st.Index) == MesCommand.Start ? "on" : null)"
+                                        type="button"
                                         disabled="@_busy"
                                         title="@st.Controls.Start.Reason"
                                         @onclick="() => Ask(line, st.Index, MesCommand.Start)">启</button>
-                                <button class="btn-sm stop" type="button"
+                                <button class="btn-sm stop @(Held(hold, st.Index) == MesCommand.Stop ? "on" : null)"
+                                        type="button"
                                         disabled="@_busy"
                                         title="@st.Controls.Stop.Reason"
                                         @onclick="() => Run(line.Id, st.Index, MesCommand.Stop)">停</button>
@@ -575,14 +607,16 @@
                         }
                     </p>
 
-                    @* 整线启动会在后台持续重试。这件事必须<b>按之前</b>就说清楚——
-                       一个按完还会自己继续发指令的按钮，操作员有权在按下前知道。 *@
-                    @if (_ask.Command == MesCommand.Start && _ask.StationIndex < 0) {
+                    @* 启动按下去之后不会停。这件事必须<b>按之前</b>就说清楚——
+                       一个按完还会自己继续发指令、而且没有期限的按钮，
+                       操作员有权在按下前知道它会一直发到什么时候。 *@
+                    @if (_ask.Command == MesCommand.Start) {
                         <p class="warn-line">
-                            <b>按下后会持续重试未启动的工站</b>，每 5 秒一轮，最长 2 分钟，
-                            直到读到运行状态为止。<br />
-                            报警的工站立即放弃；按「停止」或「复位」即中止重试，
-                            也可以在页面顶部的提示条上随时中止。
+                            <b>按下之后这个状态会一直保持住。</b>每 5 秒核一次，工站掉出运行状态
+                            （掉线、断电重启、被现场停掉）就重新下发，<b>没有期限</b>——
+                            断电检修的设备再上电时也会被自动启动。<br />
+                            报警的工站会退出保持，清除报警后要重新按一次；
+                            按「停止」「复位」或页面顶部提示条上的「撤销保持」可随时解除。
                         </p>
                     }
                 </div>
@@ -942,6 +976,102 @@
 
     /// <summary>横幅样式类，取值与其他页面一致。</summary>
     private string _bannerClass = string.Empty;
+
+    // =========================================================================
+    // 保持状态的显示
+    // =========================================================================
+
+    /// <summary>这一站被保持在哪个指令上；没有保持就是 null。</summary>
+    private static MesCommand? Held(MesHold? hold, int stationIndex) =>
+        hold is not null && hold.Stations.TryGetValue(stationIndex, out MesCommand c) ? c : null;
+
+    /// <summary>这条线上有没有正在报警的工站。</summary>
+    /// <remarks>
+    /// 看的是<b>状态点位读出来的</b>报警，不是报警规则命中的条数：
+    /// 前者代表设备自己说「我故障了」，也正是让工站退出启动保持的那一件事。
+    /// </remarks>
+    private static bool AnyAlarm(MesLine line) =>
+        line.Stations.Any(s => s.State == MesState.Alarm);
+
+    /// <summary>按钮左边那枚徽标的文字。</summary>
+    /// <remarks>
+    /// 优先级是定死的：报警 › 保持中的指令 › 读回来的状态。
+    /// 报警排第一是因为它要人到现场；保持排在读数之前，是因为
+    /// 「发了启动但还没跑起来」和「本来就没发过」必须分得开。
+    /// </remarks>
+    private static string CmdText(MesLine line, MesHold? hold)
+    {
+        if (AnyAlarm(line)) return "报警";
+        if (hold is null) return MesDisplay.Code(line.State);
+        if (hold.StartHeld > 0 && hold.StopHeld > 0) return "启停并存";
+        if (hold.StartHeld > 0) return hold.Pending.Count > 0 ? "启动中" : "已启动";
+        if (hold.StopHeld > 0) return hold.Pending.Count > 0 ? "停止中" : "已停止";
+
+        return MesDisplay.Code(line.State);
+    }
+
+    /// <summary>
+    /// 徽标的样式类，与 <see cref="CmdText"/> 同一套优先级。
+    /// </summary>
+    /// <remarks>
+    /// 到位的两档直接借用 <see cref="MesDisplay.Css"/> 那套 run / stop / alarm，
+    /// 颜色语义本来就一致，再造一套只会让同一个绿在两处慢慢跑偏。
+    /// 新增的三个是原来那套表达不了的：going / halting 是「发了还没到」，
+    /// mixed 是「同一条线上两种相反的意图并存」。
+    /// </remarks>
+    private static string CmdCss(MesLine line, MesHold? hold)
+    {
+        if (AnyAlarm(line)) return "alarm";
+        if (hold is null) return MesDisplay.Css(line.State);
+        if (hold.StartHeld > 0 && hold.StopHeld > 0) return "mixed";
+        if (hold.StartHeld > 0) return hold.Pending.Count > 0 ? "going" : "run";
+        if (hold.StopHeld > 0) return hold.Pending.Count > 0 ? "halting" : "stop";
+
+        return MesDisplay.Css(line.State);
+    }
+
+    /// <summary>
+    /// 徽标的悬停说明。
+    /// </summary>
+    /// <remarks>
+    /// 徽标只有两三个字，而它背后是「谁在保持、保持了多久、哪几站还没到位」。
+    /// 这几件事写不进徽标，但少了它们，操作员看到「启动中」也不知道卡在哪一站。
+    /// </remarks>
+    private static string CmdWhy(MesLine line, MesHold? hold)
+    {
+        string[] bad = line.Stations
+            .Where(s => s.State == MesState.Alarm)
+            .Select(s => s.Name)
+            .ToArray();
+
+        if (bad.Length > 0)
+        {
+            return "工站报警：" + string.Join("、", bad)
+                + "。报警的工站已退出启动保持——清除报警后要重新按一次「启动」。";
+        }
+
+        if (hold is null)
+        {
+            return "这条线现在没有保持中的指令，徽标显示的是状态点位读回来的状态。"
+                + "按「启动」或「停止」之后，MES 会一直把这条线维持在那个状态上。";
+        }
+
+        return "保持中：" + HoldWhat(hold) + "；已保持 " + hold.Elapsed + "，已重发 " + hold.Round + " 轮。"
+            + (hold.Pending.Count > 0
+                ? "还没到位：" + string.Join("、", hold.Pending) + "，仍在持续下发。"
+                : "全部工站已到位，掉出去会自动重新下发。");
+    }
+
+    /// <summary>把一条保持压成「启动 N 站 · 停止 M 站」。</summary>
+    private static string HoldWhat(MesHold hold)
+    {
+        List<string> parts = new();
+
+        if (hold.StartHeld > 0) parts.Add("启动 " + hold.StartHeld + " 站");
+        if (hold.StopHeld > 0) parts.Add("停止 " + hold.StopHeld + " 站");
+
+        return parts.Count > 0 ? string.Join(" · ", parts) : "（无工站）";
+    }
 
     /// <summary>打开确认弹窗。</summary>
     /// <remarks>

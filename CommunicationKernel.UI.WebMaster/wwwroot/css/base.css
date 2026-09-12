@@ -1884,6 +1884,32 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 }
 .page-mes .btn-sm.alarm-open { color: var(--danger-ink); border-color: rgba(239, 68, 68, .5); }
 
+/* 启动 / 停止互斥。保持中的那一个点亮成实底，另一个仍是描边。
+   这一对不是两个动作，而是一条线的两个<b>状态</b>：按下启动之后 MES 会一直把
+   这条线维持在启动上，直到有人按停止。两个一样的描边按钮看不出这条线
+   正被往哪个方向拉，而那恰恰是一屏里最该一眼看见的事。
+
+   互斥只做在外观上，<b>绝不禁用另一个</b>：停止任何时候都必须按得动，
+   包括「它本来就在停」的时候——现场按停止是为了确认，不是为了改变状态。 */
+.page-mes .btn.ok.on {
+    background: rgba(34, 197, 94, .18);
+    border-color: var(--success);
+    box-shadow: inset 0 0 0 1px rgba(34, 197, 94, .35);
+}
+.page-mes .btn.stop.on {
+    background: rgba(239, 68, 68, .18);
+    border-color: var(--danger);
+    box-shadow: inset 0 0 0 1px rgba(239, 68, 68, .35);
+}
+/* 点亮的那个前面加一个实心点。只靠底色的话，红绿色觉障碍的人
+   看到的是两个亮度相近的按钮——而这两个按钮的后果完全相反 */
+.page-mes .btn.ok.on::before,
+.page-mes .btn.stop.on::before { content: "\25CF\00A0"; font-size: 9px; vertical-align: 1px; }
+
+/* 工站卡片上那三个小按钮同理。卡片本来就挤，只上底色不加圆点 */
+.page-mes .btn-sm.ok.on { border-color: var(--success); background: rgba(34, 197, 94, .16); }
+.page-mes .btn-sm.stop.on { border-color: var(--danger); background: rgba(239, 68, 68, .16); }
+
 /* 六格汇总。顶边一道 2px 色条：格子之间只靠边框分隔时，
    六个等宽方块会读成一张表格而不是六个独立指标。 */
 .page-mes .mes-sum {
@@ -1972,6 +1998,30 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 }
 @keyframes mes-blink { 50% { background: rgba(239, 68, 68, .3); } }
 @media (prefers-reduced-motion: reduce) { .page-mes .state.alarm { animation: none; } }
+
+/* 「指令发下去了，还没到位」。颜色与到位那一档同色，但边框是虚线——
+   同色是因为方向没变，虚线是因为这不是一个稳态：还在一轮一轮地发。
+   换一种颜色反而更糟：那会读成第三种状态，而它只是同一件事的过程。 */
+.page-mes .state.going {
+    color: var(--success-ink);
+    border-color: rgba(34, 197, 94, .5);
+    border-style: dashed;
+    background: rgba(34, 197, 94, .1);
+}
+.page-mes .state.halting {
+    color: var(--warning-ink);
+    border-color: rgba(245, 158, 11, .5);
+    border-style: dashed;
+    background: rgba(245, 158, 11, .1);
+}
+/* 同一条线上并存着两种相反的意图：整线保持着启动，其中某一站被单独按停。
+   这既不是运行也不是停止，给中性蓝而不是绿或黄——逼人去看清是哪一站，
+   而不是扫一眼颜色就当整条线都在那个方向上。 */
+.page-mes .state.mixed {
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    background: var(--accent-dim);
+}
 
 .page-mes .line-ops { display: flex; gap: 6px; align-items: center; }
 
@@ -2434,6 +2484,8 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     flex-wrap: wrap;
 }
 .page-mes .retry-strip > span:nth-of-type(2) { flex: 1; min-width: 0; }
+/* 轮数与时长压下去一档：它们是佐证，不是横幅要说的那件事 */
+.page-mes .retry-strip .dim { color: var(--text-dim); }
 
 /* 转圈：静止的文字看久了分不清是正在重试还是卡住了 */
 .page-mes .retry-strip .spin {
@@ -2686,6 +2738,10 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     color: var(--text-dim);
 }
 .page-lines .pv-hd b { color: var(--text-muted); font-weight: 600; font-size: 13px; }
+/* 「这是什么」要比「怎么操作」亮一档。原先两句一个颜色一个字号并排，
+   眼睛先读到的是操作说明，而那时候还不知道这一片画的是什么东西。 */
+.page-lines .pv-hd .pv-what { color: var(--text-muted); }
+.page-lines .pv-hd .pv-how { color: var(--text-dim); }
 .page-lines .pv-hd .tag { margin-left: auto; }
 .page-lines .pv-card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 
@@ -2707,6 +2763,18 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 }
 .page-lines .pv-line:hover { background: #2b2e33; }
 .page-lines .pv-line.sel { border-left-color: var(--accent); background: var(--accent-dim); }
+/* 「整线」二字。这一条和下面那排工站卡片配的不是同一层东西——
+   一个是这条线本身，一个是线上的设备。不标出来的话，
+   两排同色方块看上去是同一类，点开才发现配的东西对不上。 */
+.page-lines .pv-line .kind {
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--surface2);
+    color: var(--text-dim);
+    font-size: 10.5px;
+    letter-spacing: .08em;
+}
 .page-lines .pv-line .h3 { font-size: 14px; font-weight: 600; }
 .page-lines .pv-line .ctl { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-dim); }
 .page-lines .pv-line .alarms { margin-left: auto; font-size: 11.5px; color: var(--text-dim); }
@@ -2750,14 +2818,20 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     border: 6px solid transparent;
     border-top-color: var(--accent);
 }
-.page-lines .pst:not(:first-child)::before {
-    content: "";
+/* 工站之间的连接改成箭头。原先是一条 16px 的灰线——线只说明「挨着」，
+   箭头才说明「有先后」，而这排卡片的排序正是工艺顺序，拖动改的就是它。
+   末尾那张「＋ 添加工站」不给箭头：它不是工艺流上的一环。 */
+.page-lines .pst:not(:first-child):not(.ghost)::before {
+    content: "\203A";
     position: absolute;
-    left: -17px;
+    left: -15px;
     top: 50%;
-    width: 16px;
-    height: 2px;
-    background: var(--border);
+    width: 14px;
+    transform: translateY(-50%);
+    color: var(--text-dim);
+    font-size: 17px;
+    line-height: 1;
+    text-align: center;
 }
 .page-lines .pst .grip {
     position: absolute;
@@ -2770,6 +2844,20 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     cursor: grab;
 }
 .page-lines .pst .grip:hover { color: var(--text); }
+/* 工位号。数字在这里<b>是有含义的</b>——它就是工艺顺序，拖动卡片改的正是它，
+   所以给它一个位置而不是让人从左往右数。 */
+.page-lines .pst .seq {
+    display: inline-block;
+    min-width: 15px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--surface3);
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 14px;
+}
+.page-lines .pst.sel .seq { background: var(--accent-dim); color: var(--accent-ink); }
 .page-lines .pst .nm { margin-top: 2px; font-weight: 600; }
 .page-lines .pst .sub {
     margin-top: 2px;
@@ -2803,10 +2891,19 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     font-family: var(--font-mono);
     font-size: 10px;
     line-height: 14px;
-    color: var(--text-dim);
+    color: var(--text-muted);
     font-style: normal;
 }
-.page-lines .pst .ops i.off { opacity: .3; }
+/* 没选点位的那一个：虚框 + 灰字，读作「这一格还空着」。
+   原先只把它调到 30% 透明度——在深底上，那和「选了但颜色浅」几乎分不出，
+   得逐个悬停才知道少了哪一个，而这正是一眼该看见的事。
+   琥珀色和卡片本身那圈「点位没选全」的边是同一套语言。 */
+.page-lines .pst .ops i.off {
+    opacity: .8;
+    border-style: dashed;
+    border-color: rgba(245, 158, 11, .45);
+    color: var(--text-dim);
+}
 /* 末尾那张「＋ 添加工站」是虚线占位，不参与拖动 */
 .page-lines .pst.ghost { border-style: dashed; opacity: .55; }
 .page-lines .pst.ghost:hover { opacity: 1; border-color: var(--accent); }
@@ -2823,6 +2920,39 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-lines .pv-ft b { font-family: var(--font-mono); color: var(--text-muted); font-weight: 500; }
 .page-lines .pv-ft .warn { color: var(--warning-ink); }
 .page-lines .pv-ft .push { margin-left: auto; }
+/* 图例里的记号照着卡片上的样子画。写成文字描述（「右上数字 =」）时，
+   人得先在卡片上找到那个位置才对得上号；画出来就不用找了。 */
+.page-lines .pv-ft .lg-seq {
+    display: inline-block;
+    min-width: 15px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--surface3);
+    color: var(--text-dim);
+    font-size: 10px;
+    line-height: 14px;
+    text-align: center;
+}
+.page-lines .pv-ft .lg-n { font-family: var(--font-mono); color: var(--text-dim); }
+.page-lines .pv-ft .lg-i {
+    display: inline-block;
+    width: 22px;
+    height: 16px;
+    margin-right: 2px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-style: normal;
+    line-height: 14px;
+    text-align: center;
+}
+.page-lines .pv-ft .lg-i.off {
+    border-style: dashed;
+    border-color: rgba(245, 158, 11, .45);
+    color: var(--text-dim);
+}
 
 /* ---------------------------------------------------------- 详情面板 */
 .page-lines .det-hd {
