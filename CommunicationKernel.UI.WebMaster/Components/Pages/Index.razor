@@ -218,9 +218,7 @@
                                 <button class="btn-sm" type="button" disabled="@_busy"
                                         title="写到这条线上 @p.BoundCount 个指定了变量的工站"
                                         @onclick="() => AskParam(line, p)">下发</button>
-                                <span class="pm-cur @(p.Mixed ? "mix" : null)" title="@ParamWhy(p)">
-                                    现在 @p.ValueText
-                                </span>
+                                <span class="pm-cur @(p.Mixed ? "mix" : null)" title="@ParamWhy(p)">@p.ValueText</span>
                             </div>
                         }
 
@@ -1274,7 +1272,7 @@
     /// </summary>
     /// <remarks>
     /// 只活在页面里，不进配置。存下来就成了「上次发的是多少」，
-    /// 而那件事该由设备回答——界面上那个「现在」读的是各工站变量的当前值。
+    /// 而那件事该由设备回答——「下发」右边那一格读的是各工站变量的当前值。
     /// </remarks>
     private readonly Dictionary<string, string> _draft = new(StringComparer.Ordinal);
 

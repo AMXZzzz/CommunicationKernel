@@ -2061,8 +2061,9 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     text-align: right;
 }
 .page-mes .line-params .pm-u { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
-/* 回显。「现在」两个字必须留着：不写的话，这个数字会被当成
-   输入框里待发的值，而它其实是设备上已经生效的值 */
+/* 回显：设备上此刻的值，不是输入框里待发的那个。
+   两者靠位置与字色分开——待发的在左边、是可编辑的输入框、亮色；
+   这一格在「下发」右边、不可编辑、暗一档。悬停能看到逐站的值。 */
 .page-mes .line-params .pm-cur {
     font-family: var(--font-mono);
     font-size: 11.5px;
