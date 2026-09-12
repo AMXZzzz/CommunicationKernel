@@ -2025,6 +2025,45 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 
 .page-mes .line-ops { display: flex; gap: 6px; align-items: center; }
 
+/* 参数下发。摆在启停右边那片空白里——那片空白原本什么也不说，
+   而「这条线现在的设定是多少」恰恰是操作员第二想知道的事（第一是它跑没跑）。
+
+   刻意比启停三个按钮<b>轻一档</b>：参数改的是设定值，启停改的是机器动不动。
+   两者一样重的话，一屏扫过去分不出哪个按下去会让东西动起来。 */
+.page-mes .line-params {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding-left: 14px;
+    margin-left: 8px;
+    border-left: 1px solid var(--border);
+}
+.page-mes .line-params .pm { display: flex; align-items: center; gap: 6px; }
+.page-mes .line-params .pm-n { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.page-mes .line-params .pm input {
+    width: 78px;
+    padding: 2px 6px;
+    font-size: 12px;
+    text-align: right;
+}
+.page-mes .line-params .pm-u { font-size: 11px; color: var(--text-dim); }
+/* 回显。「现在」两个字必须留着：不写的话，这个数字会被当成
+   输入框里待发的值，而它其实是设备上已经生效的值 */
+.page-mes .line-params .pm-cur {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+}
+/* 各站读回来的值不一样。多半是某一次整线下发时有工站没连上，
+   结果半条线新设定、半条线旧设定——不标出来，要等产品尺寸对不上才有人发现 */
+.page-mes .line-params .pm-cur.mix {
+    color: var(--warning-ink);
+    border-bottom: 1px dashed rgba(245, 158, 11, .6);
+    cursor: help;
+}
+
 /* 三个控制按钮都按不了时旁边那句原因。做成链接：
    它既要说明为什么，也要给出去哪儿改——两件事一个控件解决。
    不用警示色：这是「还没配」，不是「出事了」。 */
@@ -2528,6 +2567,40 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
    看清三件事：对谁、写什么、会发生什么物理动作。
    ============================================================================ */
 .add-form.cmd-dlg { width: 420px; max-width: 100%; }
+
+/* 参数逐站明细。比确认框宽：它要把每一站摊开，
+   而「哪一站没写到」正是打开这个弹窗的唯一理由 */
+.add-form.pm-dlg { width: 560px; max-width: 100%; }
+.pm-dlg .pm-bd { display: grid; gap: 14px; max-height: 62vh; overflow-y: auto; }
+.pm-dlg .pm-blk { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.pm-dlg .pm-blk-t {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    background: var(--surface3);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+.pm-dlg .pm-blk-t .u { font-size: 11px; color: var(--text-dim); }
+.pm-dlg .pm-blk-t .cnt { font-size: 11.5px; color: var(--text-dim); }
+.pm-dlg .pm-blk-t .push { margin-left: auto; }
+.pm-dlg .pm-blk-t input { width: 88px; padding: 2px 6px; font-size: 12px; text-align: right; }
+.pm-dlg .pm-blk .notice { margin: 10px; }
+/* 逐站两列：站名 | 当前值。用 grid 而不是表格，
+   站名长度差得很多，表格会被最长的那个撑出一列空白 */
+.pm-dlg .pm-st {
+    display: grid;
+    grid-template-columns: minmax(90px, max-content) 1fr;
+    gap: 4px 14px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
+.pm-dlg .pm-st .n { color: var(--text-muted); }
+.pm-dlg .pm-st .n.none { color: var(--text-dim); }
+.pm-dlg .pm-st .v { font-family: var(--font-mono); }
+.pm-dlg .pm-st .v.dim { color: var(--text-dim); font-family: var(--font-sans, inherit); }
 
 /* 标题按动作着色：启动是绿的，复位是琥珀的。
    两个弹窗长得一样时，连点两下很容易在第二个上按下不该按的那个 */
@@ -3045,6 +3118,16 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     align-items: center;
     font-size: 13px;
 }
+/* 表中的一条分隔说明，横跨三列。参数行和启停行摆在同一张表里，
+   但它们「没选＝漏配」和「没选＝本站没有」的含义相反，中间得有句话把两段隔开 */
+.page-lines .bind .sep {
+    grid-column: 1 / -1;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 11px;
+    color: var(--text-dim);
+}
 .page-lines .bind .h {
     padding-bottom: 4px;
     border-bottom: 1px solid var(--border);
@@ -3184,3 +3267,35 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 
 /* 模板表「小数」列里的占位横杠与不可选提示 */
 .tpl-table .dim { color: var(--text-dim); }
+
+/* ------------------------------------------------ 可下发参数（产线配置） */
+/* 四列：参数名 | 单位 | 已指定变量 | 删除。表头与行同用一张 grid，
+   各行自己再 flex 的话，表头对不齐——而这张表的价值就在于一眼看出
+   哪个参数还没有工站选变量。 */
+.page-lines .pm-tb {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) 90px max-content max-content;
+    gap: 6px 12px;
+    align-items: center;
+    font-size: 13px;
+}
+.page-lines .pm-tb .h {
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-dim);
+}
+/* display: contents 让这一层只为 @key 存在，不打断上面那张 grid 的列 */
+.page-lines .pm-row { display: contents; }
+.page-lines .pm-tb input.u { text-align: center; }
+.page-lines .pm-tb .cnt { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
+/* 一个工站都没选时标琥珀：这个参数在 MES 页是发不出去的，
+   而配置页这边看上去一切正常 */
+.page-lines .pm-tb .cnt.warn { color: var(--warning-ink); }
+.page-lines .pm-add {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+}
+.page-lines .pm-add .warn { font-size: 11.5px; color: var(--warning-ink); }

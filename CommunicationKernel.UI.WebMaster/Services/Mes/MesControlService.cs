@@ -124,6 +124,23 @@ public interface IMesControlService
     /// </remarks>
     Task<MesControlOutcome> ExecuteAsync(string lineId, int stationIndex, MesCommand command);
 
+    /// <summary>
+    /// 把一个参数值下发到这条线上每个为它指定了变量的工站。
+    /// </summary>
+    /// <param name="lineId">产线 Id。</param>
+    /// <param name="paramId">参数 Id，见 <c>WebLine.Params</c>。</param>
+    /// <param name="value">要写的值，按各工站那条变量自己的数据类型与小数位换算。</param>
+    /// <remarks>
+    /// <b>不保持</b>：写一次就完了，不会再补写。设定值现场常要在 HMI 上微调，
+    /// 保持会把人刚调好的值改回去。丢没丢由回显负责说——MES 页显示的是
+    /// 各工站读回来的当前值，不是上次发的值。
+    /// <para>
+    /// 没为这个参数指定变量的工站直接跳过，不算失败：一条线上
+    /// 「每台设备都有同一个设定」本来就不成立。
+    /// </para>
+    /// </remarks>
+    Task<MesControlOutcome> WriteParamAsync(string lineId, string paramId, string value);
+
     /// <summary>当前有指令在保持的产线；没有时为空。</summary>
     IReadOnlyList<MesHold> Holds { get; }
 
@@ -235,6 +252,28 @@ public sealed class MesControlService : IMesControlService
         return await WholeLineAsync(line, command).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    public async Task<MesControlOutcome> WriteParamAsync(string lineId, string paramId, string value)
+    {
+        WebLine? line = _lines.Get(lineId);
+        if (line is null)
+            return Fail("LINE_GONE", "产线已不存在，刷新页面。");
+
+        WebParam? p = line.Params
+            .FirstOrDefault(x => string.Equals(x.Id, paramId, StringComparison.Ordinal));
+
+        if (p is null)
+            return Fail("PARAM_GONE", "这个参数已不存在，刷新页面。");
+
+        // 空值一律挡下。往 PLC 写一个空串，到了下游会变成 0——
+        // 而「把节拍设成 0」和「我什么都没填」是两件完全不同的事
+        string v = (value ?? string.Empty).Trim();
+        if (v.Length == 0)
+            return Fail("EMPTY", "先填一个值再下发。");
+
+        return await WriteParamCoreAsync(line, p, v).ConfigureAwait(false);
+    }
+
     /// <summary>对单个工站下发。</summary>
     private async Task<MesControlOutcome> OneStationAsync(
         WebLine line, int stationIndex, MesCommand command)
@@ -246,7 +285,7 @@ public sealed class MesControlService : IMesControlService
         string target = Name(line) + " · " + DeviceName(st.RouteId);
 
         // 没连上就先连一次，再判——不该要求操作员先去设备页点「连接」
-        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), command)
+        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), Label(command))
             .ConfigureAwait(false);
 
         // 关口。界面上的灰只是护栏——从渲染到点击之间，路由可能掉线、
@@ -257,7 +296,7 @@ public sealed class MesControlService : IMesControlService
             return Fail("NOT_ALLOWED", t.Check.Reason);
         }
 
-        return await PulseAsync(t.Point!, t.Variable!, command, target).ConfigureAwait(false);
+        return await PulseAsync(t.Point!, t.Variable!, Label(command), target).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -320,7 +359,14 @@ public sealed class MesControlService : IMesControlService
             return Fail("NONE_RUNNABLE", "没有一个工站能下发" + Label(command) + "：" + why);
         }
 
-        return Summarize(line, command, ranNames, results, skipped);
+        return Summarize(
+            line,
+            "整线" + Label(command) + " ",
+            line.Stations.Count,
+            "这条线没有整条起来。",
+            ranNames,
+            results,
+            skipped);
     }
 
     /// <summary>一站的完整过程：没连上先连，能下发就下发。</summary>
@@ -336,14 +382,15 @@ public sealed class MesControlService : IMesControlService
     private async Task<StationRun> RunOneAsync(
         WebLine line, WebStation st, MesCommand command, bool quiet = false)
     {
-        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), command, quiet)
+        StationTarget t = await EnsureConnectedAsync(Resolve(st, command), Label(command), quiet)
             .ConfigureAwait(false);
 
         if (!t.Check.Allowed)
             return new StationRun(t.Name, Short(t.Check.Reason), null);
 
         MesControlOutcome o = await PulseAsync(
-            t.Point!, t.Variable!, command, Name(line) + " · " + t.Name, quiet).ConfigureAwait(false);
+            t.Point!, t.Variable!, Label(command), Name(line) + " · " + t.Name, quiet)
+            .ConfigureAwait(false);
 
         return new StationRun(t.Name, null, o);
     }
@@ -359,9 +406,18 @@ public sealed class MesControlService : IMesControlService
     /// 失败的工站必须<b>逐个点名</b>。只说「2 站失败」的话，
     /// 操作员得挨个去翻才知道是哪两台——而这两台此刻正停在产线上。
     /// </remarks>
+    /// <param name="line">产线。</param>
+    /// <param name="head">这句话的开头，例如 <c>整线启动 </c> 或 <c>参数 节拍设定 </c>。</param>
+    /// <param name="total">本次该覆盖到的工站总数。</param>
+    /// <param name="skipNote">有工站被跳过时补的那半句，说清跳过意味着什么。</param>
+    /// <param name="ranNames">真正下发过的工站名，与 <paramref name="results"/> 同序。</param>
+    /// <param name="results">逐站结果。</param>
+    /// <param name="skipped">被跳过的工站，已带原因。</param>
     private MesControlOutcome Summarize(
         WebLine line,
-        MesCommand command,
+        string head,
+        int total,
+        string skipNote,
         List<string> ranNames,
         List<MesControlOutcome> results,
         List<string> skipped)
@@ -374,8 +430,6 @@ public sealed class MesControlService : IMesControlService
         }
 
         int ok = results.Count - failed.Count;
-        string head = "整线" + Label(command) + " ";
-        int total = line.Stations.Count;
 
         if (failed.Count > 0)
         {
@@ -400,13 +454,119 @@ public sealed class MesControlService : IMesControlService
                 MesOutcomeLevel.Partial,
                 "SKIPPED",
                 head + "已下发 " + ok + " 站；" + skipped.Count + " 站跳过："
-                + string.Join("、", skipped) + "。这条线没有整条起来。");
+                + string.Join("、", skipped) + "。" + skipNote);
         }
 
         _log.Info(Cat, head + "完成：" + Name(line) + " — 全部 " + ok + " 站");
 
         return new MesControlOutcome(
             MesOutcomeLevel.Ok, string.Empty, head + "已下发到全部 " + ok + " 站。");
+    }
+
+    // =========================================================================
+    // 参数下发
+    // =========================================================================
+    //
+    // 和整线启停走的是同一条路，区别只有三处：
+    //
+    //   · 写什么由操作员当场填，不是配置里那个固定的 WriteValue
+    //   · <b>恒不脉冲</b>。设定值写进去就得留着；脉冲会在几百毫秒后把它清成 0，
+    //     那是控制点位要的行为，对参数则是把刚发下去的设定当场抹掉
+    //   · 没绑这个参数的工站不算「跳过」，它本来就没有这个参数——
+    //     一条线上「每台设备都有温度设定」本来就不成立
+    //
+    // 参数<b>不保持</b>。设定值现场常要在 HMI 上微调，保持会把人刚调好的值
+    // 每 5 秒改回去，而他看不出是谁改的。丢没丢由回显负责说：MES 页显示的是
+    // 各工站读回来的当前值，各站不一致时直接标出来。
+
+    /// <summary>把一个参数值写到这条线上每个绑了它的工站。</summary>
+    private async Task<MesControlOutcome> WriteParamCoreAsync(
+        WebLine line, WebParam p, string value)
+    {
+        List<WebStation> targets = line.Stations
+            .Where(st => st.ParamVariableId(p.Id).Length > 0)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            _log.Warn(Cat, "参数下发被拒绝：" + Name(line) + " · " + p.Name + " — 没有工站指定变量");
+
+            return Fail(
+                "NO_BINDING",
+                "「" + p.Name + "」还没有任何工站指定变量。到「产线配置」里点工站卡片，"
+                + "在这个参数那一行选一条变量。");
+        }
+
+        _log.Info(
+            Cat,
+            "参数下发：" + Name(line) + " · " + p.Name + " = " + value + " — " + targets.Count + " 站");
+
+        // 各站并行，理由与整线下发同：一台连不上的设备不该让其余几台陪着等
+        StationRun[] runs = await Task.WhenAll(targets.Select(st => RunParamAsync(line, st, p, value)))
+            .ConfigureAwait(false);
+
+        List<string> skipped = new();
+        List<string> ranNames = new();
+        List<MesControlOutcome> results = new();
+
+        foreach (StationRun r in runs)
+        {
+            if (r.Outcome is null) { skipped.Add(r.Name + "（" + r.SkipReason + "）"); continue; }
+
+            ranNames.Add(r.Name);
+            results.Add(r.Outcome);
+        }
+
+        if (results.Count == 0)
+        {
+            string why = string.Join("、", skipped);
+            _log.Warn(Cat, "参数下发被拒绝：" + Name(line) + " · " + p.Name + " — 无可下发工站；" + why);
+
+            return Fail("NONE_RUNNABLE", "没有一个工站能写「" + p.Name + "」：" + why);
+        }
+
+        return Summarize(
+            line,
+            "参数 " + p.Name + " ",
+            targets.Count,
+            "这几站还是旧值。",
+            ranNames,
+            results,
+            skipped);
+    }
+
+    /// <summary>一个工站写一次参数：没连上先连，能写就写。</summary>
+    /// <remarks>
+    /// 拿参数绑定当场拼一条 <see cref="WebPointRef"/>，好让这一趟完全复用
+    /// 启停那条链路——关口、自动连接、写入、在途互斥一个不少。
+    /// 另起一套的话，这四道里漏掉任何一道都不会有人发现，直到现场出事。
+    /// </remarks>
+    private async Task<StationRun> RunParamAsync(
+        WebLine line, WebStation st, WebParam p, string value)
+    {
+        WebPointRef point = new()
+        {
+            VariableId = st.ParamVariableId(p.Id),
+            WriteValue = value,
+
+            // 恒为 0：设定值写进去就得留着，见本段开头
+            PulseMs = 0,
+        };
+
+        string label = "参数 " + p.Name;
+        WebVariable? v = Lookup(point.VariableId);
+        MesControlCheck check = MesControlGuard.Check(point, v, _session.IsRouteOnline(st.RouteId));
+
+        StationTarget t = await EnsureConnectedAsync(
+            new StationTarget(st.RouteId, DeviceName(st.RouteId), point, v, check), label)
+            .ConfigureAwait(false);
+
+        if (!t.Check.Allowed) return new StationRun(t.Name, Short(t.Check.Reason), null);
+
+        MesControlOutcome o = await PulseAsync(
+            t.Point!, t.Variable!, label, Name(line) + " · " + t.Name).ConfigureAwait(false);
+
+        return new StationRun(t.Name, null, o);
     }
 
     /// <summary>一个工站在本次动作里的下发对象。</summary>
@@ -446,12 +606,12 @@ public sealed class MesControlService : IMesControlService
     /// </para>
     /// </remarks>
     private async Task<StationTarget> EnsureConnectedAsync(
-        StationTarget t, MesCommand command, bool quiet = false)
+        StationTarget t, string label, bool quiet = false)
     {
         // 只救「就差没连上」的那种。没配点位、变量被删、只读，连上了也没用
         if (t.Check.Block != MesBlock.Offline) return t;
 
-        if (!quiet) _log.Info(Cat, Label(command) + " 前自动连接：" + t.Name);
+        if (!quiet) _log.Info(Cat, label + " 前自动连接：" + t.Name);
 
         DeviceOperationResult r = await _link
             .ConnectAsync(t.RouteId)
@@ -501,25 +661,25 @@ public sealed class MesControlService : IMesControlService
     /// 再补一个 0 只是多打扰一次，还会在日志里留下一条看不懂的写入。
     /// </remarks>
     private async Task<MesControlOutcome> PulseAsync(
-        WebPointRef point, WebVariable v, MesCommand command, string target, bool quiet = false)
+        WebPointRef point, WebVariable v, string label, string target, bool quiet = false)
     {
         // 占位。同一条变量上已有一次下发在途时直接退，理由见 _inFlight
         if (!_inFlight.TryAdd(v.Id, 0))
         {
-            if (!quiet) _log.Warn(Cat, Label(command) + " 被拒绝：" + target + " — 上一次下发还没走完");
+            if (!quiet) _log.Warn(Cat, label + " 被拒绝：" + target + " — 上一次下发还没走完");
             return Fail("BUSY", "上一次下发还没走完，稍候再按。");
         }
 
         try
         {
             if (!quiet)
-                _log.Info(Cat, Label(command) + " 下发：" + target + " — " + MesControlGuard.Describe(point, v));
+                _log.Info(Cat, label + " 下发：" + target + " — " + MesControlGuard.Describe(point, v));
 
             HostingOperationResult first = await WriteAsync(v, point.WriteValue).ConfigureAwait(false);
             if (!first.Success)
             {
                 if (!quiet)
-                    _log.Error(Cat, Label(command) + " 失败：" + target + " — " + first.ErrorCode + " " + first.ErrorMessage);
+                    _log.Error(Cat, label + " 失败：" + target + " — " + first.ErrorCode + " " + first.ErrorMessage);
 
                 return Fail(first.ErrorCode, "下发失败：" + first.ErrorMessage);
             }
@@ -527,8 +687,8 @@ public sealed class MesControlService : IMesControlService
             // 不脉冲：写进去就保持。多用于「模式字」这类需要留着的点位
             if (point.PulseMs <= 0)
             {
-                if (!quiet) _log.Info(Cat, Label(command) + " 已写入并保持：" + target);
-                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发。");
+                if (!quiet) _log.Info(Cat, label + " 已写入并保持：" + target);
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, label + " 已下发。");
             }
 
             await Task.Delay(point.PulseMs).ConfigureAwait(false);
@@ -538,8 +698,8 @@ public sealed class MesControlService : IMesControlService
             HostingOperationResult tail = await WriteAsync(v, "0").ConfigureAwait(false);
             if (tail.Success)
             {
-                if (!quiet) _log.Info(Cat, Label(command) + " 完成：" + target + " — 脉冲已复位");
-                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发。");
+                if (!quiet) _log.Info(Cat, label + " 完成：" + target + " — 脉冲已复位");
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, label + " 已下发。");
             }
 
             // 重试一次。收尾失败多半是一次瞬时的通讯抖动，而代价却很重
@@ -547,9 +707,9 @@ public sealed class MesControlService : IMesControlService
             if (retry.Success)
             {
                 if (!quiet)
-                    _log.Warn(Cat, Label(command) + " 完成：" + target + " — 脉冲复位重试一次才成功");
+                    _log.Warn(Cat, label + " 完成：" + target + " — 脉冲复位重试一次才成功");
 
-                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, Label(command) + " 已下发（复位重试一次）。");
+                return new MesControlOutcome(MesOutcomeLevel.Ok, string.Empty, label + " 已下发（复位重试一次）。");
             }
 
             // 点位停在 1 了。对上升沿触发的 PLC，这意味着<b>下一次按不会有反应</b>，
@@ -561,13 +721,13 @@ public sealed class MesControlService : IMesControlService
             if (!quiet)
                 _log.Error(
                     Cat,
-                    Label(command) + " 脉冲未复位：" + target + " — " + v.Name + " 仍为 " + point.WriteValue
+                    label + " 脉冲未复位：" + target + " — " + v.Name + " 仍为 " + point.WriteValue
                     + "，" + retry.ErrorCode + " " + retry.ErrorMessage
                     + "。上升沿触发的设备在此点位清零前不会再响应。");
 
             return Fail(
                 "PULSE_STUCK",
-                Label(command) + " 已发出，但脉冲没能复位——" + v.Name + " 仍停在 "
+                label + " 已发出，但脉冲没能复位——" + v.Name + " 仍停在 "
                 + point.WriteValue + "。到「变量配置」手动写 0，否则下一次按可能没有反应。");
         }
         finally

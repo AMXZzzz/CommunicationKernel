@@ -211,7 +211,59 @@ public sealed class MesDataSource : IMesDataSource
                 MesControlGuard.Aggregate(stations.Select(s => s.Controls.Stop).ToList()),
                 MesControlGuard.Aggregate(stations.Select(s => s.Controls.Reset).ToList())),
             stations,
-            line.Solo.Select(s => BuildSolo(s, vars, devices)).ToList());
+            line.Solo.Select(s => BuildSolo(s, vars, devices)).ToList(),
+            line.Params.Select(p => BuildParam(p, line, stations, vars)).ToList());
+    }
+
+    /// <summary>
+    /// 把一个可下发参数算成一行能显示的现状。
+    /// </summary>
+    /// <remarks>
+    /// 回显读的是<b>各工站变量此刻的值</b>，不是「上次下发了什么」。
+    /// 后者存在配置里最省事，也最能骗人：下发成功只说明那一帧写进去了，
+    /// PLC 采纳没有、有没有被人在 HMI 上改回去，只有读回来才知道。
+    /// <para>
+    /// 因此这里还要判「各站一不一致」。整线下发时有几台恰好离线，
+    /// 结果就是线上一半是新设定、一半是旧设定——那件事不摆出来，
+    /// 要等到产品尺寸对不上才会有人发现。
+    /// </para>
+    /// </remarks>
+    private MesParam BuildParam(
+        WebParam p,
+        WebLine line,
+        List<MesStation> stations,
+        Dictionary<string, WebVariable> vars)
+    {
+        List<MesParamStation> rows = new(line.Stations.Count);
+        List<string> seen = new();
+
+        for (int i = 0; i < line.Stations.Count && i < stations.Count; i++)
+        {
+            string varId = line.Stations[i].ParamVariableId(p.Id);
+            bool bound = varId.Length > 0;
+            WebVariable? v = bound ? Lookup(varId, vars) : null;
+
+            // 绑了、连得上、读到的还是新鲜值，才算数得出一个值。
+            // 缺一就是一条短横，而短横<b>不参与</b>「各站一不一致」的判断——
+            // 不知道不等于不一样，拿读不到的那几站去凑「不一致」，
+            // 只会让这条线上永远挂着一个假警报
+            bool known = v is not null && stations[i].Online && !v.IsError && !IsStale(v);
+            string text = known ? WithUnit(v!, p.Unit) : Dash;
+            if (known) seen.Add(text);
+
+            rows.Add(new MesParamStation(i, stations[i].Name, bound, stations[i].Online, text));
+        }
+
+        bool mixed = seen.Distinct(StringComparer.Ordinal).Count() > 1;
+
+        return new MesParam(
+            p.Id,
+            p.Name,
+            p.Unit,
+            rows.Count(r => r.Bound),
+            seen.Count == 0 ? Dash : mixed ? "不一致" : seen[0],
+            mixed,
+            rows);
     }
 
     /// <summary>算出三个控制按钮此刻的可用性。</summary>
@@ -362,6 +414,9 @@ public sealed class MesDataSource : IMesDataSource
     /// 读失败时这一格是错误码，不是读数，单位一律不加——
     /// 拼出来的「OFFLINE MPa」既不是错误也不是读数，只会让人多看两眼才反应过来。
     /// </remarks>
+    /// <summary>「这一格没有值」统一用它，别处再写一遍字面量迟早会写成别的横线。</summary>
+    private const string Dash = "—";
+
     private static string WithUnit(WebVariable v, string unit)
     {
         // 陈旧的值一律不显示。

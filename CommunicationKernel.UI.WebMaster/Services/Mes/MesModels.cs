@@ -271,6 +271,48 @@ public sealed record MesRelatedValue(
 /// 这个顺序是工艺信息本身——上板机在回流焊后面是错的。
 /// 因此排序责任在数据源，页面不得重排。
 /// </remarks>
+/// <summary>某个可下发参数在某一个工站上的现状。</summary>
+/// <param name="Index">工站序号。</param>
+/// <param name="Name">工站显示名。</param>
+/// <param name="Bound">这一站有没有为这个参数指定变量。没指定＝这一站没有这个参数。</param>
+/// <param name="Online">这一站现在连得上吗。</param>
+/// <param name="ValueText">读回来的当前值，已带单位；读不到时是一条短横。</param>
+public sealed record MesParamStation(
+    int Index,
+    string Name,
+    bool Bound,
+    bool Online,
+    string ValueText);
+
+/// <summary>
+/// 一条产线上的一个可下发参数。
+/// </summary>
+/// <param name="Id">参数 Id。</param>
+/// <param name="Name">参数名。</param>
+/// <param name="Unit">单位，可为空。</param>
+/// <param name="BoundCount">有多少个工站为它指定了变量。</param>
+/// <param name="ValueText">各工站当前值；全都一样时就是那个值，不一样时见 <paramref name="Mixed"/>。</param>
+/// <param name="Mixed">各工站读回来的值是否不一致。</param>
+/// <param name="Stations">逐站明细，弹窗里用。</param>
+/// <remarks>
+/// 回显的是<b>设备上此刻的值</b>，不是「上次下发的值」。两者必须是前者：
+/// 下发成功只说明那一帧写进去了，PLC 有没有采纳、有没有被人在 HMI 上改回去，
+/// 只有读回来才知道。<paramref name="Mixed"/> 正是为了把「这条线上各站设定不一样」
+/// 这件事摆到台面上——它通常意味着某一次下发漏了几站。
+/// <para>
+/// 值读得到与否取决于那条变量有没有开轮询，没开就是一条短横。
+/// 这一点和工站状态点位是同一个规矩。
+/// </para>
+/// </remarks>
+public sealed record MesParam(
+    string Id,
+    string Name,
+    string Unit,
+    int BoundCount,
+    string ValueText,
+    bool Mixed,
+    IReadOnlyList<MesParamStation> Stations);
+
 public sealed record MesLine(
     string Id,
     string Name,
@@ -280,7 +322,8 @@ public sealed record MesLine(
     MesKpi Kpi,
     MesControls Controls,
     IReadOnlyList<MesStation> Stations,
-    IReadOnlyList<MesSoloDevice> Solo)
+    IReadOnlyList<MesSoloDevice> Solo,
+    IReadOnlyList<MesParam> Params)
 {
     /// <summary>工艺流上还连得上的工站数。</summary>
     /// <remarks>

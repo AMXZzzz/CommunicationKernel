@@ -231,6 +231,56 @@
                                     <div class="notice">「脉冲」= 写入后按设定时长自动写 0。PLC 侧多用上升沿触发，一直保持 1 会让下一次触发丢失，而人手动写 0 又常常忘。</div>
                                 </div>
 
+                                @* ============ 可下发参数 ============ *@
+                                @* 这里只登记「这条线有哪些参数」。和启停一样，
+                                   没有「整线参数寄存器」这种东西——真正写下去的是
+                                   每台工站自己的那条变量，谁落在哪条上由工站卡片说了算。 *@
+                                <div class="blk ctl">
+                                    <div class="blk-t">
+                                        可下发参数（可选）
+                                        <span class="r"><span class="tag @(line.Params.Count > 0 ? "ok" : null)">@line.Params.Count 个</span></span>
+                                    </div>
+
+                                    <div class="notice info">
+                                        配好之后，MES 页这条线的头部会出现输入框，填个值按「下发」就<b>一次写给全线</b>。
+                                        在这里起个名字，再到下面工艺流的<b>工站卡片</b>里为每一站选一条变量——
+                                        同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样。
+                                        某一站没有这个参数就不用选，下发时自动跳过。
+                                    </div>
+
+                                    @if (line.Params.Count > 0) {
+                                        <div class="pm-tb">
+                                            <span class="h">参数名</span>
+                                            <span class="h">单位</span>
+                                            <span class="h">已指定变量</span>
+                                            <span class="h"></span>
+                                            @foreach (WebParam p in line.Params.ToList()) {
+                                                <div class="pm-row" @key="p.Id">
+                                                    <input value="@p.Name" placeholder="例如 节拍设定"
+                                                           aria-label="参数名"
+                                                           @onchange="e => Set(() => p.Name = e.Value?.ToString() ?? string.Empty)" />
+                                                    <input class="mono u" value="@p.Unit" placeholder="s / ℃"
+                                                           aria-label="单位"
+                                                           @onchange="e => Set(() => p.Unit = e.Value?.ToString() ?? string.Empty)" />
+                                                    <span class="cnt @(ParamBound(line, p) == 0 ? "warn" : null)">
+                                                        @ParamBound(line, p) / @line.Stations.Count 站
+                                                    </span>
+                                                    <button class="btn-sm danger" type="button"
+                                                            title="删除这个参数，各工站上对它的绑定也一并清掉"
+                                                            @onclick="() => RemoveParam(line, p)">删除</button>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
+                                    <div class="pm-add">
+                                        <button class="btn-sm" type="button" @onclick="() => AddParam(line)">＋ 添加参数</button>
+                                        @if (line.Params.Count > 0 && line.Params.Any(x => ParamBound(line, x) == 0)) {
+                                            <span class="warn">有参数还没有任何工站选变量，那个参数在 MES 页下发不了</span>
+                                        }
+                                    </div>
+                                </div>
+
                                 @AlarmBlock("产线报警", line.ControllerRouteId, line.Alarms)
 
                                 <div class="blk view">
@@ -272,6 +322,16 @@
                                         @PointRow("启动", st.RouteId, st.Start, readOnly: false)
                                         @PointRow("停止", st.RouteId, st.Stop, readOnly: false)
                                         @PointRow("复位", st.RouteId, st.Reset, readOnly: false)
+
+                                        @* 整线定义的可下发参数，在这里各自落到本站的一条变量上。
+                                           和上面四行同一张表：对操作员来说它们是同一件事——
+                                           「这台设备的某个用途对应哪条变量」。 *@
+                                        @if (line.Params.Count > 0) {
+                                            <span class="sep">可下发参数 · 本站没有的留空即可</span>
+                                            @foreach (WebParam p in line.Params) {
+                                                @ParamRow(p, st)
+                                            }
+                                        }
                                     </div>
                                     <div class="map">
                                         <span class="lbl">状态映射</span>
@@ -485,6 +545,37 @@
                         @(p.PulseMs > 0 ? "脉冲 " + p.PulseMs + " ms" : "保持")
                     </button>
                 }
+            </span>
+        </text>;
+
+    /// <summary>
+    /// 一行参数绑定：参数名 | 变量下拉 | 单位。
+    /// </summary>
+    /// <param name="p">产线上定义的那个参数。</param>
+    /// <param name="st">正在配的工站。</param>
+    /// <remarks>
+    /// 和 <see cref="PointRow"/> 摆在同一张表里，因为对配置的人来说是同一件事：
+    /// 「这台设备的某个用途对应哪条变量」。
+    /// <para>
+    /// 「未选择」在这里写成「本站没有这个参数」：启停点位没选是漏配，
+    /// 而参数没选是<b>常态</b>——一条线上「每台设备都有温度设定」本来就不成立。
+    /// 两者用同一句话，会让人以为线上每一站都缺了什么。
+    /// </para>
+    /// </remarks>
+    private RenderFragment ParamRow(WebParam p, WebStation st) =>
+        @<text>
+            <span class="k">@(p.Name.Length > 0 ? p.Name : "（未命名参数）")</span>
+            <select class="mono @(st.ParamVariableId(p.Id).Length > 0 ? null : "unbound")"
+                    value="@st.ParamVariableId(p.Id)"
+                    @onchange="e => Set(() => st.BindParam(p.Id, e.Value?.ToString() ?? string.Empty))">
+                <option value="">— 本站没有这个参数 —</option>
+                @foreach (WebVariable v in VarsOf(st.RouteId))
+                {
+                    <option value="@v.Id">@VarLabel(v)</option>
+                }
+            </select>
+            <span class="cell">
+                <span class="tag">@(p.Unit.Length > 0 ? p.Unit : "参数")</span>
             </span>
         </text>;
 
@@ -900,6 +991,30 @@
         _panel = Panel.Line;
         _stationIndex = -1;
     }
+
+    /// <summary>这个参数已经有几个工站为它指定了变量。</summary>
+    private static int ParamBound(WebLine line, WebParam p) =>
+        line.Stations.Count(st => st.ParamVariableId(p.Id).Length > 0);
+
+    /// <summary>给这条线加一个可下发参数。</summary>
+    private void AddParam(WebLine line) => Set(() => line.Params.Add(new WebParam()));
+
+    /// <summary>
+    /// 删掉一个可下发参数，连同各工站对它的绑定。
+    /// </summary>
+    /// <remarks>
+    /// 绑定必须一起删。只删参数定义的话，各工站的 Params 里会留下一堆
+    /// 指向不存在参数的条目——界面上看不见，却会跟着配置一路存下去，
+    /// 而下一个同名参数拿到的是新 Id，永远对不上它们。
+    /// </remarks>
+    private void RemoveParam(WebLine line, WebParam p) =>
+        Set(() =>
+        {
+            line.Params.Remove(p);
+
+            foreach (WebStation st in line.Stations)
+                st.BindParam(p.Id, string.Empty);
+        });
 
     /// <summary>把一条变量加进「关联实时数据」。</summary>
     private void AddRelated(WebStation st, string? variableId)

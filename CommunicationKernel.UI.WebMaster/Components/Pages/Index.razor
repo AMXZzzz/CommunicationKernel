@@ -195,6 +195,47 @@
                         }
                     </div>
 
+                    @* 参数下发。和启停一样是「写到每一台工站自己的那条变量」，
+                       不是写给某个凌驾其上的控制器。
+
+                       右边那格是<b>读回来的当前值</b>，不是上次发的值：下发成功只说明
+                       那一帧写进去了，PLC 采纳没有、有没有被人在 HMI 上改回去，
+                       只有读回来才知道。各站读出来不一样时直接标红——整线下发时
+                       恰好有几台离线，结果就是半条线新设定、半条线旧设定，
+                       那件事不摆出来，要等产品尺寸对不上才会有人发现。 *@
+                    @if (line.Params.Count > 0) {
+                    <div class="line-params">
+                        @foreach (MesParam p in line.Params.Take(InlineParams)) {
+                            <div class="pm" @key="p.Id">
+                                <span class="pm-n" title="@ParamWhy(p)">@p.Name</span>
+                                <input class="mono" placeholder="新值" aria-label="@(p.Name + " 新值")"
+                                       value="@Draft(line.Id, p.Id)"
+                                       @onchange="e => SetDraft(line.Id, p.Id, e.Value?.ToString())" />
+                                @if (p.Unit.Length > 0) {
+                                    <span class="pm-u">@p.Unit</span>
+                                }
+                                <button class="btn-sm" type="button" disabled="@_busy"
+                                        title="写到这条线上 @p.BoundCount 个指定了变量的工站"
+                                        @onclick="() => AskParam(line, p)">下发</button>
+                                <span class="pm-cur @(p.Mixed ? "mix" : null)" title="@ParamWhy(p)">
+                                    现在 @p.ValueText
+                                </span>
+                            </div>
+                        }
+
+                        @* 参数多于能舒服摆下的个数时收进弹窗。挤在线头换行的话，
+                           旁边那三个启停按钮会被推走——而那三个比任何参数都急 *@
+                        @if (line.Params.Count > InlineParams) {
+                            <button class="btn-sm" type="button" @onclick="() => _paramLine = line.Id">
+                                还有 @(line.Params.Count - InlineParams) 个参数 ›
+                            </button>
+                        } else if (line.Params.Count > 0) {
+                            <button class="btn-sm" type="button" title="逐站看这些参数当前是多少"
+                                    @onclick="() => _paramLine = line.Id">逐站 ›</button>
+                        }
+                    </div>
+                    }
+
                     @if (lineAlarms > 0) {
                         MesAlarm top = snap.Alarms.First(a => a.LineName == line.Name && !a.Acked);
                         <button class="alarm-chip" type="button" @onclick="() => _drawer = true">
@@ -557,6 +598,102 @@
                     <button class="btn ghost" type="button" @onclick="CloseSolo">取消</button>
                     <button class="btn primary" type="button" disabled="@(_soloRouteId.Length == 0)"
                             @onclick="SaveSolo">@(_soloEditing.Length > 0 ? "保存" : "添加")</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @* ================= 参数逐站明细 ================= *@
+    @* 线头那一格只放得下一个汇总值。真要排查「哪一站没写到」，
+       得把每一站摊开——「不一致」三个字本身没有任何行动价值。 *@
+    @if (_paramLine.Length > 0
+         && snap.Lines.FirstOrDefault(l => l.Id == _paramLine) is { } pl) {
+        <div class="add-form-overlay center" @onclick="() => _paramLine = string.Empty">
+            <div class="add-form pm-dlg" @onclick:stopPropagation>
+                <div class="form-hd">
+                    <h3>@pl.Name · 参数</h3>
+                    <button class="close-btn" type="button"
+                            @onclick="() => _paramLine = string.Empty">×</button>
+                </div>
+
+                <div class="form-bd pm-bd">
+                    @foreach (MesParam p in pl.Params) {
+                        <div class="pm-blk" @key="p.Id">
+                            <div class="pm-blk-t">
+                                <b>@p.Name</b>
+                                @if (p.Unit.Length > 0) { <span class="u">@p.Unit</span> }
+                                <span class="cnt">@p.BoundCount / @pl.Stations.Count 站指定了变量</span>
+                                <span class="push"></span>
+                                <input class="mono" placeholder="新值" aria-label="@(p.Name + " 新值")"
+                                       value="@Draft(pl.Id, p.Id)"
+                                       @onchange="e => SetDraft(pl.Id, p.Id, e.Value?.ToString())" />
+                                <button class="btn-sm" type="button" disabled="@_busy"
+                                        @onclick="() => AskParam(pl, p)">下发</button>
+                            </div>
+
+                            @if (p.BoundCount == 0) {
+                                <div class="notice">
+                                    这个参数还没有任何工站指定变量，下发不了。到
+                                    <a href="/lines">产线配置</a>里点工站卡片，在这一行选一条变量。
+                                </div>
+                            } else {
+                                <div class="pm-st">
+                                    @foreach (MesParamStation s in p.Stations) {
+                                        <span class="n @(s.Bound ? null : "none")">@s.Name</span>
+                                        <span class="v @(s.Bound && s.Online ? null : "dim")">
+                                            @(s.Bound ? s.ValueText : "本站没有这个参数")
+                                        </span>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="form-actions">
+                    <span class="hint">「现在」读的是设备上此刻的值，不是上次发下去的值</span>
+                    <button class="btn ghost" type="button"
+                            @onclick="() => _paramLine = string.Empty">关闭</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @* ================= 参数下发确认 ================= *@
+    @* 只在线上<b>有设备正在运行</b>时才出现。停着的线改设定不弹窗——
+       每次都问会把人训练成闭眼点确定，等真该拦的那一次也照点不误。 *@
+    @if (_askParam is not null) {
+        <div class="add-form-overlay center" @onclick="() => _askParam = null">
+            <div class="add-form cmd-dlg" @onclick:stopPropagation>
+                <div class="form-hd">
+                    <h3 class="warn">确认下发参数</h3>
+                    <button class="close-btn" type="button" @onclick="() => _askParam = null">×</button>
+                </div>
+
+                <div class="form-bd cmd-bd">
+                    <div class="row">
+                        <span class="k">对象</span>
+                        <span class="v">@_askParam.LineName · @_askParam.Stations 个工站</span>
+                    </div>
+                    <div class="row">
+                        <span class="k">要写入</span>
+                        <span class="v mono">@_askParam.Name = @_askParam.Value @_askParam.Unit</span>
+                    </div>
+                    <div class="row">
+                        <span class="k">正在运行</span>
+                        <span class="v stations">@_askParam.Running</span>
+                    </div>
+
+                    <p class="warn-line">
+                        <b>这几台设备正在生产，参数会立刻生效。</b>
+                        确认这个值对当前在做的产品是对的。
+                    </p>
+                </div>
+
+                <div class="form-actions cmd-ft">
+                    <button class="btn ghost" type="button" @onclick="() => _askParam = null">取消</button>
+                    <button class="btn primary" type="button" disabled="@_busy"
+                            @onclick="ConfirmParam">@(_busy ? "下发中…" : "确认下发")</button>
                 </div>
             </div>
         </div>
@@ -1186,6 +1323,174 @@
             // 这里兜的是下发路径上没预料到的异常。吞掉的话按钮会一直灰着，
             // 而操作员完全不知道那一帧到底发没发出去
             Say(MesOutcomeLevel.Error, "下发出错：" + ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // =========================================================================
+    // 参数下发
+    // =========================================================================
+
+    /// <summary>
+    /// 产线头部最多直接摆几个参数，其余收进弹窗。
+    /// </summary>
+    /// <remarks>
+    /// 3 个：再多就要换行，而换行会把旁边那三个启停按钮推走——
+    /// 那三个比任何一个设定值都急。
+    /// </remarks>
+    private const int InlineParams = 3;
+
+    /// <summary>
+    /// 操作员正在各个输入框里打的值，键是「产线 Id/参数 Id」。
+    /// </summary>
+    /// <remarks>
+    /// 只活在页面里，不进配置。存下来就成了「上次发的是多少」，
+    /// 而那件事该由设备回答——界面上那个「现在」读的是各工站变量的当前值。
+    /// </remarks>
+    private readonly Dictionary<string, string> _draft = new(StringComparer.Ordinal);
+
+    /// <summary>正在看逐站明细的那条产线 Id；空串表示没打开。</summary>
+    private string _paramLine = string.Empty;
+
+    /// <summary>待确认的一次参数下发。</summary>
+    /// <param name="LineId">产线 Id。</param>
+    /// <param name="ParamId">参数 Id。</param>
+    /// <param name="Name">参数名。</param>
+    /// <param name="Value">要写的值。</param>
+    /// <param name="Unit">单位，可为空。</param>
+    /// <param name="LineName">产线名。</param>
+    /// <param name="Stations">会被写到的工站数。</param>
+    /// <param name="Running">此刻正在运行的工站名，顿号分隔。</param>
+    private sealed record PendingParam(
+        string LineId,
+        string ParamId,
+        string Name,
+        string Value,
+        string Unit,
+        string LineName,
+        int Stations,
+        string Running);
+
+    private PendingParam? _askParam;
+
+    /// <summary>草稿字典的键。</summary>
+    private static string DraftKey(string lineId, string paramId) => lineId + "/" + paramId;
+
+    /// <summary>取某个参数输入框里的值。</summary>
+    private string Draft(string lineId, string paramId) =>
+        _draft.TryGetValue(DraftKey(lineId, paramId), out string? s) ? s : string.Empty;
+
+    /// <summary>记下某个参数输入框里的值。</summary>
+    private void SetDraft(string lineId, string paramId, string? value) =>
+        _draft[DraftKey(lineId, paramId)] = value ?? string.Empty;
+
+    /// <summary>参数那一格的悬停说明：逐站把当前值列出来。</summary>
+    /// <remarks>
+    /// 「不一致」三个字本身没有行动价值，得说清是哪几站不一样。
+    /// </remarks>
+    private static string ParamWhy(MesParam p)
+    {
+        string[] bound = p.Stations
+            .Where(s => s.Bound)
+            .Select(s => s.Name + " " + s.ValueText)
+            .ToArray();
+
+        if (bound.Length == 0)
+        {
+            return "还没有工站为「" + p.Name + "」指定变量。"
+                + "到「产线配置」里点工站卡片，在这个参数那一行选一条变量。";
+        }
+
+        string head = p.Mixed
+            ? "各站设定不一致——多半是某一次下发时有工站没连上。"
+            : "各站当前值：";
+
+        return head + string.Join("、", bound);
+    }
+
+    /// <summary>
+    /// 按下「下发」。
+    /// </summary>
+    /// <remarks>
+    /// 线上有设备<b>正在运行</b>时才弹确认框。停着的线改设定本来就是配置动作，
+    /// 每一次都问一遍，只会把人训练成闭眼点确定——等真到了该拦住的那一次，
+    /// 他照样闭着眼点过去。把弹窗留给真正改变正在动的机器的那一下。
+    /// </remarks>
+    private void AskParam(MesLine line, MesParam p)
+    {
+        string v = Draft(line.Id, p.Id).Trim();
+
+        if (v.Length == 0)
+        {
+            Say(MesOutcomeLevel.Error, "先填一个值，再下发「" + p.Name + "」。");
+            return;
+        }
+
+        if (p.BoundCount == 0)
+        {
+            Say(MesOutcomeLevel.Error,
+                "「" + p.Name + "」还没有任何工站指定变量。到「产线配置」里点工站卡片，"
+                + "在这个参数那一行选一条变量。");
+            return;
+        }
+
+        string[] running = line.Stations
+            .Where(s => s.State == MesState.Run)
+            .Select(s => s.Name)
+            .ToArray();
+
+        if (running.Length == 0)
+        {
+            _ = RunParam(line.Id, p.Id, v);
+            return;
+        }
+
+        _askParam = new PendingParam(
+            line.Id, p.Id, p.Name, v, p.Unit, line.Name, p.BoundCount, string.Join("、", running));
+    }
+
+    /// <summary>确认之后真正下发参数。</summary>
+    private async Task ConfirmParam()
+    {
+        PendingParam? cmd = _askParam;
+        if (cmd is null) return;
+
+        _askParam = null;
+        await RunParam(cmd.LineId, cmd.ParamId, cmd.Value).ConfigureAwait(true);
+    }
+
+    /// <summary>写一个参数。</summary>
+    /// <remarks>
+    /// <c>_busy</c> 与启停共用一个：同一条线上一边改设定一边按启动，
+    /// 两帧写入挤在一起没有任何好处。异常一律兜住并放开 _busy，理由同 <see cref="Run"/>。
+    /// </remarks>
+    private async Task RunParam(string lineId, string paramId, string value)
+    {
+        if (_busy) return;
+
+        _busy = true;
+        _banner = "参数下发中…";
+        _bannerClass = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            MesControlOutcome r = await Control
+                .WriteParamAsync(lineId, paramId, value)
+                .ConfigureAwait(true);
+
+            Say(r.Level, r.Message);
+
+            // 发成功就把输入框清空：留着那个值，下一眼看过去分不清
+            // 它是「刚发过的」还是「还没发的」。当前值由旁边那格的回显负责说
+            if (r.Success) _draft.Remove(DraftKey(lineId, paramId));
+        }
+        catch (Exception ex)
+        {
+            Say(MesOutcomeLevel.Error, "参数下发出错：" + ex.Message);
         }
         finally
         {

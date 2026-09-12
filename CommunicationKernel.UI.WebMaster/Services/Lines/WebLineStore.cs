@@ -168,6 +168,49 @@ public sealed class WebAlarmRule
 }
 
 /// <summary>工艺流上的一个工站。</summary>
+/// <summary>
+/// 一条产线上可以下发的一个参数。
+/// </summary>
+/// <remarks>
+/// 定义在产线上、绑定在工站上：一条线说「我有一个『节拍设定』」，
+/// 线上每台设备各自指出这个设定落在自己的哪条变量上——同一个参数在不同品牌的
+/// PLC 上地址、数据类型都不一样，这正是启停点位已经在做的事。
+/// <para>
+/// 这里<b>只有名字和单位</b>，没有值。值是操作员在 MES 页当场填的，
+/// 存在配置里就成了「上次发的是多少」，而那件事该由设备自己回答——
+/// 回显读的是各工站变量的当前值，不是这份配置。
+/// </para>
+/// </remarks>
+public sealed class WebParam
+{
+    /// <summary>参数 Id，工站那边按它去认。</summary>
+    /// <remarks>
+    /// 用 Id 而不是拿名字当键：改个名字就让全线的绑定失效，
+    /// 而改名恰恰是配置阶段最常做的事。
+    /// </remarks>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+
+    /// <summary>参数名，例如「节拍设定」。</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>单位，例如 <c>s</c>、<c>℃</c>。可空。</summary>
+    public string Unit { get; set; } = string.Empty;
+}
+
+/// <summary>某个工站把某个参数落在哪条变量上。</summary>
+/// <remarks>
+/// 没有这一条就是这一站没有这个参数——下发时跳过它，不算错。
+/// 一条线上「全部工站都有温度设定」本来就不成立。
+/// </remarks>
+public sealed class WebParamBind
+{
+    /// <summary>对应 <see cref="WebParam.Id"/>。</summary>
+    public string ParamId { get; set; } = string.Empty;
+
+    /// <summary>落在这条变量上。空串等同于没绑。</summary>
+    public string VariableId { get; set; } = string.Empty;
+}
+
 public sealed class WebStation
 {
     /// <summary>
@@ -209,11 +252,51 @@ public sealed class WebStation
     /// <summary>MES 卡片状态下方那行数字取自哪条变量。空串表示不显示。</summary>
     public string SubValueVariableId { get; set; } = string.Empty;
 
+    /// <summary>本站为产线上那些可下发参数各自指定的变量。</summary>
+    /// <remarks>
+    /// 只存绑了的。没这一条就是这一站没有这个参数，下发时跳过——
+    /// 「全线每台设备都有同一个设定」本来就不成立。
+    /// </remarks>
+    public List<WebParamBind> Params { get; set; } = new();
+
     /// <summary>四个点位里已选择的个数，供界面显示 <c>2/4</c> 这样的进度。</summary>
-    /// <remarks>派生量，不落盘。</remarks>
+    /// <remarks>
+    /// 派生量，不落盘。
+    /// <para>
+    /// <b>不含</b>可下发参数：参数按定义就是可选的，某一站没有「温度设定」
+    /// 是常态而不是漏配。算进来的话，只要线上定义了参数，
+    /// 全线工站会集体被标成「点位没选全」。
+    /// </para>
+    /// </remarks>
     [JsonIgnore]
     public int BoundCount =>
         (State.Bound ? 1 : 0) + (Start.Bound ? 1 : 0) + (Stop.Bound ? 1 : 0) + (Reset.Bound ? 1 : 0);
+
+    /// <summary>本站把某个参数落在哪条变量上；没绑时返回空串。</summary>
+    /// <param name="paramId">参数 Id。</param>
+    public string ParamVariableId(string paramId) =>
+        Params.FirstOrDefault(x => string.Equals(x.ParamId, paramId, StringComparison.Ordinal))
+            ?.VariableId ?? string.Empty;
+
+    /// <summary>把某个参数绑到某条变量上；传空串即解绑。</summary>
+    /// <param name="paramId">参数 Id。</param>
+    /// <param name="variableId">变量 Id；空串表示这一站没有这个参数。</param>
+    public void BindParam(string paramId, string variableId)
+    {
+        WebParamBind? b = Params.FirstOrDefault(
+            x => string.Equals(x.ParamId, paramId, StringComparison.Ordinal));
+
+        // 解绑就把条目删掉，而不是留一条空的：留着的话，
+        // 产线上那个参数被删除之后，这条指向不存在参数的垃圾会一直躺在配置里
+        if (variableId.Length == 0)
+        {
+            if (b is not null) Params.Remove(b);
+            return;
+        }
+
+        if (b is null) Params.Add(new WebParamBind { ParamId = paramId, VariableId = variableId });
+        else b.VariableId = variableId;
+    }
 }
 
 /// <summary>线内离散设备：只监视，不参与工艺流与控制。</summary>
@@ -276,6 +359,16 @@ public sealed class WebLine
 
     /// <summary>产线级报警规则（安全门、急停、气压等）。</summary>
     public List<WebAlarmRule> Alarms { get; set; } = new();
+
+    /// <summary>
+    /// 这条线可以下发的参数（节拍设定、配方号、温度设定这一类）。
+    /// </summary>
+    /// <remarks>
+    /// 和启停一样，<b>没有「整线参数寄存器」这种东西</b>：参数定义在线上，
+    /// 但真正写下去的是每台工站自己的那条变量。这里只登记「这条线有哪些参数」，
+    /// 谁落在哪条变量上由 <see cref="WebStation.Params"/> 说了算。
+    /// </remarks>
+    public List<WebParam> Params { get; set; } = new();
 
     /// <summary>工艺流工站，<b>列表顺序即工艺顺序</b>。</summary>
     /// <remarks>
