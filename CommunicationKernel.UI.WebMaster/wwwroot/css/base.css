@@ -3248,12 +3248,15 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .tpl-table .dim { color: var(--text-dim); }
 
 /* ------------------------------------------------ 可下发参数（产线配置） */
-/* 四列：参数名 | 单位 | 已指定变量 | 删除。表头与行同用一张 grid，
-   各行自己再 flex 的话，表头对不齐——而这张表的价值就在于一眼看出
-   哪个参数还没有工站选变量。 */
+/* 四列：参数名 | 单位 | 小数位 | 删除。表头与行同用一张 grid，
+   各行自己再 flex 的话表头就对不齐了。
+
+   列宽<b>全部定死，不给 1fr</b>：参数名最长也就四五个字，给了 1fr 会被
+   整个面板撑成半屏宽的输入框，一行里几个短短的字段被扯得东一个西一个。 */
 .page-lines .pm-tb {
     display: grid;
-    grid-template-columns: minmax(140px, 1fr) 80px 64px max-content max-content;
+    grid-template-columns: 200px 76px 64px max-content;
+    justify-content: start;
     gap: 6px 12px;
     align-items: center;
     font-size: 13px;
@@ -3267,10 +3270,6 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 /* display: contents 让这一层只为 @key 存在，不打断上面那张 grid 的列 */
 .page-lines .pm-row { display: contents; }
 .page-lines .pm-tb input.u { text-align: center; }
-.page-lines .pm-tb .cnt { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
-/* 一个工站都没选时标琥珀：这个参数在 MES 页是发不出去的，
-   而配置页这边看上去一切正常 */
-.page-lines .pm-tb .cnt.warn { color: var(--warning-ink); }
 .page-lines .pm-add {
     display: flex;
     align-items: center;
