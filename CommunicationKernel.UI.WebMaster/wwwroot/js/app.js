@@ -1,5 +1,5 @@
 // 文件: wwwroot/js/app.js
-// 作用: 日志区滚到底；按 UA / 屏宽给 html 打 is-phone。
+// 作用: 日志区滚到底；按 UA / 屏宽给 html 打 is-phone；点遮罩关闭弹窗时滤掉拖选造成的误关。
 // 华为/荣耀常忽略 viewport，按 ~980px 桌面排版，只认 max-width:720 会把 is-phone 又摘掉。
 window.ck = {
     scrollToBottom: function (id) {
@@ -75,4 +75,41 @@ window.ck = {
     sync();
     window.addEventListener("resize", sync);
     window.addEventListener("orientationchange", sync);
+})();
+
+(function () {
+    // 点遮罩关闭弹窗：只认「按下和松开都落在遮罩上」的那一下。
+    //
+    // 浏览器把 click 派给按下点与松开点的<b>最近公共祖先</b>。在输入框里按住拖选
+    // 文字、一路拖到弹窗外面才松手，两点的公共祖先正是遮罩本身——遮罩上的
+    // @onclick="关闭" 于是被触发，弹窗连同刚填的内容一起没了。
+    // 弹窗本体上的 @onclick:stopPropagation 帮不上忙：这一下 click 的目标根本不在弹窗里。
+    //
+    // 全站十几个弹窗都是同一种写法（.add-form-overlay + @onclick），
+    // 在这里统一截住，而不是逐个去改——逐个改的话，下一个新弹窗照样会漏。
+    //
+    // 做法：在 window 的<b>捕获阶段</b>记下按下、松开各落在哪个元素上；
+    // click 到达遮罩时，两者有一个不是遮罩本身，就把这次 click 截掉。
+    // Blazor 的事件委托挂在 document 上，window 捕获阶段一定先于它，
+    // 截掉之后 Blazor 根本看不到这一下，各页的关闭逻辑一行都不用动。
+    //
+    // 反方向同样截：在遮罩上按下、拖进弹窗里松手，公共祖先也是遮罩——
+    // 那一下同样不是「点了外面」。
+    //
+    // 用 pointer 而不是 mouse 事件：触屏一体机上一样有拖选。
+    var downOn = null;
+    var upOn = null;
+
+    window.addEventListener("pointerdown", function (e) { downOn = e.target; }, true);
+    window.addEventListener("pointerup", function (e) { upOn = e.target; }, true);
+
+    window.addEventListener("click", function (e) {
+        var t = e.target;
+        if (!(t instanceof Element) || !t.classList.contains("add-form-overlay")) return;
+
+        if (downOn !== t || upOn !== t) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+        }
+    }, true);
 })();

@@ -599,6 +599,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .empty-title { font-size: 16px; font-weight: 650; color: var(--text); margin-bottom: 8px; }
 .empty-hint { margin-bottom: 16px; }
 
+/* 点遮罩关闭：各页都是在这个元素上挂 @onclick="关闭"。
+   「按住拖选文字、拖到弹窗外松手就被关掉」由 js/app.js 统一截住，
+   只放行按下和松开都落在遮罩上的那一下——新写弹窗不用管这件事。 */
 .add-form-overlay {
     position: fixed;
     inset: 0;
@@ -1665,8 +1668,11 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* 设备管理没有侧栏，这一行落在卡片网格下方，与网格拉开一点距离 */
-.page-dev .cfg-path { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+/* 设备管理没有侧栏，这一行放在页底通栏。
+   margin-top: auto 把它压到 .page-body 这根竖向 flex 的最底下：
+   设备只有一两台时，原先它紧跟在网格下面，悬在屏幕半中间，像一段没排完的内容；
+   设备多到要滚动时 auto 自然归零，与网格之间的距离交给 .page-body 的 gap。 */
+.page-dev .cfg-path { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-soft); }
 .devs-ft .btn {
     display: block;
     width: 100%;

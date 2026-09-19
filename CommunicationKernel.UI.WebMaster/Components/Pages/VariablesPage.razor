@@ -289,7 +289,7 @@
     </div>
 
     @if (_showForm) {
-        <div class="add-form-overlay" @onclick="CloseForm">
+        <div class="add-form-overlay center" @onclick="CloseForm">
             <div class="add-form" @onclick:stopPropagation>
                 <div class="form-hd">
                     <h3>@(IsEditing ? "编辑变量" : "添加变量")</h3>
