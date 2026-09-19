@@ -111,8 +111,8 @@ button:disabled { cursor: not-allowed; }
     font-variant-numeric: tabular-nums;
 }
 
-/* 系统设置了「减弱动态效果」时，一切闪烁停下。
-   ISA-101 也只允许未确认报警闪烁，其他状态本就不该动。 */
+/* 系统设置了「减弱动态效果」时，一切动画停下——包括在线灯的呼吸和报警的闪烁。
+   前庭敏感的人看着会动的界面会头晕；这些状态靠颜色本来就传达到了，停下不丢信息。 */
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
@@ -347,14 +347,21 @@ button:disabled { cursor: not-allowed; }
     font-size: 11px;
     white-space: nowrap;
 }
-/* 「实时」徽标不闪。闪烁是报警专属的注意力资源，正常态也闪就把报警稀释了。 */
+/* 「实时」徽标的圆点在呼吸：它说的是「数据正在进来」，一个不动的绿点
+   说不出这件事——页面卡死时它也照样绿着。
+
+   呼吸必须和报警的闪<b>长得不一样</b>：这里是一个小圆点的透明度缓慢起伏，
+   报警（.page-mes .state.alarm）是整枚徽标红底硬切。两者都叫「闪」的话，
+   真出报警那一下就被常态的动静淹掉了。 */
 .live::before {
     content: "";
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--success-ink);
+    animation: pulse 1.2s infinite;
 }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 /* 桌面按钮最低 32px：带手套或在触摸一体机上，30px 以下的按钮点不准。
    手机断点里再抬到 40px。 */
 .btn {
@@ -1068,7 +1075,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 .confirm-box p { color: var(--text-muted); margin: 8px 0 4px; line-height: 1.5; }
 
-/* 顶栏在线灯常亮不闪：理由同 .live，闪烁只留给 MES 页那个 .state.alarm。 */
+/* 顶栏在线灯同样在呼吸，理由同 .live。比「实时」慢一拍（1.6s 对 1.2s）：
+   两个绿点同频同相地一起闪，会被眼睛读成一个节拍器，反而更扎眼。 */
+.status-dot.online { animation: pulse 1.6s infinite; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: #111; }
@@ -1987,9 +1996,11 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-mes .state.run { color: var(--success-ink); border-color: rgba(34, 197, 94, .5); background: rgba(34, 197, 94, .1); }
 .page-mes .state.stop { color: var(--warning-ink); border-color: rgba(245, 158, 11, .5); background: rgba(245, 158, 11, .1); }
 .page-mes .state.off { color: var(--text-dim); border-color: var(--border); }
-/* 报警态闪烁。这是全站唯一允许闪的东西——闪烁是注意力资源，
-   常态也闪就等于没闪。prefers-reduced-motion 下停掉：
-   前庭敏感的人看着闪烁界面会头晕，而这里的信息靠颜色已经传达到了。 */
+/* 报警态闪烁。全站只有它是<b>整枚徽标红底硬切</b>（steps(1)，没有过渡）——
+   在线灯那种小圆点的缓慢呼吸是另一种动静，两者必须一眼分得开，
+   不然常态的动静会把报警淹掉。改在线灯的动画时别往这个方向靠。
+   prefers-reduced-motion 下停掉：前庭敏感的人看着闪烁界面会头晕，
+   而这里的信息靠颜色已经传达到了。 */
 .page-mes .state.alarm {
     color: var(--danger-ink);
     border-color: var(--danger);
