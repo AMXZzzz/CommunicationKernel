@@ -82,6 +82,20 @@ public sealed class MewtocolProtocolDriverFactory : IProtocolDriverFactory
         SupportedTransports = new[] { TransportKind.Serial, TransportKind.Tcp },
         RequiresStation     = true,
         StationHint         = "站号 1-99",
+
+        // FP 系列把 32 位值（DINT / REAL）的低字放在低地址：DT3308 低字、DT3309 高字。
+        // 本插件只把每个字的字节顺序从「低字节先出」理成大端（见 MewtocolFrame.SwapBytes），
+        // 字与字之间按地址先后原样交出——于是 88888 = 0x0001_5B38 交出来是
+        // 5B 38 00 01，也就是 CDAB。
+        //
+        // 此前这里没声明，设备表单一律默认 ABCD，现场读出的是 0x5B38_0001 = 1530396673。
+        // 16 位值只有一个字，字序无从颠倒，所以只有 32 位出错，而且读写一起错——
+        // 写 46 进去，PLC 那边的 DINT 会是 0x002E_0000。
+        //
+        // 不在插件里直接把字序颠倒过来，是因为读请求只带地址和字节数、不带类型：
+        // 一次 4 字节的读可能是一个 DINT，也可能是 4 个字符的字符串，颠倒会把后者读乱。
+        DefaultByteOrder    = "CDAB",
+
         PluginApiVersion    = 1
     };
 

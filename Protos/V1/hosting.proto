@@ -223,6 +223,10 @@ message ProtocolDescriptor {
   bool requires_station = 4;
   // 站号取值范围提示文案，可直接展示给操作员
   string station_hint = 5;
+  // 新建设备时字节序的默认值（ABCD / CDAB / BADC / DCBA），由插件声明。
+  // 插件只保证每个 16 位字内部是大端，多字数值的字序由设备决定——
+  // 松下 FP 低字在前，于是是 CDAB。空串按 ABCD 处理（老宿主不发这个字段）。
+  string default_byte_order = 6;
 }
 
 message QueryProtocolsResponse {

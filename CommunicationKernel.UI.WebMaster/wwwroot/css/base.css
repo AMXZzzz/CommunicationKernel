@@ -1127,6 +1127,11 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     line-height: 1.6;
 }
 .hint-line b { color: var(--accent-ink); font-family: var(--font-mono); }
+/* 字节序和协议建议的不一致。琥珀而不是红：这不一定是错（同协议个别厂商确有例外），
+   但对大多数设备它意味着 32 位值高低颠倒——该被看见，并且一键能改回去。 */
+.hint-line.warn { color: var(--warning-ink); }
+.hint-line.warn b { color: var(--warning-ink); }
+.hint-line.warn .btn-sm { margin-left: 6px; vertical-align: baseline; }
 
 
 .label-note { color: var(--text-dim); font-weight: 400; }

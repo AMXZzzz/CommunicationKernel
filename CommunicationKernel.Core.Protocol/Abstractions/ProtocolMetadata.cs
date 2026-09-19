@@ -62,6 +62,27 @@ public sealed class ProtocolMetadata {
     public string StationHint { get; init; } = string.Empty;
 
     /// <summary>
+    /// 新建设备时字节序的默认值：<c>ABCD</c> / <c>CDAB</c> / <c>BADC</c> / <c>DCBA</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 说的是<b>本插件交出的字节流</b>里，一个 32 位值的四个字节按什么顺序排。
+    /// 插件只保证每个 16 位字内部是大端；字与字之间按地址先后原样交出，
+    /// 所以多字数值的字序完全由设备决定——而这件事只有插件知道。
+    /// </para>
+    /// <para>
+    /// 典型：Modbus 规范没规定跨寄存器怎么摆，多数设备是 ABCD；
+    /// 松下 FP 系列把 32 位值的<b>低字</b>放在低地址（DT3308 低字、DT3309 高字），
+    /// 插件按地址先后交出来就是 CDAB。
+    /// </para>
+    /// <para>
+    /// 用字符串而不是枚举：枚举定义在 Hosting.Sdk，本程序集不该反过来依赖它。
+    /// 这只是默认值，操作员在设备表单里仍可改——同协议的个别厂商确有例外。
+    /// </para>
+    /// </remarks>
+    public string DefaultByteOrder { get; init; } = "ABCD";
+
+    /// <summary>
     /// 插件 API 版本。
     /// </summary>
     public int PluginApiVersion { get; init; }

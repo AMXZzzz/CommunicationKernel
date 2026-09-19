@@ -378,7 +378,10 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
                     ? meta.ProtocolId          // 无展示名时回落到 ID，保证下拉框不出现空项
                     : meta.DisplayName,
                 RequiresStation = meta.RequiresStation,
-                StationHint     = meta.StationHint ?? string.Empty
+                StationHint     = meta.StationHint ?? string.Empty,
+
+                // 原样透传插件的声明，宿主不判断、不改写——字序是设备的事，只有插件知道
+                DefaultByteOrder = meta.DefaultByteOrder ?? string.Empty
             };
 
             // 支持的介质列表：为空时回落到 Tcp，保证 UI 至少有一个可选项

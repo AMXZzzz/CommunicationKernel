@@ -95,6 +95,7 @@
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto..ctor(System.String ProtocolId, System.String DisplayName, System.Collections.Generic.IReadOnlyList<System.String> SupportedTransports, System.Boolean RequiresStation, System.String StationHint)
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Deconstruct(System.String& ProtocolId, System.String& DisplayName, System.Collections.Generic.IReadOnlyList`1[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]]& SupportedTransports, System.Boolean& RequiresStation, System.String& StationHint) -> System.Void
+    CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DefaultByteOrder { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DefaultTransport { get; } -> System.String
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DisplayName { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Equals(CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto other) -> System.Boolean

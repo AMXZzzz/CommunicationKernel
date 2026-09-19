@@ -72,6 +72,16 @@ public sealed record ProtocolDescriptorDto(
     /// <summary>默认介质：取列表首项；列表为空时回落到 Tcp。</summary>
     public string DefaultTransport =>
         SupportedTransports is { Count: > 0 } ? SupportedTransports[0] : "Tcp";
+
+    /// <summary>
+    /// 新建设备时字节序的默认值，由插件声明（见 ProtocolMetadata.DefaultByteOrder）。
+    /// </summary>
+    /// <remarks>
+    /// 做成 init 属性而不是主构造参数：加一个位置参数会改掉构造函数签名，
+    /// 所有 <c>new ProtocolDescriptorDto(...)</c> 的地方都得跟着改——
+    /// 而这个值有一个处处成立的默认（ABCD），不传也不会错得离谱。
+    /// </remarks>
+    public string DefaultByteOrder { get; init; } = "ABCD";
 }
 
 /// <summary>
@@ -377,7 +387,14 @@ public sealed class HostingClient : IHostingClient {
             return resp.Protocols
                 .Select(p => new ProtocolDescriptorDto(
                     p.ProtocolId, p.DisplayName, p.SupportedTransports.ToList(),
-                    p.RequiresStation, p.StationHint))
+                    p.RequiresStation, p.StationHint)
+                {
+                    // 老宿主不发这个字段，Protobuf 给的是空串——按 ABCD 兜底，
+                    // 与引入这个字段之前的行为一致
+                    DefaultByteOrder = string.IsNullOrWhiteSpace(p.DefaultByteOrder)
+                        ? "ABCD"
+                        : p.DefaultByteOrder,
+                })
                 .ToList();
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.Unimplemented) {

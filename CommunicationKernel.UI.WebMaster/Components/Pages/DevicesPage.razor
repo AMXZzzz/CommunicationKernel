@@ -239,9 +239,10 @@
                         <input @bind="_station" placeholder="1" />
                     }
 
-                    @* 字节序按设备配：Modbus 规范只规定 16 位寄存器内部是大端，
-                       跨寄存器的 32 位值怎么摆没有规定，同样是 Modbus，
-                       不同品牌可能是 ABCD 也可能是 CDAB *@
+                    @* 字节序按设备配：插件只保证每个 16 位字内部是大端，
+                       多字数值的字序由设备决定——Modbus 各厂不一，松下 FP 低字在前。
+                       默认值由协议插件声明（ProtocolDescriptorDto.DefaultByteOrder），
+                       选协议时自动带上；本页不认识任何协议，也不该认识。 *@
                     <label>字节序</label>
                     <select @bind="_byteOrder">
                         @foreach (string o in ByteOrders)
@@ -249,9 +250,20 @@
                             <option value="@o">@o — @ByteOrderHint(o)</option>
                         }
                     </select>
+                    @* 和协议建议的不一样时说出来。已有设备（在这个默认值出现之前建的）
+                       大多停在 ABCD，而对低字在前的设备那恰恰是错的——
+                       16 位值照样正确，只有 32 位高低半截颠倒，很难往这里想。 *@
+                    @if (ProtocolOrder is { } suggest && !string.Equals(_byteOrder, suggest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        <p class="hint-line warn">
+                            这个协议通常是 <b>@suggest</b>（@ByteOrderHint(suggest)）。
+                            当前选的 @_byteOrder 会让 32 位值高低两个字颠倒，16 位值不受影响。
+                            <button class="btn-sm" type="button" @onclick="() => _byteOrder = suggest">改成 @suggest</button>
+                        </p>
+                    }
                     <p class="hint-line">
                         读数正确但数值明显不对（例如写 8 读回 2048、或 32 位值高低半截颠倒）就是这里配错了。
-                        默认 ABCD 适用于绝大多数设备。
+                        选协议时会自动带上该协议的默认值。
                     </p>
 
                     <p class="setting-hint form-note">
@@ -398,8 +410,22 @@
     /// <summary>表单：最小 I/O 间隔（毫秒），串口共享总线时的帧间静默。</summary>
     private int _minIo = 15;
 
-    /// <summary>表单：字节序。默认 ABCD——协议插件上抛的就是大端。</summary>
+    /// <summary>
+    /// 表单：字节序。
+    /// </summary>
+    /// <remarks>
+    /// 初值 ABCD 只是还没选协议时的占位；选了协议就换成那个协议插件声明的默认值，
+    /// 见 <see cref="OnProtocolChanged"/>。
+    /// <para>
+    /// 此前这里写着「协议插件上抛的就是大端，所以默认 ABCD」。插件确实把每个字
+    /// 理成了大端，但字与字之间按地址先后交出——松下 FP 低字在前，32 位值
+    /// 因此是 CDAB。现场 DT3308 的 88888 被读成了 1530396673。
+    /// </para>
+    /// </remarks>
     private string _byteOrder = "ABCD";
+
+    /// <summary>当前协议声明的默认字节序；没选协议或取不到描述符时为 null。</summary>
+    private string? ProtocolOrder => SelectedProtocol?.DefaultByteOrder;
 
     /// <summary>编辑中的路由 ID；为空表示当前是「新增」。</summary>
     private string _editingRouteId = string.Empty;
@@ -769,13 +795,21 @@
     /// <remarks>
     /// 必须跟着切介质：原先选的介质新协议未必支持（S7 没有串口），
     /// 留着会配出一个必然注册失败的组合，而错误要到点连接时才出现。
+    /// <para>
+    /// 字节序同理：上一个协议的字序对新协议没有意义。跟着换成新协议声明的默认值——
+    /// 不换的话，从 Modbus 改成松下的那台设备会停在 ABCD，32 位值高低颠倒。
+    /// 只在<b>操作员改协议</b>时发生；打开已有设备编辑不会走到这里，存着的值原样保留。
+    /// </para>
     /// </remarks>
     private void OnProtocolChanged(ChangeEventArgs e)
     {
         _protocolId = e.Value?.ToString() ?? string.Empty;
         ProtocolDescriptorDto? p = SelectedProtocol;
         if (p is not null)
+        {
             _transportKind = p.DefaultTransport;
+            _byteOrder = p.DefaultByteOrder;
+        }
         NormalizeForTransport();
     }
 
