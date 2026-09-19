@@ -144,14 +144,14 @@
             </div>
         }
 
-        @* 本页没有侧栏，路径放在网格下方通栏一行。位置不同，说的是同一件事：
+        @* 本页没有侧栏，路径放在页底通栏一行（CSS 用 margin-top: auto 压到底）。位置不同，说的是同一件事：
            这一页的配置落在哪个文件。 *@
         <div class="cfg-path mono" title="@WebPaths.DevicesFile">@WebPaths.Short(WebPaths.DevicesFile)</div>
     </div>
 
     @if (_showForm)
     {
-        <div class="add-form-overlay" @onclick="CloseForm">
+        <div class="add-form-overlay center" @onclick="CloseForm">
             <div class="add-form" @onclick:stopPropagation>
                 <div class="form-hd">
                     <h3>@(IsEditing ? "编辑设备" : "添加设备")</h3>
