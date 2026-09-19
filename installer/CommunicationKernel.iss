@@ -10,15 +10,35 @@
 ; 输出：installer\output\CommunicationKernel-Setup-<版本>.exe
 ; =============================================================================
 
-#define AppName        "CommunicationKernel 通讯调试工具"
+#define AppName        "CommunicationKernel"
 #define AppShortName   "CommunicationKernel"
 #define AppPublisher   "CommunicationKernel"
 
-; 版本号由 build-installer.ps1 用 /DAppVersion=x.y.z 传入（它从
-; Directory.Build.props 读，保证与程序集版本一致）。必须用 ifndef 包住：
-; 无条件 #define 会把命令行传进来的值覆盖掉，打出来的包永远是这里写死的版本。
+; 版本号 = 打包时刻，精确到秒。同一时刻两种写法：
+;   AppVersion     V20260919_113528   给人看：安装包文件名、「程序和功能」、产品版本
+;   AppVersionNum  2026.919.1135.28   给 Windows：Setup.exe 的文件版本（只认纯数字）
+; 为什么是这个拆法见 build-installer.ps1。
+;
+; 正常由 build-installer.ps1 用 /DAppVersion= /DAppVersionNum= 传入——它把
+; 同一个时刻也交给了 dotnet publish，程序自己报的版本和安装包是同一个。
+; 必须用 ifndef 包住：无条件 #define 会把命令行传进来的值覆盖掉。
+;
+; 直接在 Inno Setup 里打开本文件编译时没人传值，这里按同样的规则现算。
+; 注意那条路径<b>不重新发布程序</b>：安装包是新号，装进去的 exe 还是上次 publish
+; 时的号。要两边一致，走 build-installer.ps1。
+;
+; 只取一次时间再切：分两次取，赶上秒进位时两种写法会差一秒。
+; mmdd / hhnn / ss 切出来带前导零（"0919"），过一遍 Int 去掉，与脚本算出来的一致。
+; 格式串里 mm 紧跟 yyyy 是「月」，nn 才是「分」——Delphi 的 mm 紧跟 hh 时会被当成分。
 #ifndef AppVersion
-  #define AppVersion   "1.0.0"
+  #define Stamp          GetDateTimeString('yyyymmddhhnnss', '', '')
+  #define AppVersion     'V' + Copy(Stamp, 1, 8) + '_' + Copy(Stamp, 9, 6)
+  #define AppVersionNum  Copy(Stamp, 1, 4) + '.' + Str(Int(Copy(Stamp, 5, 4))) + '.' + Str(Int(Copy(Stamp, 9, 4))) + '.' + Str(Int(Copy(Stamp, 13, 2)))
+#endif
+; 只传了 AppVersion 没传 AppVersionNum：Setup.exe 的文件版本无从得知，
+; 与其悄悄填一个 0.0.0.0，不如当场报错。
+#ifndef AppVersionNum
+  #error 传了 AppVersion 却没传 AppVersionNum（Setup.exe 的纯数字文件版本）。请用 build-installer.ps1 打包。
 #endif
 #define AppExeName     "CommunicationKernel.UI.WebMaster.exe"
 #define SrcDir         "..\CommunicationKernel.UI.WebMaster\bin\Release\net8.0-windows\publish\win-x64"
@@ -34,7 +54,10 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion={#AppVersion}
+; 文件版本只收纯数字，用 AppVersionNum；「产品版本」是文本，显示 V20260919_113528，
+; 与程序 exe 的产品版本一致——右键看属性时两个文件对得上。
+VersionInfoVersion={#AppVersionNum}
+VersionInfoProductTextVersion={#AppVersion}
 
 ; ---------------------------------------------------------------------------
 ; 安装目录：刻意不用 Program Files。

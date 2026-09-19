@@ -19,6 +19,12 @@
     <!-- 统一程序集与包标识前缀 -->
     <Company>CommunicationKernel</Company>
     <Product>CommunicationKernel</Product>
+    <!-- 只管本机开发构建（VS 里 F5、dotnet build）。
+         发布版本号不在这里维护：installer/build-installer.ps1 取打包时刻
+         （精确到秒，如 V20260919_113528）传给 dotnet publish，
+         同一个值也交给 Inno Setup。别在这里写 $([System.DateTime]::Now)——
+         那样每次编译版本都变，增量编译全部失效，且一次构建跨过整秒时
+         不同程序集会拿到不同的号。 -->
     <Version>1.0.0</Version>
 
     <!--

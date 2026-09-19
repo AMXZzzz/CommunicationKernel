@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using CommunicationKernel.Core.Protocol.Abstractions;
@@ -39,8 +40,38 @@ namespace CommunicationKernel.Hosting.App.Services;
 /// -----------------------------------------------------------------------------
 /// </summary>
 public sealed class HostingGrpcService : HostingApi.HostingApiBase {
-    // 服务版本常量集中定义，避免多处硬编码。
-    private const string HostVersion = "1.0.0-grpc-v3";
+    /// <summary>
+    /// 报给客户端的宿主版本：<c>产品版本-grpc-v3</c>，例如 <c>V20260919_113528-grpc-v3</c>。
+    /// </summary>
+    /// <remarks>
+    /// 两段说的是两件事：前一段是<b>这一包是哪天几点打的</b>，取自程序集版本——
+    /// 打包脚本把打包时刻作为 InformationalVersion 传给 dotnet publish；后一段 grpc-v3 是
+    /// 线上契约的代号，只在 proto 不兼容地改动时才动。
+    /// <para>
+    /// 前一段此前是写死的 "1.0.0"。于是不管装的是哪一包，状态栏和设置页永远显示
+    /// 1.0.0——现场问「你装的是哪个版本」，这里给不出答案，只能去翻安装包文件名。
+    /// </para>
+    /// </remarks>
+    private static readonly string HostVersion = ProductVersion() + "-grpc-v3";
+
+    /// <summary>
+    /// 本程序集的产品版本，去掉 <c>+</c> 之后的构建元数据。
+    /// </summary>
+    /// <remarks>
+    /// .NET 8 SDK 默认把 git 提交号拼在 InformationalVersion 后面
+    /// （<c>1.0.0+384d431…</c>，四十位；打包脚本已关掉，但本机开发构建仍带），状态栏放不下，
+    /// 而打包时刻已经足够认出是哪一包。取不到时报 0.0.0 而不是抛——
+    /// 版本号显示不出来不该让心跳失败。
+    /// </remarks>
+    private static string ProductVersion() {
+        string? v = typeof(HostingGrpcService).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
+        if (string.IsNullOrWhiteSpace(v)) return "0.0.0";
+
+        int plus = v.IndexOf('+');
+        return plus >= 0 ? v[..plus] : v;
+    }
 
     // 状态推流 Channel 容量：超出时丢弃最旧快照（最终一致，不影响准确性）。
     private const int StatusChannelCapacity = 256;
@@ -89,7 +120,7 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
         _ = request;
         _ = context;
 
-        // 立即返回：版本常量 + 当前已注册路由数，供 UI 心跳与连接指示
+        // 立即返回：宿主版本 + 当前已注册路由数，供 UI 心跳与连接指示
         return Task.FromResult(new HealthResponse {
             Ok           = true,
             HostVersion  = HostVersion,
