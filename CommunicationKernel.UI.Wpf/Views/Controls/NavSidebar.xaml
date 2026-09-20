@@ -1,7 +1,7 @@
 ﻿<!--
   文件: NavSidebar.xaml
   层级: UI 层 — WPF Views
-  作用: 左侧导航栏：展开/折叠动画 + 五个页面 RadioButton。
+  作用: 左侧导航栏：展开/折叠动画 + 六个页面 RadioButton。
 -->
 <UserControl x:Class="CommunicationKernel.UI.Wpf.Views.Controls.NavSidebar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -74,7 +74,7 @@
                           FocusVisualStyle="{x:Null}"/>
 
             <!-- 导航项：Tag 为对应 Page 类型 -->
-            <StackPanel Margin="0,8,0,0">
+            <StackPanel x:Name="navItems" Margin="0,8,0,0">
                 <RadioButton Content="MES监控"
                              Tag="{x:Type monitor:DataMonitorPage}"
                              GroupName="Nav"

@@ -88,7 +88,11 @@ public partial class App : Application {
         // 2. 启动主机（初始化 Hosted Services）
         await _host.StartAsync().ConfigureAwait(true);
 
-        // 3. 预加载设备列表：后台 QueryRoutes，完成后刷新 DevicePage / DataMonitorPage
+        // 3. 预加载设备列表：后台 QueryRoutes，完成后刷新 DevicePage。
+        //
+        //    MES 监控页不走这条事件链——它每秒自己取一份快照，
+        //    而快照里的设备在线状态直接来自 IDeviceService.Snapshot()。
+        //    所以预载晚到一点，那一页最多是头一两秒显示离线，会自己纠正。
         //
         //    必须先把 DeviceListModel 建出来再调 Load()，顺序不能反。
         //    Load 是即发即忘的：它在后台线程拿到路由后<b>发一次事件就结束</b>，
@@ -308,11 +312,15 @@ public partial class App : Application {
                 sp.GetRequiredService<DeviceListModel>(),
                 sp.GetRequiredService<IAppLogger>()));
 
-        // MES 监控卡片：从 DeviceListModel.Devices 同步
-        services.AddSingleton<DataMonitorViewModel>(sp =>
-            new DataMonitorViewModel(
-                sp.GetRequiredService<IDeviceService>(),
-                sp.GetRequiredService<DeviceListModel>()));
+        // MES 监控：按产线编排显示工站状态，并提供启停与参数下发。
+        //
+        // 单例：这一页是转场页，反复进出；每次新建一份会把产线选择
+        // 和报警确认状态一起丢掉
+        services.AddSingleton<MesMonitorViewModel>(sp =>
+            new MesMonitorViewModel(
+                sp.GetRequiredService<IMesDataSource>(),
+                sp.GetRequiredService<IMesControlService>(),
+                sp.GetRequiredService<IAppLogger>()));
 
         // 地址配置、连接测试、设置持久化
         // 不注入 HostingClient：测试连接要验的是输入框里的新地址，
@@ -324,9 +332,9 @@ public partial class App : Application {
         // 页面（Transient：每次导航新建，避免 Frame 缓存）
         // =====================================================================
 
-        // MES 监控页：设备卡片由 ItemsControl 动态生成
+        // MES 监控页：工站卡片由产线编排驱动，页面自己持有每秒刷新的定时器
         services.AddTransient<DataMonitorPage>(sp =>
-            new DataMonitorPage(sp.GetRequiredService<DataMonitorViewModel>()));
+            new DataMonitorPage(sp.GetRequiredService<MesMonitorViewModel>()));
 
         // 设备管理页：编辑面板需要协议清单与宿主侧串口清单
         services.AddTransient<DevicePage>(sp =>

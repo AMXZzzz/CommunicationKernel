@@ -147,6 +147,24 @@ public partial class MainWindow : Window {
     }
 
     /// <summary>
+    /// 供页面内部的跳转链接使用：切到另一个页面，并让侧栏高亮跟着走。
+    /// </summary>
+    /// <param name="pageType">目标页面 Type。</param>
+    /// <remarks>
+    /// 页面自己调 <c>NavigationService.Navigate</c> 是不行的：那样侧栏的高亮
+    /// 会停在原来那一项上，界面显示的是 A 页，而侧栏说当前在 B 页。
+    /// <para>
+    /// 这里走侧栏的 Select，导航沿着与手点完全相同的路径走，不另开一条。
+    /// 侧栏里没有对应项时（将来若有不进菜单的页）再退回直接导航。
+    /// </para>
+    /// </remarks>
+    public void GoTo(Type pageType) {
+        if (navSidebar != null && navSidebar.Select(pageType)) return;
+
+        NavigateTo(pageType);
+    }
+
+    /// <summary>
     /// 每次导航完成后清空返回栈。
     /// 本应用页面注册为 Transient，导航即新建实例；若保留日志，
     /// Frame 会持有全部历史页面实例导致无限累积（页面又持有 ViewModel 订阅）。

@@ -7,6 +7,7 @@
 // -----------------------------------------------------------------------------
 
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -42,6 +43,39 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
 
             if (NavigateRequested != null)
                 NavigateRequested(pageType);
+        }
+
+        // ============================================================================
+        // 由外部切换
+        // ============================================================================
+
+        /// <summary>
+        /// 选中对应某个页面类型的导航项。
+        /// </summary>
+        /// <param name="pageType">目标页面 Type。</param>
+        /// <returns>找到并选中返回 true；没有对应导航项返回 false。</returns>
+        /// <remarks>
+        /// 页面内部的跳转链接（例如监控页空状态里那个「去产线配置」）必须走这里，
+        /// 不能自己调 Frame.Navigate：那样侧栏的高亮会停在原来那一项上，
+        /// 界面显示的是 A 页，而侧栏说当前在 B 页。
+        /// <para>
+        /// 选中会触发 <see cref="Nav_Checked"/>，导航沿着与手点完全相同的路径走，
+        /// 不另开一条。
+        /// </para>
+        /// </remarks>
+        public bool Select (Type pageType) {
+            if (pageType == null) return false;
+
+            foreach (RadioButton rb in navItems.Children.OfType<RadioButton>()) {
+                if (!ReferenceEquals(rb.Tag, pageType)) continue;
+
+                // 已经选中时不重复触发：RadioButton 的 Checked 只在
+                // false→true 时发，这里顺带说明为什么不必手动去重
+                rb.IsChecked = true;
+                return true;
+            }
+
+            return false;
         }
     }
 }
