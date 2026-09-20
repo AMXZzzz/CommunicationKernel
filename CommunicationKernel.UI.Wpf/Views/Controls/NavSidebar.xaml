@@ -7,6 +7,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:device="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Device"
+             xmlns:line="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Line"
              xmlns:monitor="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor"
              xmlns:variable="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Variable"
              xmlns:log="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Log"
@@ -78,6 +79,15 @@
                              Tag="{x:Type monitor:DataMonitorPage}"
                              GroupName="Nav"
                              IsChecked="True"
+                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
+                             Checked="Nav_Checked"/>
+                <!-- 摆在 MES 监控下面：产线配好之后监控页才有东西可看，
+                     而不是反过来。顺序按现场的操作次序排——
+                     设备管理 → 变量配置 → 产线配置 → MES 监控 是一条链，
+                     菜单从上到下正好是它的倒序，最常用的在最上面。 -->
+                <RadioButton Content="产线配置"
+                             Tag="{x:Type line:LineConfigPage}"
+                             GroupName="Nav"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>
                 <RadioButton Content="变量配置"

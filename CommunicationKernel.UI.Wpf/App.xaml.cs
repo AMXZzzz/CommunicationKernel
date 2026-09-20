@@ -28,6 +28,7 @@ using CommunicationKernel.UI.Wpf.Services;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Pages.Device;
+using CommunicationKernel.UI.Wpf.Views.Pages.Line;
 using CommunicationKernel.UI.Wpf.Views.Pages.Log;
 using CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor;
 using CommunicationKernel.UI.Wpf.Views.Pages.Settings;
@@ -289,6 +290,17 @@ public partial class App : Application {
         services.AddSingleton<LogPageViewModel>(sp =>
             new LogPageViewModel(sp.GetRequiredService<IAppLogger>()));
 
+        // 产线编排。
+        //
+        // 单例：产线配置是全局状态，本页改完之后 MES 监控页看的必须是同一份。
+        // 各自一份的话，配好的工站要重启程序才会出现在监控页上
+        services.AddSingleton<LineConfigViewModel>(sp =>
+            new LineConfigViewModel(
+                sp.GetRequiredService<LineConfigStore>(),
+                sp.GetRequiredService<IDeviceService>(),
+                sp.GetRequiredService<IVariableService>(),
+                sp.GetRequiredService<IAppLogger>()));
+
         // 变量 CRUD 与协议写入
         services.AddSingleton<VariablePageViewModel>(sp =>
             new VariablePageViewModel(
@@ -326,6 +338,10 @@ public partial class App : Application {
         // 变量配置页
         services.AddTransient<VariableConfigPage>(sp =>
             new VariableConfigPage(sp.GetRequiredService<VariablePageViewModel>()));
+
+        // 产线配置页
+        services.AddTransient<LineConfigPage>(sp =>
+            new LineConfigPage(sp.GetRequiredService<LineConfigViewModel>()));
 
         // 运行日志页
         services.AddTransient<LogPage>(sp =>
