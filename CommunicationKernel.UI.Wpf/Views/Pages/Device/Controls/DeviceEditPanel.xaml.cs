@@ -58,6 +58,16 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         private bool _suppressTransportEvent;
 
         /// <summary>
+        /// 回填既有设备期间，挡住「按协议套默认值」那一路。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="LoadData"/> 里 <c>SelectProtocol</c> 同样会触发 SelectionChanged，
+        /// 不挡的话，刚从配置里读出来的字节序会被协议默认值覆盖掉——
+        /// 表现是「改成 ABCD 保存，重开又变回 CDAB」。
+        /// </remarks>
+        private bool _suppressProtocolDefaults;
+
+        /// <summary>
         /// 协议解析器（由 DevicePage 赋值）。用于填充协议下拉，不解析地址语义。
         /// </summary>
         public IProtocolResolver ProtocolResolver { get; set; }
@@ -210,7 +220,39 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         /// <param name="sender">事件源。</param>
         /// <param name="e">事件参数。</param>
         private void CmbProtocol_SelectionChanged (object sender, SelectionChangedEventArgs e) {
-            ApplyProtocolLayout(GetSelectedDescriptor());
+            ProtocolDescriptorDto descriptor = GetSelectedDescriptor();
+            ApplyProtocolLayout(descriptor);
+            ApplyProtocolByteOrder(descriptor);
+        }
+
+        /// <summary>
+        /// 把字节序切到所选协议声明的默认值。
+        /// </summary>
+        /// <param name="descriptor">新选中的协议描述符，可为 null。</param>
+        /// <remarks>
+        /// 上一个协议的字序对新协议没有意义：插件只保证每个 16 位字内部是大端，
+        /// 多字数值的字序由设备决定，而那件事只有协议插件知道
+        /// （见 ProtocolMetadata.DefaultByteOrder）。松下 FP 把 32 位值的低字放在
+        /// 低地址，是 CDAB；此前这里一律停在 ABCD，现场 DT3308 的 88888 被读成
+        /// 1530396673——16 位值因为只有一个字而一切正常，很难往这里想。
+        /// <para>
+        /// 本面板照旧<b>不认识任何协议名</b>，值来自服务端下发的描述符。
+        /// </para>
+        /// <para>
+        /// 编辑既有设备时不走这里：<see cref="LoadData"/> 会用
+        /// <see cref="_suppressProtocolDefaults"/> 挡住，存着的字节序原样保留。
+        /// </para>
+        /// </remarks>
+        private void ApplyProtocolByteOrder (ProtocolDescriptorDto descriptor) {
+            if (_suppressProtocolDefaults) return;
+            if (descriptor == null || cmbByteOrder == null) return;
+
+            string code = string.IsNullOrWhiteSpace(descriptor.DefaultByteOrder)
+                ? "ABCD"
+                : descriptor.DefaultByteOrder.Trim().ToUpperInvariant();
+
+            int index = Array.FindIndex(ByteOrderOptions, o => ByteOrderCodeOf(o) == code);
+            cmbByteOrder.SelectedIndex = index >= 0 ? index : 0;
         }
 
         /// <summary>
@@ -404,8 +446,17 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 ? "{}"
                 : info.ExtraSettingsJson;
 
-            LoadProtocolList();
-            SelectProtocol(info.Protocol);
+            // 选协议会触发 SelectionChanged，那一路会把字节序套成协议默认值。
+            // 新增设备要的正是这个；回填既有设备则必须挡住，否则上面刚填进去的
+            // 已存字节序会被覆盖掉。try/finally 是因为中间任一步抛了异常，
+            // 标志不复位的话，此后整个面板都不再套默认值，而且看不出任何异样。
+            _suppressProtocolDefaults = !isNew;
+            try {
+                LoadProtocolList();
+                SelectProtocol(info.Protocol);
+            } finally {
+                _suppressProtocolDefaults = false;
+            }
 
             if (txtName != null)
                 txtName.Text = info.Name ?? "";
