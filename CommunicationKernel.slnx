@@ -32,4 +32,5 @@
 
   <Project Path="CommunicationKernel.Tests/CommunicationKernel.Tests.csproj" />
   <Project Path="CommunicationKernel.Tests.WebMaster/CommunicationKernel.Tests.WebMaster.csproj" />
+  <Project Path="CommunicationKernel.Tests.Wpf/CommunicationKernel.Tests.Wpf.csproj" />
 </Solution>

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ========================================================================
+       文件: CommunicationKernel.Tests.Wpf.csproj
+       层级: 测试 — 上位机 WPF 端
+
+       为什么单独一个工程：
+         WPF 端是 net8.0-windows 且 UseWPF，挂到主测试工程上会把整套测试
+         变成 Windows 专用——而 Core 与插件那部分本来能在现场的 Linux /
+         树莓派上跑，那份能力不该为了界面层的用例丢掉。
+         与 Tests.WebMaster 分开则是因为这是<b>另一个上位机</b>：
+         两端的产线模型与 MES 计算各有一份代码，测试也各测各的。
+
+       为什么这一份必须存在：
+         产线模型与 MES 计算在两端是<b>两份独立的实现</b>（这是定下来的做法）。
+         两份代码最容易出的事不是崩，而是<b>悄悄不一致</b>：Web 改了判定规则、
+         WPF 那份没跟上，现场表现为「同一条线，两个上位机说的不一样」，
+         而两边都不报错。这里锁住 WPF 那一份的行为，至少让它的改动是自觉的。
+
+       本工程只测<b>不碰界面</b>的那部分：数据模型、配置存储、状态判定。
+       XAML 与交互仍然靠手工冒烟——那部分这里跑不起来。
+       ======================================================================== -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+
+    <!-- 被测工程是 UseWPF，引用它的工程也得开，否则 WPF 类型解析不了 -->
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CommunicationKernel.UI.Wpf\CommunicationKernel.UI.Wpf.csproj" />
+  </ItemGroup>
+
+</Project>
