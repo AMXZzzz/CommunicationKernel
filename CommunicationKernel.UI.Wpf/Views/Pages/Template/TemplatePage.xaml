@@ -1,0 +1,497 @@
+﻿<!--
+  文件: Views/Pages/Template/TemplatePage.xaml
+  层级: UI 层 — 寄存器模板页
+  作用: 维护设备功能槽（名称 / 类型 / 读写 / 小数位 / 备注），以及模板之间的引用；
+        并把展开后的清单同步到某台设备的变量表。
+
+  模板里没有地址。地址是每一台设备各自的，同型号设备装在不同产线上，
+  寄存器起始地址往往不同。模板负责「该有哪些条」，地址在变量表按设备逐条填。
+
+  与 Web 端 Components/Pages/TemplatesPage.razor 对应，规则逐条一致。
+-->
+<Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Template.TemplatePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="{StaticResource SF.Brush.Bg.App}">
+
+    <Page.Resources>
+
+        <Style x:Key="TP.Hint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        </Style>
+
+        <Style x:Key="TP.SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0 0 0 6"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+        </Style>
+
+        <Style x:Key="TP.FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0 0 6 0"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        </Style>
+
+        <Style x:Key="TP.Block" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12"/>
+            <Setter Property="Margin" Value="0 0 0 10"/>
+        </Style>
+
+        <Style x:Key="TP.Notice" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="9 7"/>
+            <Setter Property="Margin" Value="0 0 0 8"/>
+        </Style>
+
+        <!-- 展开清单里的来源标记。自有项才能就地编辑，继承项要到来源模板里改——
+             不标出来的话，操作员对着一张混合表无从判断哪些能动。 -->
+        <Style x:Key="TP.SourceTag" TargetType="Border">
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="Padding" Value="5 1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOwn}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 指向已删除模板的引用要显眼：显示成空白的话看起来像「还没选」，
+             而它其实是一条会被静默跳过的引用。 -->
+        <Style x:Key="TP.IncludeRow" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="8 6"/>
+            <Setter Property="Margin" Value="0 0 6 6"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Missing}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ============= 工具条 ============= -->
+        <Border Grid.Row="0"
+                Background="{StaticResource SF.Brush.Bg.TopBar}"
+                BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                BorderThickness="0 0 0 1"
+                Padding="14 10">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="寄存器模板"
+                               FontSize="15" FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                    <TextBlock Text="维护设备有哪些功能；地址在变量配置页按设备填写"
+                               Style="{StaticResource TP.Hint}"
+                               VerticalAlignment="Center" Margin="12 0 0 0"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="＋ 新建模板"
+                            Style="{StaticResource SF.Style.PrimaryButton}"
+                            Height="30" FontSize="12" Margin="0 0 8 0"
+                            Command="{Binding AddTemplateCommand}"/>
+                    <Button Content="导出 JSON"
+                            Style="{StaticResource SF.Style.DarkButton}"
+                            Height="30" FontSize="12" Margin="0 0 8 0"
+                            Click="Export_Click"/>
+                    <Button Content="导入"
+                            Style="{StaticResource SF.Style.DarkButton}"
+                            Height="30" FontSize="12" Margin="0 0 8 0"
+                            Click="Import_Click"/>
+                    <Button Content="保存"
+                            Style="{StaticResource SF.Style.DarkButton}"
+                            Height="30" FontSize="12"
+                            Command="{Binding SaveCommand}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============= 空状态 ============= -->
+        <Border Grid.Row="1" Visibility="{Binding EmptyVisibility}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+                <TextBlock Text="还没有寄存器模板"
+                           FontSize="16" FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                <TextBlock Style="{StaticResource TP.Hint}"
+                           TextAlignment="Center" Margin="0 10 0 16"
+                           Text="模板记录一台设备「有哪些功能」——名称、类型、读写方向。同型号的设备建一个模板，之后每加一台只需同步一次，再按实际接线填地址，不必逐条重敲。"/>
+                <Button Content="新建模板"
+                        Style="{StaticResource SF.Style.PrimaryButton}"
+                        Height="32" Width="120" FontSize="12"
+                        Command="{Binding AddTemplateCommand}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- ============= 主体 ============= -->
+        <Grid Grid.Row="1" Visibility="{Binding BodyVisibility}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- ============= 左：模板列表 ============= -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource SF.Brush.Bg.Surface}"
+                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                    BorderThickness="0 0 1 0">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Padding="12 10"
+                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                            BorderThickness="0 0 0 1">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="模板" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                            <TextBlock Text="{Binding Templates.Count}"
+                                       FontSize="11" Margin="6 0 0 0" VerticalAlignment="Center"
+                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <ListBox x:Name="templateList"
+                             ItemsSource="{Binding Templates}"
+                             Background="Transparent" BorderThickness="0"
+                             HorizontalContentAlignment="Stretch"
+                             SelectionChanged="TemplateList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2 4">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="12" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                    <!-- 副标题显示展开后的数量：只列自有槽位的话，
+                                         一个纯引用组合而成的模板会显示成「空模板」，
+                                         而它同步下去其实会生成一堆变量。 -->
+                                    <TextBlock Text="{Binding Subtitle}"
+                                               FontSize="10" Margin="0 2 0 0"
+                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- ============= 右：详情 ============= -->
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="14 12"
+                          Visibility="{Binding DetailVisibility}">
+                <StackPanel>
+
+                    <!-- 模板标题行 -->
+                    <Grid Margin="0 0 0 12">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBox Text="{Binding Selected.Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                     Style="{StaticResource SF.Style.DialogTextBox}"
+                                     Width="240" Height="30" FontSize="13"
+                                     LostFocus="Edit_Committed"
+                                     ToolTip="模板名，例如「三菱变频器 FR-E700」"/>
+                            <TextBlock Text="{Binding ResolvedSummary}"
+                                       Style="{StaticResource TP.Hint}"
+                                       VerticalAlignment="Center" Margin="12 0 0 0"/>
+                        </StackPanel>
+                        <Button Content="删除模板"
+                                Style="{StaticResource SF.Style.DangerButton}"
+                                Height="28" FontSize="11"
+                                HorizontalAlignment="Right"
+                                Click="RemoveTemplate_Click"/>
+                    </Grid>
+
+                    <!-- ============= 引用 ============= -->
+                    <Border Style="{StaticResource TP.Block}">
+                        <StackPanel>
+                            <TextBlock Text="引用其它模板" Style="{StaticResource TP.SectionTitle}"/>
+                            <TextBlock Style="{StaticResource TP.Hint}" Margin="0 0 0 8"
+                                       Text="让「通用启停」这类公共部分只写一次。展开顺序即下面的顺序，自有功能排在全部引用之后——因此同名时以自有定义为准。"/>
+
+                            <ItemsControl ItemsSource="{Binding Includes}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource TP.IncludeRow}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <StackPanel VerticalAlignment="Center" Margin="0 0 8 0">
+                                                    <TextBlock Text="{Binding Name}" FontSize="12"
+                                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                                    <TextBlock Text="{Binding Summary}" FontSize="10"
+                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                </StackPanel>
+                                                <Button Content="移除"
+                                                        Style="{StaticResource SF.Style.DarkButton}"
+                                                        Height="24" Width="48" FontSize="10"
+                                                        VerticalAlignment="Center"
+                                                        Command="{Binding DataContext.RemoveIncludeCommand,
+                                                                  RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <StackPanel Orientation="Horizontal" Margin="0 4 0 0">
+                                <ComboBox Width="240" Height="28" FontSize="12" Margin="0 0 8 0"
+                                          Style="{StaticResource SF.Style.ComboBox}"
+                                          ItemsSource="{Binding IncludeCandidates}"
+                                          DisplayMemberPath="Name"
+                                          SelectedValuePath="Id"
+                                          SelectedValue="{Binding IncludeCandidateId, Mode=TwoWay}"/>
+                                <Button Content="添加引用"
+                                        Style="{StaticResource SF.Style.DarkButton}"
+                                        Height="28" Width="84" FontSize="11"
+                                        Command="{Binding AddIncludeCommand}"/>
+                            </StackPanel>
+
+                            <!-- 下拉空着不说原因，人会以为是程序没加载出来。
+                                 「只有这一个模板」和「其余都会成环」是两回事。 -->
+                            <TextBlock Text="{Binding NoCandidateReason}"
+                                       Style="{StaticResource TP.Hint}"
+                                       Margin="0 6 0 0"
+                                       Visibility="{Binding NoCandidateVisibility}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ============= 自有功能槽 ============= -->
+                    <Border Style="{StaticResource TP.Block}">
+                        <StackPanel>
+                            <Grid Margin="0 0 0 6">
+                                <TextBlock Text="自有功能" Style="{StaticResource TP.SectionTitle}" Margin="0"/>
+                                <Button Content="＋ 加一个"
+                                        Style="{StaticResource SF.Style.DarkButton}"
+                                        Height="26" Width="80" FontSize="11"
+                                        HorizontalAlignment="Right"
+                                        Command="{Binding AddSlotCommand}"/>
+                            </Grid>
+
+                            <Border Style="{StaticResource TP.Notice}">
+                                <TextBlock Style="{StaticResource TP.Hint}">
+                                    <Run Text="这里不填地址。" FontWeight="Bold"/>
+                                    <Run Text="同型号设备装在不同产线上，寄存器起始地址往往不同；地址在变量配置页按每台设备的实际接线填。长度只对 String 类型有意义，其余按类型自动算。"/>
+                                </TextBlock>
+                            </Border>
+
+                            <ItemsControl ItemsSource="{Binding OwnSlots}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource SF.Brush.Bg.App}"
+                                                CornerRadius="4" Padding="8 7" Margin="0 0 0 6">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0 0 0 6">
+                                                    <TextBlock Text="名称" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                             Style="{StaticResource SF.Style.DialogTextBox}"
+                                                             Width="130" Height="26" FontSize="12" Margin="0 0 10 0"
+                                                             ToolTip="同步到变量表时按这个名字对齐"
+                                                             LostFocus="Edit_Committed"/>
+
+                                                    <TextBlock Text="类型" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <ComboBox Width="92" Height="26" FontSize="12" Margin="0 0 10 0"
+                                                              Style="{StaticResource SF.Style.ComboBox}"
+                                                              ItemsSource="{Binding DataContext.DataTypes,
+                                                                            RelativeSource={RelativeSource AncestorType=Page}}"
+                                                              SelectedItem="{Binding DataType, Mode=TwoWay}"
+                                                              SelectionChanged="Edit_Changed"/>
+
+                                                    <TextBlock Text="读写" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <ComboBox Width="92" Height="26" FontSize="12" Margin="0 0 10 0"
+                                                              Style="{StaticResource SF.Style.ComboBox}"
+                                                              ItemsSource="{Binding DataContext.AccessKinds,
+                                                                            RelativeSource={RelativeSource AncestorType=Page}}"
+                                                              SelectedItem="{Binding Access, Mode=TwoWay}"
+                                                              ToolTip="一台设备哪些能写、哪些只能读是它的固有属性，随模板下发省得逐台重标"
+                                                              SelectionChanged="Edit_Changed"/>
+
+                                                    <Button Content="↑"
+                                                            Style="{StaticResource SF.Style.DarkButton}"
+                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0"
+                                                            ToolTip="往前挪一位"
+                                                            Command="{Binding DataContext.MoveSlotUpCommand,
+                                                                      RelativeSource={RelativeSource AncestorType=Page}}"
+                                                            CommandParameter="{Binding}"/>
+                                                    <Button Content="↓"
+                                                            Style="{StaticResource SF.Style.DarkButton}"
+                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0"
+                                                            ToolTip="往后挪一位"
+                                                            Command="{Binding DataContext.MoveSlotDownCommand,
+                                                                      RelativeSource={RelativeSource AncestorType=Page}}"
+                                                            CommandParameter="{Binding}"/>
+                                                    <Button Content="删除"
+                                                            Style="{StaticResource SF.Style.DangerButton}"
+                                                            Height="26" Width="52" FontSize="11"
+                                                            Command="{Binding DataContext.RemoveSlotCommand,
+                                                                      RelativeSource={RelativeSource AncestorType=Page}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </StackPanel>
+
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="小数位" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <TextBox Text="{Binding Decimals, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                             Style="{StaticResource SF.Style.DialogTextBox}"
+                                                             Width="44" Height="26" FontSize="12" Margin="0 0 10 0"
+                                                             ToolTip="一台温控器把 235 读作 23.5℃ 是它的固有特性，填 1"
+                                                             LostFocus="Edit_Committed"/>
+
+                                                    <TextBlock Text="长度" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <TextBox Text="{Binding Length, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                             Style="{StaticResource SF.Style.DialogTextBox}"
+                                                             Width="44" Height="26" FontSize="12" Margin="0 0 10 0"
+                                                             ToolTip="只对 String 有意义；其余类型填了也会被忽略，按类型自动算"
+                                                             LostFocus="Edit_Committed"/>
+
+                                                    <TextBlock Text="备注" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <TextBox Text="{Binding Note, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                             Style="{StaticResource SF.Style.DialogTextBox}"
+                                                             Width="300" Height="26" FontSize="12"
+                                                             LostFocus="Edit_Committed"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ============= 展开结果 ============= -->
+                    <Border Style="{StaticResource TP.Block}">
+                        <StackPanel>
+                            <Grid Margin="0 0 0 6">
+                                <TextBlock Text="展开结果" Style="{StaticResource TP.SectionTitle}" Margin="0"/>
+                                <TextBlock Text="{Binding ResolvedSummary}"
+                                           Style="{StaticResource TP.Hint}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Style="{StaticResource TP.Hint}" Margin="0 0 0 8"
+                                       Text="同步到变量表的就是这份清单。「自有」可在上面改，「来自 X」要到 X 那个模板里改。"/>
+
+                            <!-- 覆盖是有意设计的，但必须说出来：不说的话，人在被引用的
+                                 模板里改了「启动」，回来发现这台设备上没生效。 -->
+                            <Border Style="{StaticResource TP.Notice}"
+                                    Visibility="{Binding OverrideVisibility}"
+                                    BorderBrush="{StaticResource SF.Brush.Status.Warning}">
+                                <TextBlock Text="{Binding OverrideNote}" Style="{StaticResource TP.Hint}"/>
+                            </Border>
+
+                            <!-- 表头 -->
+                            <Grid Margin="0 0 0 4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="80"/>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="56"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="功能" Style="{StaticResource TP.FieldLabel}"/>
+                                <TextBlock Grid.Column="1" Text="类型" Style="{StaticResource TP.FieldLabel}"/>
+                                <TextBlock Grid.Column="2" Text="读写" Style="{StaticResource TP.FieldLabel}"/>
+                                <TextBlock Grid.Column="3" Text="小数位" Style="{StaticResource TP.FieldLabel}"/>
+                                <TextBlock Grid.Column="4" Text="备注" Style="{StaticResource TP.FieldLabel}"/>
+                                <TextBlock Grid.Column="5" Text="来源" Style="{StaticResource TP.FieldLabel}"/>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding ResolvedSlots}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource SF.Brush.Bg.App}"
+                                                CornerRadius="3" Padding="6 5" Margin="0 0 0 3">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="150"/>
+                                                    <ColumnDefinition Width="80"/>
+                                                    <ColumnDefinition Width="60"/>
+                                                    <ColumnDefinition Width="56"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding DataType}" FontSize="11"
+                                                           FontFamily="Consolas"
+                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Access}" FontSize="11"
+                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding Decimals}" FontSize="11"
+                                                           FontFamily="Consolas"
+                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                <TextBlock Grid.Column="4" Text="{Binding Note}" FontSize="11"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                <Border Grid.Column="5" Style="{StaticResource TP.SourceTag}">
+                                                    <TextBlock Text="{Binding Source}" FontSize="10"
+                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ============= 同步到变量表 ============= -->
+                    <Border Style="{StaticResource TP.Block}">
+                        <StackPanel>
+                            <TextBlock Text="同步到变量表" Style="{StaticResource TP.SectionTitle}"/>
+                            <TextBlock Style="{StaticResource TP.Hint}" Margin="0 0 0 8"
+                                       Text="按功能名对齐：缺的补上，已有的更新类型与读写方向，模板里去掉的功能一并删除。手工加的变量和已填的地址一律不动。"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="目标设备" Style="{StaticResource TP.FieldLabel}"/>
+                                <ComboBox Width="260" Height="28" FontSize="12" Margin="0 0 8 0"
+                                          Style="{StaticResource SF.Style.ComboBox}"
+                                          ItemsSource="{Binding Devices}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="RouteId"
+                                          SelectedValue="{Binding SyncRouteId, Mode=TwoWay}"/>
+                                <Button Content="同步"
+                                        Style="{StaticResource SF.Style.PrimaryButton}"
+                                        Height="28" Width="72" FontSize="11"
+                                        Click="Sync_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============= 状态栏 ============= -->
+        <Border Grid.Row="2"
+                Background="{StaticResource SF.Brush.Bg.TopBar}"
+                BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                BorderThickness="0 1 0 0"
+                Padding="14 6">
+            <TextBlock Text="{Binding Status}" FontSize="11"
+                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+        </Border>
+    </Grid>
+</Page>

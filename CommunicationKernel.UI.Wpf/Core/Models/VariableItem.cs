@@ -120,4 +120,38 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// </para>
     /// </remarks>
     public DateTime? LastReadAt { get => _lastReadAt; set { _lastReadAt = value; Notify(); } }
+
+    private int _decimals;
+
+    /// <summary>
+    /// 显示时保留几位小数；0 表示按整数显示。
+    /// </summary>
+    /// <remarks>
+    /// 这是「这个寄存器怎么解释」的约定，属于设备型号而不是某一台的现场设置——
+    /// 一台温控器把 235 读作 23.5℃ 是它的固有特性，因此随寄存器模板一起下发。
+    /// <para>
+    /// 不带小数位的后果不是难看：235 和 23.5 在报警阈值比较里是两个数量级，
+    /// 而界面上看不出哪个才是工程量。
+    /// </para>
+    /// </remarks>
+    public int Decimals { get => _decimals; set { _decimals = value; Notify(); } }
+
+    private string _templateId = string.Empty;
+
+    /// <summary>
+    /// 这条变量由哪个寄存器模板生成；手工建的为空串。
+    /// </summary>
+    /// <remarks>
+    /// 同步模板时要据此决定哪些行可以删：模板里去掉一个功能之后，
+    /// 对应的变量应当一并消失，否则变量表里会攒下一堆再也没人维护的孤儿。
+    /// <para>
+    /// 但<b>只删打了模板标记的</b>。没有这个字段就只能按名称猜，
+    /// 而操作员手工加的变量完全可能与某个槽位重名——
+    /// 那样一次同步会把人自己配的地址悄悄删掉，且没有任何提示。
+    /// </para>
+    /// </remarks>
+    public string TemplateId { get => _templateId; set { _templateId = value ?? string.Empty; Notify(); } }
+
+    /// <summary>这条变量是不是模板生成的。</summary>
+    public bool FromTemplate => _templateId.Length > 0;
 }

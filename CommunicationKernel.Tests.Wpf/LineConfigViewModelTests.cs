@@ -38,6 +38,9 @@ namespace CommunicationKernel.Tests.Wpf;
 [TestClass]
 public class LineConfigViewModelTests
 {
+    /// <summary>本测试类专用的临时目录；由 TestAssemblyHooks 统一清理。</summary>
+    private static readonly string TempDir = TestAssemblyHooks.NewTempDir("line-config");
+
     // =========================================================================
     // 替身
     // =========================================================================
@@ -112,9 +115,7 @@ public class LineConfigViewModelTests
         /// <param name="devices">要预置几台设备，命名 dev1..devN。</param>
         public Rig(int devices = 3)
         {
-            File = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
-                "lines-test-" + Guid.NewGuid().ToString("N") + ".json");
+            File = System.IO.Path.Combine(TempDir, Guid.NewGuid().ToString("N") + ".json");
 
             for (int i = 1; i <= devices; i++)
             {

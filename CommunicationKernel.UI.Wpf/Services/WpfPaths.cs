@@ -38,5 +38,8 @@ internal static class WpfPaths
     public static string LinesFile => Path.Combine(Root, "lines.json");
 
     /// <summary>本端协议清单离线缓存。</summary>
+    /// <summary>寄存器模板库。</summary>
+    public static string TemplatesFile => Path.Combine(Root, "templates.json");
+
     public static string ProtocolsCacheFile => Path.Combine(Root, "protocols.cache.json");
 }

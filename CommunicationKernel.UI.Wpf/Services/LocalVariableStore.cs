@@ -33,8 +33,16 @@ namespace CommunicationKernel.UI.Wpf.Services
         // 持久化路径
         // ============================================================================
 
-        /// <summary>变量定义持久化文件路径。本端独立目录，见 <see cref="WpfPaths"/>。</summary>
-        private static readonly string PersistPath = WpfPaths.VariablesFile;
+        /// <summary>
+        /// 变量定义持久化文件路径。默认是本端独立目录下的 variables.json，见 <see cref="WpfPaths"/>。
+        /// </summary>
+        /// <remarks>
+        /// 做成实例字段而不是静态常量，是为了能在测试里指向临时文件——
+        /// 与 <see cref="LineConfigStore"/>、<see cref="TemplateStore"/> 同一个理由：
+        /// 写死成静态的话，几个用例会同时读写同一份真实配置，彼此打架，
+        /// 还会把开发机上真配好的变量冲掉。
+        /// </remarks>
+        private readonly string _persistPath;
 
         /// <summary>JSON 序列化选项：枚举写字符串，缩进输出便于调试查看。</summary>
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions {
@@ -79,16 +87,23 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// </summary>
         /// <param name="client">已初始化的 gRPC 客户端，用于写入操作。</param>
         /// <param name="devices">设备配置存储，用于按 RouteId 查该设备的字节序。</param>
+        /// <param name="filePath">
+        /// 持久化文件路径；留空用默认位置。测试指向临时文件用。
+        /// </param>
         /// <remarks>
         /// 写入必须按<b>目标设备</b>的字节序编码，不能一律大端：
         /// 同样是 Modbus，跨寄存器的 32 位值有的设备是 ABCD、有的是 CDAB。
         /// 编错的表现是写进去的数字与界面上填的完全不同，且不报任何错。
         /// </remarks>
-        public LocalVariableStore(HostingClient client, DeviceConfigStore devices)
+        public LocalVariableStore(
+            HostingClient client, DeviceConfigStore devices, string filePath = null)
         {
             // gRPC 客户端与设备配置必填，写入走 WriteAsync
             _client  = client  ?? throw new ArgumentNullException(nameof(client));
             _devices = devices ?? throw new ArgumentNullException(nameof(devices));
+
+            _persistPath = string.IsNullOrWhiteSpace(filePath) ? WpfPaths.VariablesFile : filePath;
+
             // 启动时从磁盘恢复，恢复失败则静默忽略（内存列表为空，用户可重新导入）
             LoadFromDisk();
         }
@@ -203,6 +218,150 @@ namespace CommunicationKernel.UI.Wpf.Services
         }
 
         /// <summary>
+        /// 把模板功能槽同步到指定设备：按名称对齐。
+        /// </summary>
+        /// <param name="routeId">目标设备 RouteId。</param>
+        /// <param name="templateId">模板 Id，会写进变量的 TemplateId 作为标记。</param>
+        /// <param name="slots">
+        /// <b>展开后</b>的功能槽清单，由 <see cref="TemplateStore.ResolveSlots"/> 给出。
+        /// </param>
+        /// <returns>实际发生变化的条数；一条都没变时为 0。</returns>
+        /// <remarks>
+        /// 已有行更新类型/备注/长度/读写方向/小数位并打上模板标记，缺的补上；
+        /// 本设备上<b>来自任意模板</b>、名称已不在当前模板里的行删掉。
+        /// 没有模板标记的手工变量一律保留，<b>地址一律不覆盖</b>——
+        /// 地址是现场一条条填的，模板不知道也不该知道。
+        /// <para>
+        /// 槽位由调用方传入而不是从 <c>template.Slots</c> 直接读：模板可以引用
+        /// 其它模板，<c>Slots</c> 只有自有的那部分，直接读会漏掉所有引用进来的
+        /// 功能——而且是静默漏，同步完看起来「成功了」，只是少了几个变量。
+        /// 做成必传参数而非可选参数，就是为了让每个调用点都必须显式决定用哪份清单。
+        /// </para>
+        /// </remarks>
+        public int ApplyTemplate(string routeId, string templateId, IReadOnlyList<TemplateSlot> slots)
+        {
+            if (slots == null) throw new ArgumentNullException(nameof(slots));
+            if (string.IsNullOrWhiteSpace(routeId) || string.IsNullOrWhiteSpace(templateId))
+                return 0;
+
+            int changed = 0;
+
+            lock (_lock)
+            {
+                HashSet<string> names = new HashSet<string>(
+                    slots.Select(s => (s.Name ?? "").Trim()).Where(n => n.Length > 0),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (TemplateSlot slot in slots)
+                {
+                    string name = (slot.Name ?? "").Trim();
+                    if (name.Length == 0) continue;
+
+                    VariableItem existing = _items.FirstOrDefault(v =>
+                        SameRoute(v.DeviceId, routeId) &&
+                        string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+
+                    int length = LengthOf(slot);
+
+                    if (existing == null)
+                    {
+                        _items.Add(new VariableItem
+                        {
+                            Id = Guid.NewGuid().ToString("N"),
+                            Name = name,
+                            DeviceId = routeId,
+                            // 地址留空：由人在变量表按这台设备的实际接线填
+                            Address = "",
+                            DataType = slot.DataType,
+                            Length = length,
+                            Description = slot.Note ?? "",
+                            Access = slot.Access,
+                            Decimals = slot.Decimals,
+                            TemplateId = templateId,
+                            ScanRateMs = 1000,
+                        });
+
+                        changed++;
+                        continue;
+                    }
+
+                    // 只在确有差异时计数。无条件 changed++ 会让「模板没改过」
+                    // 也报出一堆更新，用户无法判断这次同步到底动没动东西，
+                    // 也就永远看不到「已经一致」这个结论
+                    string note = slot.Note ?? "";
+                    bool same =
+                        existing.DataType == slot.DataType &&
+                        existing.Length == length &&
+                        existing.Description == note &&
+                        existing.Access == slot.Access &&
+                        existing.Decimals == slot.Decimals &&
+                        existing.TemplateId == templateId;
+
+                    if (same) continue;
+
+                    existing.DataType = slot.DataType;
+                    existing.Length = length;
+                    existing.Description = note;
+                    existing.Access = slot.Access;
+                    existing.Decimals = slot.Decimals;
+                    existing.TemplateId = templateId;
+                    // Address 不动：见方法注释
+                    changed++;
+                }
+
+                // 模板里去掉的功能，对应的变量一并消失，否则变量表里会攒下
+                // 一堆再也没人维护的孤儿。只删打了模板标记的——手工加的变量
+                // 完全可能与某个槽位重名，误删会把人自己填的地址悄悄弄丢
+                changed += _items.RemoveAll(v =>
+                    SameRoute(v.DeviceId, routeId) &&
+                    v.FromTemplate &&
+                    !names.Contains(v.Name));
+            }
+
+            if (changed > 0)
+            {
+                VariablesChanged?.Invoke();
+                _ = Task.Run(PersistAsync);
+            }
+
+            return changed;
+        }
+
+        /// <summary>
+        /// 一个槽位应当占几个寄存器。
+        /// </summary>
+        /// <param name="slot">槽位。</param>
+        /// <returns>长度。</returns>
+        /// <remarks>
+        /// 定长类型一律按类型算，忽略槽位上填的值——否则一个填了 8 的 Int16
+        /// 会去读 8 个寄存器，读回来的多半是隔壁那几个功能的数据。
+        /// </remarks>
+        private static int LengthOf(TemplateSlot slot)
+        {
+            string codecType = ValueParser.ToCodecType(slot.DataType);
+
+            if (!ValueCodec.IsVariableLength(codecType))
+                return ValueCodec.DefaultLength(codecType);
+
+            return Math.Max(1, slot.Length == 0 ? ValueCodec.DefaultLength(codecType) : slot.Length);
+        }
+
+        /// <summary>
+        /// 判断两个设备 Id 是否指同一台。
+        /// </summary>
+        /// <param name="a">其一。</param>
+        /// <param name="b">其二。</param>
+        /// <returns>忽略大小写相等则为真。</returns>
+        /// <remarks>
+        /// <b>必须忽略大小写。</b>设备清单在别处是按 OrdinalIgnoreCase 去重的，
+        /// 两边不一致时会出现这样的场景：配置里存的是 <c>B</c>、界面上选中的是
+        /// <c>b</c>，于是同步报出 0 条、点了也不会有任何变化，
+        /// 而界面上那几行明明还在——既没有报错，也看不出原因。
+        /// </remarks>
+        private static bool SameRoute(string a, string b) =>
+            string.Equals(a ?? "", b ?? "", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// 向 PLC 写入指定变量的值。
         /// 根据变量的 DataType 将 value 序列化为字节数组（大端序），
         /// 然后通过 gRPC WriteAsync 发送到 Hosting.App。
@@ -269,11 +428,11 @@ namespace CommunicationKernel.UI.Wpf.Services
             try
             {
                 // 首次启动尚无文件，保持空列表
-                if (!File.Exists(PersistPath))
+                if (!File.Exists(_persistPath))
                     return;
 
                 // 读取并反序列化变量定义（含轮询配置）
-                string json = File.ReadAllText(PersistPath, Encoding.UTF8);
+                string json = File.ReadAllText(_persistPath, Encoding.UTF8);
                 List<VariableItem> loaded = JsonSerializer.Deserialize<List<VariableItem>>(json, JsonOpts);
                 if (loaded == null || loaded.Count == 0)
                     return;
@@ -318,14 +477,14 @@ namespace CommunicationKernel.UI.Wpf.Services
                 string json = JsonSerializer.Serialize(snapshot, JsonOpts);
 
                 // 确保目录存在
-                string dir = Path.GetDirectoryName(PersistPath);
+                string dir = Path.GetDirectoryName(_persistPath);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
 
                 // 先写临时文件，再原子替换，防止部分写入损坏数据
-                string tmp = PersistPath + ".tmp";
+                string tmp = _persistPath + ".tmp";
                 await File.WriteAllTextAsync(tmp, json, Encoding.UTF8).ConfigureAwait(false);
-                File.Move(tmp, PersistPath, overwrite: true);
+                File.Move(tmp, _persistPath, overwrite: true);
             }
             catch
             {

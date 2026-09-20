@@ -1,7 +1,7 @@
 ﻿<!--
   文件: NavSidebar.xaml
   层级: UI 层 — WPF Views
-  作用: 左侧导航栏：展开/折叠动画 + 六个页面 RadioButton。
+  作用: 左侧导航栏：展开/折叠动画 + 七个页面 RadioButton。
 -->
 <UserControl x:Class="CommunicationKernel.UI.Wpf.Views.Controls.NavSidebar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -11,7 +11,8 @@
              xmlns:monitor="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor"
              xmlns:variable="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Variable"
              xmlns:log="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Log"
-             xmlns:settings="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Settings">
+             xmlns:settings="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Settings"
+             xmlns:template="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Template">
 
     <Border x:Name="SidebarBorder"
             ClipToBounds="True"
@@ -92,6 +93,12 @@
                              Checked="Nav_Checked"/>
                 <RadioButton Content="变量配置"
                              Tag="{x:Type variable:VariableConfigPage}"
+                             GroupName="Nav"
+                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
+                             Checked="Nav_Checked"/>
+                <!-- 紧跟变量配置：模板产出的就是变量，两页配合着用 -->
+                <RadioButton Content="寄存器模板"
+                             Tag="{x:Type template:TemplatePage}"
                              GroupName="Nav"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>

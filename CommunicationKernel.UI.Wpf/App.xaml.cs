@@ -32,6 +32,7 @@ using CommunicationKernel.UI.Wpf.Views.Pages.Line;
 using CommunicationKernel.UI.Wpf.Views.Pages.Log;
 using CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor;
 using CommunicationKernel.UI.Wpf.Views.Pages.Settings;
+using CommunicationKernel.UI.Wpf.Views.Pages.Template;
 using CommunicationKernel.UI.Wpf.Views.Pages.Variable;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -225,11 +226,20 @@ public partial class App : Application {
         services.AddSingleton<DeviceListModel>(sp =>
             new DeviceListModel(sp.GetRequiredService<IDeviceService>()));
 
-        // 内存变量表；写入走 gRPC WriteAsync
-        services.AddSingleton<IVariableService>(sp =>
+        // 内存变量表；写入走 gRPC WriteAsync。
+        //
+        // 注册具体类型而不只是接口：模板页要用的 ApplyTemplate 不在 IVariableService
+        // 上——那个接口是「读写一条变量」，批量按模板对齐是另一回事，
+        // 塞进去会让每个实现者都得实现一份它用不到的方法。
+        services.AddSingleton<LocalVariableStore>(sp =>
             new LocalVariableStore(
                 sp.GetRequiredService<HostingClient>(),
                 sp.GetRequiredService<DeviceConfigStore>()));
+
+        // 同一单例再按接口取出：两份实例会各自抢同一个 variables.json，
+        // 后写的一份把先写的整个盖掉
+        services.AddSingleton<IVariableService>(sp =>
+            sp.GetRequiredService<LocalVariableStore>());
 
         // 协议清单一律来自 Hosting.App 已加载的插件，UI 不内置协议名
         services.AddSingleton<IProtocolResolver>(sp =>
@@ -294,6 +304,18 @@ public partial class App : Application {
         services.AddSingleton<LogPageViewModel>(sp =>
             new LogPageViewModel(sp.GetRequiredService<IAppLogger>()));
 
+        // 寄存器模板库。单例：模板库是全局状态，多份实例会各自抢同一个 templates.json
+        services.AddSingleton<TemplateStore>(sp =>
+            new TemplateStore(sp.GetRequiredService<IAppLogger>()));
+
+        // 寄存器模板页
+        services.AddSingleton<TemplatePageViewModel>(sp =>
+            new TemplatePageViewModel(
+                sp.GetRequiredService<TemplateStore>(),
+                sp.GetRequiredService<LocalVariableStore>(),
+                sp.GetRequiredService<IDeviceService>(),
+                sp.GetRequiredService<IAppLogger>()));
+
         // 产线编排。
         //
         // 单例：产线配置是全局状态，本页改完之后 MES 监控页看的必须是同一份。
@@ -350,6 +372,10 @@ public partial class App : Application {
         // 产线配置页
         services.AddTransient<LineConfigPage>(sp =>
             new LineConfigPage(sp.GetRequiredService<LineConfigViewModel>()));
+
+        // 寄存器模板页
+        services.AddTransient<TemplatePage>(sp =>
+            new TemplatePage(sp.GetRequiredService<TemplatePageViewModel>()));
 
         // 运行日志页
         services.AddTransient<LogPage>(sp =>
