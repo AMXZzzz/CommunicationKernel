@@ -70,12 +70,16 @@ namespace CommunicationKernel.UI.Wpf.Views.Tools {
         }
 
         /// <summary>
-        /// 查找指定类型的所有后代（深度优先）
+        /// 深度优先遍历可视树，找出全部指定类型的后代。
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="parent"></param>
-        /// <returns></returns>
-        public static IEnumerable<T> FindVisualChildren<T> (DependencyObject parent) where T : DependencyObject {
+        /// <typeparam name="T">目标类型。</typeparam>
+        /// <param name="parent">起点；为 null 时返回空序列。</param>
+        /// <returns>惰性序列，按可视树顺序产出。</returns>
+        /// <remarks>
+        /// 只在<b>容器已经完成布局</b>之后调用才有意义：ItemsControl 的项容器
+        /// 是在布局阶段生成的，在此之前遍历只会得到一个空序列。
+        /// </remarks>
+        public static IEnumerable<T> FindVisualChildren<T> (this DependencyObject parent) where T : DependencyObject {
             if (parent == null)
                 yield break;
 

@@ -22,15 +22,15 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- 感叹号圆 -->
                         <Border Width="28" Height="28"
-                                Background="{StaticResource SF.Brush.Mes.AlarmBg}"
-                                BorderBrush="{StaticResource SF.Brush.Mes.AlarmBorder}"
+                                Background="{StaticResource SF.Brush.Bg.App}"
+                                BorderBrush="{StaticResource SF.Brush.Border.Default}"
                                 BorderThickness="1"
                                 CornerRadius="14"
                                 Margin="0 0 10 0">
                             <TextBlock Text="!"
                                        FontSize="14"
                                        FontWeight="Bold"
-                                       Foreground="{StaticResource SF.Brush.Mes.AlarmFg}"
+                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center"/>
                         </Border>
@@ -38,8 +38,8 @@
                             <TextBlock Text="活动报警"
                                        FontSize="14"
                                        FontWeight="SemiBold"
-                                       Foreground="{StaticResource SF.Brush.Mes.AlarmFg}"/>
-                            <TextBlock Text="共 2 条 · 需确认后可复位"
+                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                            <TextBlock Text="共 0 条 · 需确认后可复位"
                                        FontSize="11"
                                        Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                        Margin="0 2 0 0"/>
@@ -60,97 +60,24 @@
             <!-- ===== 报警列表 ===== -->
             <StackPanel Margin="0 4 0 0">
 
-                <!-- 严重：AOI NG -->
-                <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                        BorderThickness="0 0 0 1"
-                        Padding="12 10">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="4"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- 左侧红条 -->
-                        <Border Grid.Column="0"
-                                Background="{StaticResource SF.Brush.Mes.AlarmFg}"
-                                CornerRadius="2"
-                                Margin="0 0 10 0"/>
-
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="8" Height="8"
-                                         Fill="{StaticResource SF.Brush.Mes.AlarmFg}"
-                                         Margin="0 0 8 0"
-                                         VerticalAlignment="Center"/>
-                                <TextBlock Text="AOI NG报警 · 待确认"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                            </StackPanel>
-                            <TextBlock Text="设备：AOI  192.168.0.60  02:42:10"
-                                       FontSize="11"
-                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                       Margin="16 4 0 0"/>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                            <Button Content="确认"
-                                    Style="{StaticResource SF.Style.DangerButton}"
-                                    Height="28" Width="56" FontSize="12"
-                                    Margin="0 0 0 4"/>
-                            <Button Content="详情"
-                                    Style="{StaticResource SF.Style.DarkButton}"
-                                    Height="28" Width="56" FontSize="12"
-                                    Margin="0"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- 警告：贴片机飞达 -->
-                <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                        BorderThickness="0 0 0 1"
-                        Padding="12 10">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="4"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <Border Grid.Column="0"
-                                Background="{StaticResource SF.Brush.Status.Warning}"
-                                CornerRadius="2"
-                                Margin="0 0 10 0"/>
-
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="8" Height="8"
-                                         Fill="{StaticResource SF.Brush.Status.Warning}"
-                                         Margin="0 0 8 0"
-                                         VerticalAlignment="Center"/>
-                                <TextBlock Text="贴片机飞达缺料预警"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                            </StackPanel>
-                            <TextBlock Text="设备：贴片机  192.168.0.40  02:38:22"
-                                       FontSize="11"
-                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                       Margin="16 4 0 0"/>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                            <Button Content="确认"
-                                    Style="{StaticResource SF.Style.DangerButton}"
-                                    Height="28" Width="56" FontSize="12"
-                                    Margin="0 0 0 4"/>
-                            <Button Content="详情"
-                                    Style="{StaticResource SF.Style.DarkButton}"
-                                    Height="28" Width="56" FontSize="12"
-                                    Margin="0" Click="BtnDetail_Click"/>
-                        </StackPanel>
-                    </Grid>
+                <!-- 空状态。
+                     这里原先摆着两条编造的报警——含编造的设备名、编造的 IP
+                     （192.168.0.60 / 192.168.0.40）和编造的时间戳，且永远不会消失。
+                     报警面板一旦说了假话，真报警来的时候就没人信了。
+                     真实报警由 MesDataSource.CollectAlarms 产出，接上之前这里保持为空。 -->
+                <Border Padding="12 28">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="暂无活动报警"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                        <TextBlock Text="报警规则在产线配置页按工站设置"
+                                   FontSize="11"
+                                   Margin="0 6 0 0"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    </StackPanel>
                 </Border>
             </StackPanel>
 
@@ -159,20 +86,25 @@
                     CornerRadius="0 0 10 10"
                     Background="{StaticResource SF.Brush.Bg.App}">
                 <Grid>
-                    <TextBlock Text="严重 1 · 警告 1"
+                    <TextBlock Text="严重 0 · 警告 0"
                                FontSize="11"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                VerticalAlignment="Center"/>
 
+                    <!-- 「全部确认」「整线复位」都还没有 Click 处理。
+                         整线复位尤其不能留成可按的样子——它在真实产线上是会动机器的，
+                         而此刻按下去只是什么都不发生。接线之前一律禁用。 -->
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right">
                         <Button Content="全部确认"
                                 Style="{StaticResource SF.Style.DarkButton}"
                                 Height="32" FontSize="12"
+                                IsEnabled="False" ToolTip="报警尚未接入"
                                 Margin="0 0 8 0"/>
                         <Button Content="↻ 整线复位"
                                 Style="{StaticResource SF.Style.PrimaryButton}"
                                 Height="32" FontSize="12"
+                                IsEnabled="False" ToolTip="产线控制尚未接入"
                                 Margin="0 0 8 0"/>
                         <Button Content="关闭"
                                 Style="{StaticResource SF.Style.DangerButton}"

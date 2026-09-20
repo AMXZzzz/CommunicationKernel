@@ -13,12 +13,12 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Threading;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
 using CommunicationKernel.UI.Wpf.Core.Models;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Controls;
+using CommunicationKernel.UI.Wpf.Views.Tools;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
 
@@ -102,7 +102,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             if (deviceList == null || _vm == null)
                 return;
 
-            foreach (DeviceCard card in FindVisualChildren<DeviceCard>(deviceList)) {
+            foreach (DeviceCard card in deviceList.FindVisualChildren<DeviceCard>()) {
                 card.ConnectDevice = _vm.ConnectDevice;
                 card.DisconnectDevice = _vm.DisconnectDevice;
                 card.SetSelectionMode(_vm.IsSelectMode);
@@ -354,7 +354,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         /// <summary>把多选模式同步到所有卡片，顺便补一次服务注入。</summary>
         /// <param name="selectMode">true 进入多选模式（卡片显示勾选框）。</param>
         private void ApplySelectModeToCards (bool selectMode) {
-            foreach (DeviceCard card in FindVisualChildren<DeviceCard>(deviceList)) {
+            foreach (DeviceCard card in deviceList.FindVisualChildren<DeviceCard>()) {
                 card.ConnectDevice = _vm.ConnectDevice;
                 card.DisconnectDevice = _vm.DisconnectDevice;
                 card.SetSelectionMode(selectMode);
@@ -365,7 +365,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         /// <returns>设备 Id 列表；没有勾选时返回空列表，不返回 null。</returns>
         private List<string> CollectSelectedIds () {
             var ids = new List<string>();
-            foreach (DeviceCard card in FindVisualChildren<DeviceCard>(deviceList)) {
+            foreach (DeviceCard card in deviceList.FindVisualChildren<DeviceCard>()) {
                 if (card.IsSelected && card.Device != null && !string.IsNullOrEmpty(card.Device.Id))
                     ids.Add(card.Device.Id);
             }
@@ -394,24 +394,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         private void DevicePage_Unloaded (object sender, RoutedEventArgs e) {
             // 离开可视树立即退订，防止单例 ViewModel 持有已废弃的页面实例
             UnwireViewModel();
-        }
-
-        /// <summary>深度优先遍历可视树，找出全部指定类型的后代。</summary>
-        /// <typeparam name="T">目标类型。</typeparam>
-        /// <param name="parent">起点；为 null 时返回空序列。</param>
-        /// <returns>惰性序列，按可视树顺序产出。</returns>
-        private static IEnumerable<T> FindVisualChildren<T> (DependencyObject parent)
-            where T : DependencyObject {
-            if (parent == null) yield break;
-            int count = VisualTreeHelper.GetChildrenCount(parent);
-            for (int i = 0; i < count; i++) {
-                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-                T match = child as T;
-                if (match != null)
-                    yield return match;
-                foreach (T nested in FindVisualChildren<T>(child))
-                    yield return nested;
-            }
         }
     }
 }

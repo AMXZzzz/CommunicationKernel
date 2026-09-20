@@ -206,8 +206,12 @@ public class MesControlServiceTests
 
         public void Dispose()
         {
-            // 把后台保持循环停掉，免得它在别的用例跑着时还在转
-            Svc.CancelHold(Line.Id);
+            // 把后台保持循环停掉，免得它在别的用例跑着时还在转。
+            //
+            // 这里刻意走 Svc.Dispose() 而不是 CancelHold(Line.Id)：production 里
+            // 关闭应用走的就是这条路，用例顺带把它踩一遍。CancelHold 只停一条线，
+            // 哪天用例开了第二条线，漏掉的那条会在后台一直转到进程结束。
+            Svc.Dispose();
             try { System.IO.File.Delete(File); } catch { }
         }
     }
@@ -496,5 +500,66 @@ public class MesControlServiceTests
         r.Svc.CancelHold(r.Line.Id);
 
         Assert.IsNull(r.Hold);
+    }
+
+    // =========================================================================
+    // 关闭
+    // =========================================================================
+
+    /// <summary>
+    /// Dispose 必须撤掉所有保持循环。
+    /// </summary>
+    /// <remarks>
+    /// 保持循环<b>没有自然终点</b>——「全部到位也不退出」正是它的职责。
+    /// 关闭应用时若没人收口，它会在进程拆除的过程中继续往 PLC 写启动帧，
+    /// 而此时变量表和 gRPC 通道可能已经先一步释放了。
+    /// <para>
+    /// 这条用例防的是一类很难在现场复现的故障：关窗口的瞬间产线动了一下。
+    /// </para>
+    /// </remarks>
+    [TestMethod]
+    public async Task Dispose_StopsEveryHold()
+    {
+        Rig r = new(3);
+        try
+        {
+            await r.Svc.ExecuteAsync(r.Line.Id, -1, MesCommand.Start);
+            Assert.IsNotNull(r.Hold, "前置条件不成立：整线启动之后应当有保持");
+
+            r.Svc.Dispose();
+
+            Assert.IsEmpty(r.Svc.Holds, "退出时还留着保持循环，它会继续对 PLC 下发");
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Dispose 可以重复调用。
+    /// </summary>
+    /// <remarks>
+    /// 容器会在关闭时调一次；将来若有人在 OnExit 里再显式调一次就是第二次。
+    /// 不幂等的话第二次会踩到已释放的 CancellationTokenSource，
+    /// 抛出的 ObjectDisposedException 正好落在退出路径上——最难查的位置。
+    /// </remarks>
+    [TestMethod]
+    public async Task Dispose_IsIdempotent()
+    {
+        Rig r = new(2);
+        try
+        {
+            await r.Svc.ExecuteAsync(r.Line.Id, -1, MesCommand.Start);
+
+            r.Svc.Dispose();
+            r.Svc.Dispose();
+
+            Assert.IsEmpty(r.Svc.Holds);
+        }
+        finally
+        {
+            r.Dispose();
+        }
     }
 }

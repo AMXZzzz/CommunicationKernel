@@ -32,7 +32,7 @@ namespace CommunicationKernel.UI.Wpf.Services
     /// 通过 <see cref="HostingClient"/> 与 Hosting.App 通信，
     /// 将路由信息映射为本地 <see cref="DeviceInfo"/> 对象。
     /// </summary>
-    public sealed class GrpcDeviceService : IDeviceService, IRouteReconciler
+    public sealed class GrpcDeviceService : IDeviceService, IRouteReconciler, IDisposable
     {
         // ============================================================================
         // 私有字段
@@ -53,6 +53,15 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <summary>用于保护 _watchTasks 字典的同步锁。</summary>
         private readonly object _watchLock = new object();
+
+        /// <summary>
+        /// 是否已释放。
+        /// </summary>
+        /// <remarks>
+        /// 容器会在关闭时调一次 Dispose，若将来 OnExit 里再显式调一次就是第二次，
+        /// 因此这里必须幂等——重复释放同一个 CTS 会抛 ObjectDisposedException。
+        /// </remarks>
+        private bool _disposed;
 
         /// <summary>
         /// 设备配置的本地持久化存储，Key = RouteId。
@@ -680,6 +689,48 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             // 发布离线状态；落到卡片上由订阅方在 UI 线程完成
             RaiseStatus(id, connected: false, DeviceStatusType.Offline);
+        }
+
+        /// <summary>
+        /// 取消所有仍在运行的状态流，释放对应的取消令牌源。
+        /// </summary>
+        /// <remarks>
+        /// 每调一次 <see cref="ConnectAsync"/> 就会挂起一条 WatchRouteStatus 长流，
+        /// 只有 <see cref="Disconnect"/> 会把它撤下来。用户直接关窗口时没人调 Disconnect，
+        /// 于是有几台设备就剩几条流卡在 gRPC 读取上：
+        ///   · 进程要等这些后台任务连同 HTTP/2 连接一起超时，关闭明显拖慢；
+        ///   · 流中断回调还会在关闭途中继续 RaiseStatus，订阅方此时可能已经拆了。
+        /// 所以这里统一收口。不 Cancel 而只 Dispose 是不够的——Dispose 不会叫醒
+        /// 正卡在 await 上的读取。
+        /// </remarks>
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+
+            // 先把字典整个取走再逐个取消：Cancel 会同步跑延续，而那些延续可能回头
+            // 访问 _watchTasks，在锁里调用就会自锁
+            List<CancellationTokenSource> pending;
+            lock (_watchLock)
+            {
+                pending = _watchTasks.Values.ToList();
+                _watchTasks.Clear();
+            }
+
+            foreach (CancellationTokenSource cts in pending)
+            {
+                try
+                {
+                    cts.Cancel();
+                    cts.Dispose();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 已被 Disconnect 释放过，忽略即可
+                }
+            }
         }
     }
 }

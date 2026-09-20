@@ -20,9 +20,18 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
 
     /// <summary>
     /// MES 数据监控首页 code-behind。
-    /// 设备卡片由 <see cref="DataMonitorViewModel.MonitoredDevices"/> 动态驱动，
-    /// 不再包含任何硬编码设备数据。
+    /// 设备卡片由 <see cref="DataMonitorViewModel.MonitoredDevices"/> 动态驱动。
     /// </summary>
+    /// <remarks>
+    /// 这段注释此前写的是「不再包含任何硬编码设备数据」，而它实际托管的几个子控件
+    /// 里写死着一整条虚构产线——轨道宽度、报警条目、设备 IP、时间戳都是编的。
+    /// 已按「宁可空着也不说假话」清理：未接数据源的区块一律 Collapsed 或置「—」，
+    /// XAML 原样保留作视觉参照。
+    /// <para>
+    /// 因此这里要说清楚<b>现在</b>哪些是真的：只有设备卡片的名称、副标题、轨道标签
+    /// 与状态徽标（走 <c>MesDeviceCard</c> 的 DependencyProperty）。其余都还没接。
+    /// </para>
+    /// </remarks>
     public partial class DataMonitorPage : Page {
 
         // -------------------------------------------------------------------------

@@ -68,14 +68,20 @@
                     </Border>
 
                     <!-- 刷新周期 -->
-                    <TextBlock Text="刷新周期: 500ms"
+                    <!-- 原先写死「500ms」。本系统<b>没有</b>统一刷新周期：
+                         扫描速率是每条变量各自的 ScanRateMs，同一页上可以有
+                         200ms 的也可以有 5s 的。写一个统一数字只会误导判读时效性。 -->
+                    <TextBlock Text="刷新周期: 按变量各自设定"
                        FontSize="10"
                        Foreground="{StaticResource SF.Brush.Text.Secondary}"
                        VerticalAlignment="Center"
                        Margin="0 0 16 0"/>
 
                     <!-- 更新事件 -->
-                    <TextBlock Text="上次更新: 2024-06-01 08:30:59"
+                    <!-- 原先写死「2024-06-01 08:30:59」——一个两年前的固定时刻，
+                         就摆在左边那个跳动的「实时」标记旁边。
+                         这两个东西同时出现时，人只会相信后者。 -->
+                    <TextBlock Text="上次更新: —"
                        FontSize="10"
                        Foreground="{StaticResource SF.Brush.Text.Secondary}"
                        VerticalAlignment="Center"/>

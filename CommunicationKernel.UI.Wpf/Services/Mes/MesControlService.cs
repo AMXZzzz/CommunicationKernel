@@ -165,7 +165,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
     }
 
     /// <summary>控制下发实现。单例。</summary>
-    public sealed class MesControlService : IMesControlService
+    public sealed class MesControlService : IMesControlService, IDisposable
     {
         /// <summary>产线编排，点位配置的来源。</summary>
         private readonly LineConfigStore _lines;
@@ -1347,5 +1347,36 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// <summary>失败结果的简写。</summary>
         private static MesControlOutcome Fail(string code, string msg) =>
             new MesControlOutcome { Level = MesOutcomeLevel.Error, Code = code, Message = msg };
+
+        /// <summary>
+        /// 撤掉所有保持循环。
+        /// </summary>
+        /// <remarks>
+        /// 保持循环是没有自然终点的——「全部到位也不退出」正是它存在的理由。
+        /// 关闭应用时若不主动收口，这些循环会在进程拆除的过程中继续向 PLC 写启动帧：
+        /// 变量表、gRPC 通道、日志器都可能已经先一步释放，那一帧要么静默失败，
+        /// 要么带着一串看不懂的异常落进日志——而这两种结果都在写真实的产线点位。
+        /// <para>
+        /// 这里只取消、不等待。保持循环醒来后第一件事就是查 <c>ct</c>，
+        /// 阻塞等它退出只会拖慢关闭。
+        /// </para>
+        /// <para>
+        /// 注意这<b>不改变</b>「保持不落盘」这条边界：进程重启后一条保持都不会恢复，
+        /// 必须由员工重新按启动。
+        /// </para>
+        /// </remarks>
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+
+            foreach (string lineId in _holds.Keys.ToList())
+                StopHold(lineId, "应用正在退出");
+        }
+
+        /// <summary>是否已释放；容器与显式调用可能各来一次，需幂等。</summary>
+        private bool _disposed;
     }
 }

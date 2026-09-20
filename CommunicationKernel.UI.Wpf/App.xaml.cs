@@ -25,6 +25,7 @@ using System.Windows;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
 using CommunicationKernel.UI.Wpf.Core.Logging;
 using CommunicationKernel.UI.Wpf.Services;
+using CommunicationKernel.UI.Wpf.Services.Mes;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Pages.Device;
 using CommunicationKernel.UI.Wpf.Views.Pages.Log;
@@ -239,6 +240,38 @@ public partial class App : Application {
         services.AddSingleton<HostingSessionService>(sp =>
             new HostingSessionService(
                 sp.GetRequiredService<HostingClient>(),
+                sp.GetRequiredService<IAppLogger>()));
+
+        // =====================================================================
+        // MES 产线层
+        // =====================================================================
+
+        // 产线编排（工站、点位、状态映射、报警规则、下发参数）。
+        //
+        // 必须是单例，理由和 DeviceConfigStore 一样：多份实例会各自抢同一个
+        // lines.json，后写的一份把先写的整个盖掉。
+        services.AddSingleton<LineConfigStore>(sp =>
+            new LineConfigStore(sp.GetRequiredService<IAppLogger>()));
+
+        // 监控快照：把变量表的原始值翻成「这一站在跑还是停了、有没有报警」。只读。
+        services.AddSingleton<IMesDataSource>(sp =>
+            new MesDataSource(
+                sp.GetRequiredService<LineConfigStore>(),
+                sp.GetRequiredService<IVariableService>(),
+                sp.GetRequiredService<IDeviceService>()));
+
+        // 控制下发与指令保持。
+        //
+        // 单例是硬要求，不只是省内存：保持表 _holds 就在这个实例里。
+        // 有第二份实例，就有第二套保持循环对着同一批点位写同一条产线——
+        // 撤销保持只会撤掉其中一套，另一套继续发。
+        services.AddSingleton<IMesControlService>(sp =>
+            new MesControlService(
+                sp.GetRequiredService<LineConfigStore>(),
+                sp.GetRequiredService<IVariableService>(),
+                sp.GetRequiredService<IDeviceService>(),
+                sp.GetRequiredService<IRouteReconciler>(),
+                sp.GetRequiredService<IMesDataSource>(),
                 sp.GetRequiredService<IAppLogger>()));
 
         // =====================================================================

@@ -30,11 +30,22 @@
                 <!-- ① 整线控制 -->
                 <mes:MesLineControlBar x:Name="lineControl" />
 
-                <!-- ② 一键调宽 PCB 轨道宽度  -->
-                <mes:MesWidthBar/>
-
+                <!-- ② 一键调宽 PCB 轨道宽度 -->
                 <!-- ③ 产线流程 -->
-                <mes:MesFlowTrack/>
+                <!--
+                    这两块暂时摘下（Collapsed，不删）。
+
+                    它们是按视觉稿搭的静态图：一条并不存在的 SMT 线，
+                    连轨道宽度都是写死的（280.0 / 250.0 / 268.4 / 265.1 mm），
+                    还带着「· 7台」这种与真实设备数无关的计数。
+                    屏幕上的数字没有任何办法让人看出它是假的——
+                    而 268.4 这种带小数的读数，看起来恰恰最像刚从 PLC 读回来的。
+
+                    XAML 原样留在仓库里，作为接入时的视觉参照：
+                    接上 MesDataSource 的产线/工站快照之后再放出来。
+                -->
+                <mes:MesWidthBar Visibility="Collapsed"/>
+                <mes:MesFlowTrack Visibility="Collapsed"/>
 
                 <!-- ④ 设备监控卡片区（由 DataMonitorViewModel.MonitoredDevices 驱动） -->
                 <!-- 标题行 -->

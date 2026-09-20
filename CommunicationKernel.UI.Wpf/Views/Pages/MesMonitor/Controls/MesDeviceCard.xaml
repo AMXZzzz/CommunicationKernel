@@ -103,7 +103,15 @@
             </Border>
 
             <!-- 状态点（先静态） -->
-            <StackPanel Margin="12 7">
+            <!--
+                暂时摘下。statusChips 在 code-behind 里<b>从未被引用</b>——
+                Refresh() 只刷 txtName / txtSub / txtLane / txtStatus / statusBadge，
+                这两个胶囊是写死的。于是每一张卡片，不管对应哪台真实设备、
+                也不管它是不是掉线了，都永远挂着「运行中」和「缺板报警」。
+                上方 statusBadge 显示的才是真状态，这里等于在旁边贴了张相反的假标签。
+                接入 MesDataSource 的状态映射后再放出来。
+            -->
+            <StackPanel Margin="12 7" Visibility="Collapsed">
                 <TextBlock Text="状态点"
                            FontSize="10"
                            Foreground="{StaticResource SF.Brush.Text.Secondary}"
@@ -130,7 +138,14 @@
             </StackPanel>
 
             <!-- 监控数据（先静态） -->
-            <StackPanel Margin="12 0 12 7">
+            <!--
+                同上，暂时摘下。「上板计数 DB1.DBD0 3842 pcs」「轨道 250.0 mm」
+                没有任何数据源，是写在 XAML 里的常量。
+                危险的地方在于它挨着真实设备名：卡片顶上是你自己配的设备，
+                底下跟着一个像模像样的寄存器地址和读数——没有任何线索表明这是假的。
+                真实数据由 MesDataSource 的 MesValue 列表产出。
+            -->
+            <StackPanel Margin="12 0 12 7" Visibility="Collapsed">
                 <TextBlock Text="监控数据"
                            FontSize="10"
                            Foreground="{StaticResource SF.Brush.Text.Secondary}"
@@ -171,7 +186,10 @@
             <!-- 页脚 -->
             <Border Background="{StaticResource SF.Brush.Bg.App}" Padding="12 4">
                 <Grid>
-                    <TextBlock x:Name="txtTime" Text="02:42:15" FontSize="10"
+                    <!-- txtTime 同样没有任何代码在写它：原先钉着 02:42:15，
+                         一个永远停住的时间。停住的时钟比没有时钟更糟——
+                         它看起来就是「最后一次读到数据的时刻」。 -->
+                    <TextBlock x:Name="txtTime" Text="—" FontSize="10"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                     <TextBlock Text="设备管理" FontSize="10" HorizontalAlignment="Right"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"/>

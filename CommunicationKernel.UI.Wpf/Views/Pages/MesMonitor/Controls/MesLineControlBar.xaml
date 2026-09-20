@@ -30,33 +30,45 @@
                            FontSize="12"
                            Foreground="{StaticResource SF.Brush.Text.Secondary}"
                            VerticalAlignment="Center" Margin="0 0 16 0"/>
-                <Border Background="{StaticResource SF.Brush.Mes.AlarmBg}" 
-                        BorderBrush="{StaticResource SF.Brush.Mes.AlarmBorder}" 
+                <!-- 接入 MesDataSource 之前一律显示「未接入」。
+                     这里原先写死的是「报警中」，配色也用的报警色：一个永远不会消失、
+                     也永远不对应任何真实设备的红色状态。车间里这种常亮报警的唯一效果，
+                     是把操作员训练成对报警视而不见。 -->
+                <Border Background="{StaticResource SF.Brush.Bg.App}"
+                        BorderBrush="{StaticResource SF.Brush.Border.Default}"
                         BorderThickness="1"
                         CornerRadius="5"
                         Padding="12 3">
 
-                        <TextBlock Text="报警中"
+                        <TextBlock Text="未接入"
                                     FontSize="14"
                                     FontWeight="Bold"
-                                    Foreground="{StaticResource SF.Brush.Mes.AlarmFg}"
+                                    Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                     VerticalAlignment="Center"
                                     HorizontalAlignment="Center"/>
-                        
+
                 </Border>
             </StackPanel>
-            
+
             <!-- 启动,停止,复位 -->
+            <!-- 三个按钮都还没有 Click 处理。留成可按的样子比灰着更糟：
+                 操作员按下「启动」看不到任何反应，只能反复按，
+                 而真正的产线此刻并没有收到任何指令。接线之前一律禁用。 -->
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0 0 8 0">
-                <Button Content="▶ 启动" Style="{StaticResource SF.Style.PrimaryButton}" />
-                <Button Content="■ 停止" Style="{StaticResource SF.Style.DangerButton}" />
-                <Button Content="↺ 复位" Style="{StaticResource SF.Style.DangerButton}" />
+                <Button Content="▶ 启动" Style="{StaticResource SF.Style.PrimaryButton}"
+                        IsEnabled="False" ToolTip="产线控制尚未接入，请先在产线配置页编排工站" />
+                <Button Content="■ 停止" Style="{StaticResource SF.Style.DangerButton}"
+                        IsEnabled="False" ToolTip="产线控制尚未接入，请先在产线配置页编排工站" />
+                <Button Content="↺ 复位" Style="{StaticResource SF.Style.DangerButton}"
+                        IsEnabled="False" ToolTip="产线控制尚未接入，请先在产线配置页编排工站" />
             </StackPanel>
             
             <!-- 报警摘要 -->
+            <!-- 同上：接入之前不摆任何具体报警。原先这里写死的
+                 「AOI NG报警 · 待确认 / 1 条活动报警」连设备名都是编的。 -->
             <Border Grid.Column="2"
                     Background="{StaticResource SF.Brush.Bg.App}"
-                    BorderBrush="{StaticResource SF.Brush.Mes.AlarmBorder}"
+                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
                     BorderThickness="1"
                     CornerRadius="6"
                     Padding="12 6"
@@ -67,9 +79,9 @@
 
                 <StackPanel Orientation="Horizontal">
                     <!-- 报警叹号 -->
-                    <Border Width="24" Height="24" 
-                            Background="{StaticResource SF.Brush.Mes.AlarmBg}"
-                            BorderBrush="{StaticResource SF.Brush.Mes.AlarmBorder}"
+                    <Border Width="24" Height="24"
+                            Background="{StaticResource SF.Brush.Bg.App}"
+                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
                             BorderThickness="1"
                             CornerRadius="12"
                             Margin="0 0 10 0"
@@ -77,19 +89,19 @@
                         <TextBlock Text="!"
                                    FontSize="16"
                                    FontWeight="Bold"
-                                   Foreground="{StaticResource SF.Brush.Mes.AlarmFg}"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                    VerticalAlignment="Center"
                                    HorizontalAlignment="Center"/>
                     </Border>
 
                     <!-- 报警信息 -->
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="AOI NG报警 · 待确认"
+                        <TextBlock Text="报警尚未接入"
                                    FontSize="12"
                                    FontWeight="SemiBold"
-                                   Foreground="{StaticResource SF.Brush.Mes.AlarmFg}"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                    VerticalAlignment="Center"/>
-                        <TextBlock Text="1 条活动报警"
+                        <TextBlock Text="0 条活动报警"
                                    FontSize="11"
                                    Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                     </StackPanel>
