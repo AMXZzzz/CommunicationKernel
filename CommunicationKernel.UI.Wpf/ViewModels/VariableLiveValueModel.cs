@@ -66,6 +66,11 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
                     item.LastValue = update.Value;
 
                 item.LastError = update.Error ?? string.Empty;
+
+                // 成功失败都盖时间戳：它回答的是「还有没有人在读这条变量」。
+                // 只在成功时记的话，一条一直读失败的变量看起来会像「很久没读了」，
+                // 而它其实每个周期都在读——两种情况的处置完全不同。
+                item.LastReadAt = DateTime.Now;
             });
         }
 

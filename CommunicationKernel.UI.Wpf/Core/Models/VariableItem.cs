@@ -101,4 +101,23 @@ public sealed class VariableItem : INotifyPropertyChanged {
     private int _scanRateMs = 1000;
     /// <summary>轮询间隔（毫秒），仅在 IsPollingEnabled 为 true 时生效。默认 1000ms。</summary>
     public int ScanRateMs { get => _scanRateMs; set { _scanRateMs = value; Notify(); } }
+
+    private DateTime? _lastReadAt;
+
+    /// <summary>
+    /// 最近一次读取回来的时刻；从没读过时为 null。
+    /// </summary>
+    /// <remarks>
+    /// 读成功和读失败<b>都</b>记，它回答的是「这条变量还有没有人在读」，
+    /// 不是「读得对不对」。
+    /// <para>
+    /// 没有它就分不出「这个值是刚读到的」和「轮询十分钟前就停了，这是当时那个数」——
+    /// 两者在界面上长得一模一样，而后者会让操作员拿着十分钟前的状态去下判断。
+    /// MES 监控页据此判定读数是否陈旧（见 MesDataSource.IsStale）。
+    /// </para>
+    /// <para>
+    /// 不落盘：它描述的是本次运行期的采集情况，重启后一切从头开始。
+    /// </para>
+    /// </remarks>
+    public DateTime? LastReadAt { get => _lastReadAt; set { _lastReadAt = value; Notify(); } }
 }
