@@ -44,6 +44,11 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
             // 更新字段并通知绑定引擎
             field = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+            // Endpoint 由这几个字段算出来，任何一个变了它都得跟着刷新
+            if (name == nameof(Ip) || name == nameof(Port) || name == nameof(TransportKind)
+                || name == nameof(SerialPort) || name == nameof(BaudRate))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Endpoint)));
             return true;
         }
 
@@ -214,6 +219,19 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
             get => _baudRate;
             set => SetField(ref _baudRate, value);
         }
+
+        /// <summary>
+        /// 连接端点，一行字：网口「192.168.0.10:9094」，串口「COM3 @9600」。
+        /// </summary>
+        /// <remarks>
+        /// 设备卡片、产线配置、MES 监控三处都要显示它。此前后两处各手写一份，
+        /// 靠注释约定「保持同一种写法」——约定改漏一处不会报错，
+        /// 只会让同一台设备在两页上长得不一样。现在只有这一份。
+        /// </remarks>
+        public string Endpoint =>
+            string.Equals(_transportKind, "Serial", StringComparison.OrdinalIgnoreCase)
+                ? (_serialPort ?? "") + (_baudRate > 0 ? " @" + _baudRate : "")
+                : (_ip ?? "") + (_port > 0 ? ":" + _port : "");
 
         /// <summary>
         /// 最小 I/O 间隔（毫秒），对应注册路由时的 min_io_interval_ms。

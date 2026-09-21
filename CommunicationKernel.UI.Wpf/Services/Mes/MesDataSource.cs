@@ -239,7 +239,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 Id = line.Id,
                 Name = lineName,
                 Controller = ctl != null ? ctl.Name : "",
-                ControllerEndpoint = ctl != null ? Endpoint(ctl) : "",
+                ControllerEndpoint = ctl != null ? ctl.Endpoint : "",
                 State = state,
                 Kpi = BuildKpi(line, vars, Downtime(line.Id, state)),
 
@@ -590,7 +590,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             {
                 Id = d.RouteId,
                 Name = dev != null ? dev.Name : d.RouteId,
-                Meta = dev == null ? "设备已删除" : dev.Protocol + " · " + Endpoint(dev),
+                Meta = dev == null ? "设备已删除" : dev.Protocol + " · " + dev.Endpoint,
                 PollText = PollText(picked),
                 Stale = stale,
 
@@ -695,7 +695,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             {
                 new MesValue { Label = "设备名称", Text = stationName },
                 new MesValue { Label = "协议", Text = dev != null ? dev.Protocol : Dash },
-                new MesValue { Label = "连接", Text = dev != null ? Endpoint(dev) : Dash },
+                new MesValue { Label = "连接", Text = dev != null ? dev.Endpoint : Dash },
                 new MesValue { Label = "所属产线", Text = lineName },
                 new MesValue { Label = "触发条件", Text = v.Name + " " + AlarmOpInfo.Text(r.Op, r.Operand) },
                 new MesValue { Label = "持续时间", Text = Duration(dur) },
@@ -791,15 +791,6 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
 
             DeviceInfo d;
             return devices.TryGetValue(routeId, out d) ? d : null;
-        }
-
-        /// <summary>把连接参数拼成一行，例如 <c>127.0.0.1:9094</c> 或 <c>COM3 @9600</c>。</summary>
-        private static string Endpoint(DeviceInfo d)
-        {
-            if (string.Equals(d.TransportKind, "Serial", StringComparison.OrdinalIgnoreCase))
-                return (d.SerialPort ?? "") + (d.BaudRate > 0 ? " @" + d.BaudRate : "");
-
-            return (d.Ip ?? "") + (d.Port > 0 ? ":" + d.Port : "");
         }
 
         /// <summary>

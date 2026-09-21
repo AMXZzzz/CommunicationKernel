@@ -67,6 +67,21 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <summary>保护 _items 列表的同步锁（支持多线程访问）。</summary>
         private readonly object _lock = new object();
 
+        /// <summary>
+        /// 落盘队列的队尾。每次改动接在它后面排队写，一次只写一个。
+        /// </summary>
+        /// <remarks>
+        /// 此前每次改动各自 <c>Task.Run(PersistAsync)</c>，互不等待，而它们写的是<b>同一个</b>
+        /// 临时文件。连着改两下（表格里连续编辑、按设备批量删变量）就会：
+        /// 要么两个任务抢同一个 .tmp，后一个被占用异常打断——异常被吞，最新状态没写进去；
+        /// 要么先快照的那个后写完，把新文件盖回旧内容。两种情况界面上都看不出来，
+        /// 重启后改动凭空消失。排成队、并在轮到自己时才取快照，最后写进去的必然是最新状态。
+        /// </remarks>
+        private Task _persistTail = Task.CompletedTask;
+
+        /// <summary>保护 <see cref="_persistTail"/> 的锁。</summary>
+        private readonly object _persistLock = new object();
+
         // ============================================================================
         // IVariableService — 事件
         // ============================================================================
@@ -150,7 +165,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             // 通知轮询服务同步轮询任务集合，并将最新列表写入磁盘
             VariablesChanged?.Invoke();
-            _ = Task.Run(PersistAsync);
+            SchedulePersist();
         }
 
         /// <summary>
@@ -183,7 +198,7 @@ namespace CommunicationKernel.UI.Wpf.Services
             {
                 // 通知轮询服务同步轮询任务集合（Update 可能修改了 IsPollingEnabled / ScanRateMs）
                 VariablesChanged?.Invoke();
-                _ = Task.Run(PersistAsync);
+                SchedulePersist();
             }
         }
 
@@ -213,8 +228,34 @@ namespace CommunicationKernel.UI.Wpf.Services
             {
                 // 通知轮询服务停止被删除变量的轮询任务
                 VariablesChanged?.Invoke();
-                _ = Task.Run(PersistAsync);
+                SchedulePersist();
             }
+        }
+
+        /// <summary>删掉某台设备名下的全部变量：一次删完，只通知一次、只落一次盘。</summary>
+        /// <param name="routeId">设备 RouteId，不区分大小写。</param>
+        /// <returns>删掉的条数。</returns>
+        /// <remarks>
+        /// 不走接口的逐条默认实现：那样每删一条就通知一次轮询服务重建任务、
+        /// 排一次整表落盘，一台设备几十条变量就是几十轮。
+        /// </remarks>
+        public int RemoveByRoute(string routeId)
+        {
+            if (string.IsNullOrEmpty(routeId)) return 0;
+
+            int removed;
+            lock (_lock)
+            {
+                removed = _items.RemoveAll(v => SameRoute(v.DeviceId, routeId));
+            }
+
+            if (removed > 0)
+            {
+                VariablesChanged?.Invoke();
+                SchedulePersist();
+            }
+
+            return removed;
         }
 
         /// <summary>
@@ -321,7 +362,7 @@ namespace CommunicationKernel.UI.Wpf.Services
             if (changed > 0)
             {
                 VariablesChanged?.Invoke();
-                _ = Task.Run(PersistAsync);
+                SchedulePersist();
             }
 
             return changed;
@@ -456,6 +497,31 @@ namespace CommunicationKernel.UI.Wpf.Services
             catch
             {
                 // JSON 损坏或版本不兼容时静默忽略，不影响启动流程
+            }
+        }
+
+        /// <summary>把一次落盘排进队尾。</summary>
+        private void SchedulePersist()
+        {
+            lock (_persistLock)
+            {
+                // PersistAsync 自己吞掉所有异常，队列不会因为某一次写失败而断掉
+                _persistTail = _persistTail.ContinueWith(
+                    _ => PersistAsync(), CancellationToken.None,
+                    TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+            }
+        }
+
+        /// <summary>
+        /// 等已排队的落盘全部写完。
+        /// </summary>
+        /// <returns>队尾任务；没有待写的改动时立即完成。</returns>
+        /// <remarks>退出程序前要等它：落盘是后台做的，进程先走一步，最后一次改动就没了。</remarks>
+        public Task FlushAsync()
+        {
+            lock (_persistLock)
+            {
+                return _persistTail;
             }
         }
 

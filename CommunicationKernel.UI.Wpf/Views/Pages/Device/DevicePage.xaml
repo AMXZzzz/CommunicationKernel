@@ -1,87 +1,472 @@
-﻿<!--
-  文件: DevicePage.xaml
-  层级: UI 层 — WPF Views
-  作用: 设备管理页：工具栏 + 卡片列表 + 编辑/消息遮罩。
+<!--
+    文件: Views/Pages/Device/DevicePage.xaml
+    层级: UI 层 — 设备管理页
+    作用: 工具条（汇总 + 刷新 / 一键连接 / 一键断开 / 添加设备）+ 设备卡片网格 + 编辑面板遮罩。
+
+    版式对齐 Web 端 Components/Pages/DevicesPage.razor：
+      卡片 = 头（协议色条 · 名称 / 协议 · 在线胶囊 · 指示灯）
+           + 体（路由 / 连接 / 站号 / 字节序，需要动手时多一行琥珀或红色提示）
+           + 脚（连接或断开 · 编辑 · 删除）
+      网格末尾一张虚线「添加设备」卡：新卡片会出现在那个位置，入口放在结果旁边。
+
+    卡片按钮直接绑 ViewModel 命令（经 Page 的 DataContext），
+    不再由页面在可视树里逐张找卡片、往里塞委托——那种做法下，
+    新加的设备若在注入之前被点，按钮什么也不做。
 -->
 <Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Device.DevicePage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:device="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Device"
       xmlns:models="clr-namespace:CommunicationKernel.UI.Wpf.Core.Models"
+      xmlns:enums="clr-namespace:CommunicationKernel.UI.Wpf.Core.Enums"
       xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
+      xmlns:tools="clr-namespace:CommunicationKernel.UI.Wpf.Views.Tools"
+      x:Name="page"
+      Title="设备管理"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
-      Background="{StaticResource SF.Brush.Bg.App}"
-      Title="DevicePage">
+      Background="{StaticResource SF.Brush.Bg.App}">
+
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- 汇总条里的一项：.sum > span —— 12px dim 字 + 等宽粗数字 -->
+        <Style x:Key="DV.SumKey" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+        </Style>
+
+        <!-- 键值行：.kv —— 标签左、值右、行间虚线 -->
+        <Style x:Key="DV.Kv" TargetType="Border">
+            <Setter Property="Padding" Value="0,5"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="BorderBrush">
+                <Setter.Value>
+                    <DrawingBrush Viewport="0,0,6,1" ViewportUnits="Absolute" TileMode="Tile">
+                        <DrawingBrush.Drawing>
+                            <GeometryDrawing Brush="{StaticResource SF.Brush.Border.Soft}">
+                                <GeometryDrawing.Geometry>
+                                    <RectangleGeometry Rect="0,0,3,1"/>
+                                </GeometryDrawing.Geometry>
+                            </GeometryDrawing>
+                        </DrawingBrush.Drawing>
+                    </DrawingBrush>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DV.KvKey" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="DV.KvVal" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Margin" Value="12,0,0,0"/>
+        </Style>
+
+        <!-- 卡片主按钮：不通时是蓝色「连接」，通着时是次按钮「断开」，连接中是「取消」，异常时「重连」 -->
+        <Style x:Key="DV.Toggle" TargetType="Button" BasedOn="{StaticResource SF.Style.PrimaryButton}">
+            <Setter Property="Content" Value="连接"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Error}">
+                    <Setter Property="Content" Value="重连"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Warning}">
+                    <Setter Property="Content" Value="重连"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Success}">
+                    <Setter Property="Content" Value="断开"/>
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+                    <Setter Property="tools:ButtonAssist.HoverBackground" Value="#FF32353A"/>
+                    <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+                    <Setter Property="ToolTip" Value="断开连接，本地配置保留"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
+                    <Setter Property="Content" Value="取消"/>
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+                    <Setter Property="tools:ButtonAssist.HoverBackground" Value="#FF32353A"/>
+                    <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 在线胶囊：.card-status —— 在线绿底，其余空心；连接中琥珀、异常红 -->
+        <Style x:Key="DV.StatusPill" TargetType="Border" BasedOn="{StaticResource SF.Style.Pill}">
+            <Setter Property="Margin" Value="8,0,10,0"/>
+            <Setter Property="Padding" Value="9,1"/>
+            <Setter Property="TextElement.FontSize" Value="11"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Success}">
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Status.SuccessBg}"/>
+                    <Setter Property="BorderBrush" Value="#4D22C55E"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
+                    <Setter Property="BorderBrush" Value="#73F59E0B"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Error}">
+                    <Setter Property="BorderBrush" Value="#73EF4444"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Warning}">
+                    <Setter Property="BorderBrush" Value="#73EF4444"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 指示灯：.card-led —— 在线绿且带光晕，其余实心灰；连接中琥珀、异常红 -->
+        <Style x:Key="DV.Led" TargetType="Ellipse">
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="Height" Value="10"/>
+            <Setter Property="Fill" Value="#FF4A4D53"/>
+            <Setter Property="Stroke" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="StrokeThickness" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Success}">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Success}"/>
+                    <Setter Property="Stroke" Value="#7322C55E"/>
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#22C55E" BlurRadius="10" ShadowDepth="0" Opacity="0.7"/>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Error}">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Warning}">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ============================ 设备卡片 ============================ -->
+        <DataTemplate DataType="{x:Type models:DeviceInfo}">
+            <Grid Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=Page}}" Margin="0,0,14,14">
+                <!-- 阴影单独一层：Effect 直接挂在卡片上会让卡片里的文字失去 ClearType、发虚 -->
+                <Border CornerRadius="10" Background="{StaticResource SF.Brush.Bg.Card}">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.28" Color="Black"/>
+                    </Border.Effect>
+                </Border>
+
+                <Border x:Name="card" CornerRadius="10" BorderThickness="1"
+                        Background="{StaticResource SF.Brush.Bg.Card}"
+                        BorderBrush="{StaticResource SF.Brush.Border.Default}">
+                    <DockPanel>
+                        <!-- 头 -->
+                        <Border DockPanel.Dock="Top" Padding="14,13" CornerRadius="10,10,0,0"
+                                Background="{StaticResource SF.Brush.Bg.Hover}"
+                                BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,0,0,1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 协议色条：按协议 Id 稳定哈希取色，与 Web 同一套调色板 -->
+                                <Border Grid.Column="0" Width="4" MinHeight="30" CornerRadius="2"
+                                        Background="{Binding Protocol, Converter={StaticResource SF.Conv.ProtocolBrush}}"/>
+
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="name" Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                    <TextBlock Text="{Binding Protocol}" FontSize="11" Margin="0,2,0,0"
+                                               FontFamily="{StaticResource SF.Font.Mono}"
+                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                </StackPanel>
+
+                                <!-- 文字徽标供确认，指示灯供扫视整屏找异常 -->
+                                <Border Grid.Column="2" Style="{StaticResource DV.StatusPill}">
+                                    <TextBlock x:Name="pill" Text="离线"/>
+                                </Border>
+                                <Ellipse Grid.Column="3" Style="{StaticResource DV.Led}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- 脚：连接 / 编辑 拉满，删除收窄 -->
+                        <Border DockPanel.Dock="Bottom" Padding="14,10,14,14"
+                                BorderBrush="{StaticResource SF.Brush.Border.Soft}" BorderThickness="0,1,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Style="{StaticResource DV.Toggle}"
+                                        Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                        CommandParameter="{Binding}"/>
+                                <Button Grid.Column="1" Content="编辑" Padding="8,0"
+                                        Style="{StaticResource SF.Style.DarkButton}"
+                                        Command="{Binding DataContext.EditCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                        CommandParameter="{Binding}"/>
+                                <!-- 次按钮样式 + 红字，不用实心红：一屏十几张卡，
+                                     每张右下角一个红块的话，整屏最扎眼的会是「删除」而不是设备状态 -->
+                                <Button Grid.Column="2" Content="删除" Margin="0" Padding="12,0"
+                                        Style="{StaticResource SF.Style.DangerButton}"
+                                        ToolTip="删除设备"
+                                        Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                        CommandParameter="{Binding}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- 体 -->
+                        <StackPanel Margin="14,8,14,6">
+                            <Border Style="{StaticResource DV.Kv}">
+                                <DockPanel>
+                                    <TextBlock Text="路由" Style="{StaticResource DV.KvKey}"/>
+                                    <TextBlock Text="{Binding Id}" Style="{StaticResource DV.KvVal}" ToolTip="{Binding Id}"/>
+                                </DockPanel>
+                            </Border>
+                            <Border Style="{StaticResource DV.Kv}">
+                                <DockPanel>
+                                    <TextBlock Text="连接" Style="{StaticResource DV.KvKey}"/>
+                                    <TextBlock Text="{Binding Endpoint}" Style="{StaticResource DV.KvVal}"
+                                               Foreground="{StaticResource SF.Brush.Accent.Ink}"/>
+                                </DockPanel>
+                            </Border>
+                            <Border Style="{StaticResource DV.Kv}">
+                                <DockPanel>
+                                    <TextBlock Text="站号" Style="{StaticResource DV.KvKey}"/>
+                                    <TextBlock x:Name="station" Text="{Binding Station}" Style="{StaticResource DV.KvVal}"/>
+                                </DockPanel>
+                            </Border>
+                            <Border x:Name="orderRow" Style="{StaticResource DV.Kv}" BorderThickness="0">
+                                <DockPanel>
+                                    <TextBlock Text="字节序" Style="{StaticResource DV.KvKey}"/>
+                                    <TextBlock x:Name="order" Text="{Binding ByteOrder}" Style="{StaticResource DV.KvVal}"/>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- 需要人动手时才出现：未连接是琥珀（该你点连接了），异常是红（去查线路） -->
+                            <Border x:Name="hintRow" Padding="0,5" Visibility="Collapsed">
+                                <DockPanel>
+                                    <TextBlock Text="状态" Style="{StaticResource DV.KvKey}"/>
+                                    <TextBlock x:Name="hint" Style="{StaticResource DV.KvVal}" FontFamily="{StaticResource SF.Font.Ui}"/>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <DataTemplate.Triggers>
+                <!-- 字节序是最后一个常规行：下面有状态行时才画分隔虚线 -->
+                <Trigger SourceName="hintRow" Property="Visibility" Value="Visible">
+                    <Setter TargetName="orderRow" Property="BorderThickness" Value="0,0,0,1"/>
+                </Trigger>
+                <Trigger SourceName="card" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="card" Property="BorderBrush" Value="#FF4A4D53"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding Station}" Value="">
+                    <Setter TargetName="station" Property="Text" Value="—"/>
+                </DataTrigger>
+
+                <DataTrigger Binding="{Binding ByteOrder}" Value="ABCD">
+                    <Setter TargetName="order" Property="ToolTip" Value="大端（标准）"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ByteOrder}" Value="CDAB">
+                    <Setter TargetName="order" Property="ToolTip" Value="字交换"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ByteOrder}" Value="BADC">
+                    <Setter TargetName="order" Property="ToolTip" Value="字节交换"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ByteOrder}" Value="DCBA">
+                    <Setter TargetName="order" Property="ToolTip" Value="小端（全反序）"/>
+                </DataTrigger>
+
+                <!-- 离线：名字转灰，状态行琥珀「未连接 · 点下方「连接」」 -->
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Offline}">
+                    <Setter TargetName="name" Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+                    <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="hint" Property="Text" Value="未连接 · 点下方「连接」"/>
+                    <Setter TargetName="hint" Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                    <Setter TargetName="hint" Property="ToolTip" Value="配置已保存在本机，但还没建立连接，所以不会有读写。点下方「连接」即可。"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
+                    <Setter TargetName="pill" Property="Text" Value="连接中"/>
+                    <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="hint" Property="Text" Value="正在连接…"/>
+                    <Setter TargetName="hint" Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Success}">
+                    <Setter TargetName="pill" Property="Text" Value="在线"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Error}">
+                    <Setter TargetName="pill" Property="Text" Value="异常"/>
+                    <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="hint" Property="Text" Value="连不上 · 查线路、电源与 PLC"/>
+                    <Setter TargetName="hint" Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                    <Setter TargetName="hint" Property="ToolTip" Value="连过但现在不通。多半是线路、电源或 PLC 侧的问题；详细原因见通讯日志。"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Warning}">
+                    <Setter TargetName="pill" Property="Text" Value="异常"/>
+                    <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="hint" Property="Text" Value="通讯不稳定 · 见通讯日志"/>
+                    <Setter TargetName="hint" Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- ============================ 虚线「添加设备」卡 ============================ -->
+        <DataTemplate DataType="{x:Type device:AddDeviceMarker}">
+            <Button Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=Page}}" MinHeight="168" Margin="0,0,14,14"
+                    Cursor="Hand" FocusVisualStyle="{x:Null}"
+                    Command="{Binding DataContext.AddCommand, RelativeSource={RelativeSource AncestorType=Page}}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Rectangle x:Name="frame" RadiusX="10" RadiusY="10" StrokeThickness="1.5"
+                                       StrokeDashArray="4 3" Stroke="{StaticResource SF.Brush.Border.Default}"
+                                       Fill="Transparent"/>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="plus" Text="+" FontSize="28" FontWeight="Light" HorizontalAlignment="Center"
+                                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                <TextBlock x:Name="label" Text="添加设备" Margin="0,4,0,0" HorizontalAlignment="Center"
+                                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                            </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="frame" Property="Stroke" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                                <Setter TargetName="frame" Property="Fill" Value="#0F3D8BFD"/>
+                                <Setter TargetName="plus" Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                                <Setter TargetName="label" Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="frame" Property="Stroke" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+        </DataTemplate>
+    </Page.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- 工具栏 -->
-        <device:DeviceToolBar x:Name="toolBar"
-                              Grid.Row="0"
-                              Margin="0,0,0,12"/>
+        <!-- ============= 工具条 ============= -->
+        <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
+            <DockPanel VerticalAlignment="Center" LastChildFill="False">
+                <controls:PageTitle DockPanel.Dock="Left" Text="设备管理" Margin="0,0,16,0"/>
 
-        <!-- 设备列表 -->
-        <ScrollViewer x:Name="deviceScroll"
-                      Grid.Row="2"
-                      Margin="16,0,16,16"
+                <!-- 汇总：计数为 0 的项不显示，平时这条只有一两个数字 -->
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource DV.SumKey}">
+                        <Run Text="设备"/>
+                        <Run Text="{Binding DeviceCount, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}"
+                             FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource DV.SumKey}"
+                               Visibility="{Binding HasOnline, Converter={StaticResource BoolToVis}}">
+                        <Run Text="在线"/>
+                        <Run Text="{Binding OnlineCount, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}"
+                             FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource DV.SumKey}"
+                               ToolTip="连过但现在不通。多半是线路、电源或 PLC 侧的问题。"
+                               Visibility="{Binding HasFault, Converter={StaticResource BoolToVis}}">
+                        <Run Text="异常"/>
+                        <Run Text="{Binding FaultCount, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}"
+                             FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource DV.SumKey}"
+                               ToolTip="配置已保存，但还没建立连接。点卡片上的「连接」即可。"
+                               Visibility="{Binding HasPending, Converter={StaticResource BoolToVis}}">
+                        <Run Text="未连接"/>
+                        <Run Text="{Binding PendingCount, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}"
+                             FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
+                    </TextBlock>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="刷新" Style="{StaticResource SF.Style.DarkButton}"
+                            ToolTip="与引擎对账，重新拉取路由状态"
+                            Command="{Binding RefreshCommand}"/>
+                    <Button Content="一键连接" Style="{StaticResource SF.Style.DarkButton}"
+                            ToolTip="连接所有未连接或异常的设备"
+                            Command="{Binding ConnectAllCommand}"/>
+                    <Button Content="一键断开" Style="{StaticResource SF.Style.DarkButton}"
+                            ToolTip="断开所有已连接的设备，本地配置全部保留"
+                            Command="{Binding DisconnectAllCommand}"/>
+                    <!-- 添加设备只写本地配置，不需要引擎在线 -->
+                    <Button Content="＋ 添加设备" Style="{StaticResource SF.Style.PrimaryButton}" Margin="0"
+                            Command="{Binding AddCommand}"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ============= 卡片网格 ============= -->
+        <ScrollViewer x:Name="deviceScroll" Grid.Row="1"
+                      Padding="16,14,2,2"
                       Focusable="False"
-                      FocusVisualStyle="{x:Null}"
                       VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="deviceList"
-                          Focusable="False"
-                          FocusVisualStyle="{x:Null}"
-                          HorizontalAlignment="Left"
-                          Width="{Binding ViewportWidth, ElementName=deviceScroll}">
+                      HorizontalScrollBarVisibility="Disabled"
+                      SizeChanged="DeviceScroll_SizeChanged"
+                      ScrollChanged="DeviceScroll_ScrollChanged">
+            <ItemsControl x:Name="deviceList" Focusable="False" ItemsSource="{Binding DisplayList}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <WrapPanel Orientation="Horizontal"
-                                   HorizontalAlignment="Left"/>
+                        <WrapPanel Orientation="Horizontal"/>
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemContainerStyle>
                     <Style TargetType="ContentPresenter">
                         <Setter Property="Focusable" Value="False"/>
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                     </Style>
                 </ItemsControl.ItemContainerStyle>
-                <ItemsControl.Resources>
-                    <DataTemplate DataType="{x:Type models:DeviceInfo}">
-                        <device:DeviceCard Device="{Binding}"
-                                          Margin="0,0,16,16"
-                                          HorizontalAlignment="Left"
-                                          VerticalAlignment="Top"/>
-                    </DataTemplate>
-                    <DataTemplate DataType="{x:Type device:AddDeviceMarker}">
-                        <device:AddDeviceCard Margin="0,0,16,16"
-                                             HorizontalAlignment="Left"
-                                             VerticalAlignment="Top"/>
-                    </DataTemplate>
-                </ItemsControl.Resources>
             </ItemsControl>
         </ScrollViewer>
 
-        <!-- 遮罩 + 编辑面板 / 主题消息框 -->
+        <!-- ============= 空状态 ============= -->
+        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="还没有设备" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+            <TextBlock Margin="0,8,0,16" TextWrapping="Wrap" TextAlignment="Center" LineHeight="20"
+                       Foreground="{StaticResource SF.Brush.Text.Secondary}"
+                       Text="添加设备只写本地配置，不需要引擎在线，也不会立刻建立连接。配好后到现场可达时再点「连接」。"/>
+            <Button Content="添加设备" HorizontalAlignment="Center" Margin="0"
+                    Style="{StaticResource SF.Style.PrimaryButton}" Command="{Binding AddCommand}"/>
+        </StackPanel>
+
+        <!-- ============= 遮罩 + 编辑面板 / 消息框 ============= -->
         <Border x:Name="editOverlay"
-                Grid.Row="0" Grid.RowSpan="3"
+                Grid.Row="0" Grid.RowSpan="2"
                 Background="{StaticResource SF.Brush.Overlay}"
                 Visibility="Collapsed"
                 MouseLeftButtonDown="EditOverlay_MouseLeftButtonDown">
             <Grid>
                 <device:DeviceEditPanel x:Name="editPanel"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       Visibility="Collapsed"
-                                       MouseLeftButtonDown="Panel_MouseLeftButtonDown"/>
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed"
+                                        MouseLeftButtonDown="Panel_MouseLeftButtonDown"/>
 
                 <controls:AppMessageDialog x:Name="msgDialog"
                                            HorizontalAlignment="Center"

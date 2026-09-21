@@ -1,0 +1,320 @@
+#nullable disable
+
+// -----------------------------------------------------------------------------
+// 文件: DevicePageViewModelTests.cs
+// 层级: 测试 — WPF 端
+// 作用: 钉住设备页的汇总计数、一键连接 / 断开的可用性，以及删设备时变量的去留。
+//
+// 为什么值得测:
+//   删设备时变量的处理有两个方向的损失：
+//     · 设备删了、变量没删 —— 变量留在一条不存在的路由名下，变量页多出一个残留设备；
+//     · 设备没删成（引擎注销失败）、变量却先删了 —— 人看到「删除失败」，
+//       回头发现变量凭空少了一批，而地址是现场一条条填的。
+//   所以变量必须等设备<b>真的</b>从列表里消失才删，且只在人勾选了之后。
+//
+//   汇总计数把「未连接」和「异常」分开：前者点一下连接就好，后者要去查线路。
+//   数错了，人就会在错误的方向上排查。
+// -----------------------------------------------------------------------------
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Pages.Device;
+
+namespace CommunicationKernel.Tests.Wpf;
+
+[TestClass]
+public class DevicePageViewModelTests
+{
+    // ============================================================================
+    // 假件
+    // ============================================================================
+
+    /// <summary>内存里的设备服务：删除成败可控，事件同步发出。</summary>
+    private sealed class FakeDevices : IDeviceService
+    {
+        public List<DeviceInfo> Items { get; } = new List<DeviceInfo>();
+        public List<string> Connected { get; } = new List<string>();
+        public List<string> Disconnected { get; } = new List<string>();
+        public bool RemoveSucceeds { get; set; } = true;
+
+        public event Action<string> OperationFailed;
+        public event Action<IReadOnlyList<DeviceListItem>> DevicesChanged { add { } remove { } }
+        public event Action<DeviceListItem> DeviceUpserted { add { } remove { } }
+        public event Action<string> DeviceRemoved;
+        public event Action<DeviceStatusUpdate> DeviceStatusChanged { add { } remove { } }
+
+        public IReadOnlyList<DeviceListItem> Snapshot() =>
+            Items.Select(d => new DeviceListItem { Device = d }).ToList();
+
+        public void Load() { }
+        public void Add(DeviceInfo info) => Items.Add(info);
+        public void Update(DeviceInfo info) { }
+
+        public void Remove(string id)
+        {
+            // 与真实服务一致：引擎注销失败就不删本地，只报错
+            if (!RemoveSucceeds) {
+                OperationFailed?.Invoke("删除设备失败：引擎不可用");
+                return;
+            }
+
+            Items.RemoveAll(d => d.Id == id);
+            DeviceRemoved?.Invoke(id);
+        }
+
+        public Task ConnectAsync(string id, CancellationToken ct)
+        {
+            Connected.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public void Disconnect(string id) => Disconnected.Add(id);
+    }
+
+    /// <summary>只存在内存里的变量表。</summary>
+    private sealed class FakeVars : IVariableService
+    {
+        public List<VariableItem> Items { get; } = new List<VariableItem>();
+
+        public event Action VariablesChanged { add { } remove { } }
+        public IReadOnlyList<VariableItem> Variables => Items.ToArray();
+        public void Add(VariableItem item) => Items.Add(item);
+        public void Update(VariableItem item) { }
+        public void Remove(string id) => Items.RemoveAll(v => v.Id == id);
+        public Task<HostingOperationResult> WriteAsync(string id, object value, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>一套现建现用的设备页。</summary>
+    private sealed class Rig
+    {
+        public FakeDevices Devices { get; } = new FakeDevices();
+        public FakeVars Vars { get; } = new FakeVars();
+        public DevicePageViewModel Vm { get; }
+        public List<RemoveDeviceAsk> Asked { get; } = new List<RemoveDeviceAsk>();
+        public (bool Ok, bool AlsoVars) Answer { get; set; } = (true, true);
+        public List<string> Errors { get; } = new List<string>();
+
+        public Rig(params (string Id, DeviceStatusType Status)[] devices)
+        {
+            foreach ((string id, DeviceStatusType status) in devices)
+                Devices.Items.Add(new DeviceInfo {
+                    Id = id, Name = "设备" + id, Protocol = "modbus-tcp",
+                    StatusType = status, IsConnected = status == DeviceStatusType.Success,
+                });
+
+            DeviceListModel list = new DeviceListModel(Devices, work => work());
+            Vm = new DevicePageViewModel(Devices, list, Vars);
+            Vm.ConfirmRemove = ask => { Asked.Add(ask); return Answer; };
+            Vm.RequestShowError += Errors.Add;
+        }
+
+        public void SeedVars(string routeId, int n)
+        {
+            for (int i = 0; i < n; i++)
+                Vars.Add(new VariableItem { Id = Guid.NewGuid().ToString("N"), Name = routeId + "-" + i, DeviceId = routeId });
+        }
+
+        public DeviceInfo Dev(string id) => Devices.Items.First(d => d.Id == id);
+    }
+
+    // ============================================================================
+    // 汇总
+    // ============================================================================
+
+    [TestMethod]
+    public void 汇总把在线_异常_未连接分开数()
+    {
+        Rig rig = new Rig(
+            ("a", DeviceStatusType.Success),
+            ("b", DeviceStatusType.Error),
+            ("c", DeviceStatusType.Offline),
+            ("d", DeviceStatusType.Offline),
+            ("e", DeviceStatusType.Connecting));
+
+        Assert.AreEqual(5, rig.Vm.DeviceCount);
+        Assert.AreEqual(1, rig.Vm.OnlineCount);
+        Assert.AreEqual(1, rig.Vm.FaultCount);
+        Assert.AreEqual(2, rig.Vm.PendingCount);
+        Assert.AreEqual(1, rig.Vm.ConnectingCount);
+    }
+
+    [TestMethod]
+    public void 设备状态变化时_汇总跟着变()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        List<string> raised = new List<string>();
+        rig.Vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        rig.Dev("a").StatusType = DeviceStatusType.Success;
+
+        Assert.AreEqual(1, rig.Vm.OnlineCount);
+        Assert.AreEqual(0, rig.Vm.PendingCount);
+        CollectionAssert.Contains(raised, nameof(DevicePageViewModel.OnlineCount));
+    }
+
+    [TestMethod]
+    public void 展示列表末尾固定一张添加卡()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline), ("b", DeviceStatusType.Offline));
+
+        Assert.HasCount(3, rig.Vm.DisplayList);
+        Assert.AreSame(AddDeviceMarker.Instance, rig.Vm.DisplayList[2]);
+        Assert.IsFalse(rig.Vm.IsEmpty);
+
+        Assert.IsTrue(new Rig().Vm.IsEmpty);
+    }
+
+    // ============================================================================
+    // 一键连接 / 断开
+    // ============================================================================
+
+    [TestMethod]
+    public void 全部在线时_一键连接不可用_一台都没连时_一键断开不可用()
+    {
+        Rig allOn = new Rig(("a", DeviceStatusType.Success));
+        Assert.IsFalse(allOn.Vm.ConnectAllCommand.CanExecute(null));
+        Assert.IsTrue(allOn.Vm.DisconnectAllCommand.CanExecute(null));
+
+        Rig allOff = new Rig(("a", DeviceStatusType.Offline));
+        Assert.IsTrue(allOff.Vm.ConnectAllCommand.CanExecute(null));
+        Assert.IsFalse(allOff.Vm.DisconnectAllCommand.CanExecute(null), "一台都没连时点了只是无效操作");
+    }
+
+    [TestMethod]
+    public void 一键连接只连没通的_一键断开只断通着的()
+    {
+        Rig rig = new Rig(
+            ("on", DeviceStatusType.Success),
+            ("off", DeviceStatusType.Offline),
+            ("bad", DeviceStatusType.Error));
+
+        rig.Vm.ConnectAllCommand.Execute(null);
+        CollectionAssert.AreEquivalent(new[] { "off", "bad" }, rig.Devices.Connected);
+
+        rig.Vm.DisconnectAllCommand.Execute(null);
+        CollectionAssert.Contains(rig.Devices.Disconnected, "on");
+    }
+
+    [TestMethod]
+    public void 卡片主按钮_通着时断开_不通时连接()
+    {
+        Rig rig = new Rig(("on", DeviceStatusType.Success), ("off", DeviceStatusType.Offline));
+
+        rig.Vm.ToggleCommand.Execute(rig.Dev("on"));
+        rig.Vm.ToggleCommand.Execute(rig.Dev("off"));
+
+        CollectionAssert.AreEqual(new[] { "on" }, rig.Devices.Disconnected);
+        CollectionAssert.AreEqual(new[] { "off" }, rig.Devices.Connected);
+    }
+
+    // ============================================================================
+    // 删除
+    // ============================================================================
+
+    [TestMethod]
+    public void 删除前先问_并告诉名下有几条变量()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+        rig.SeedVars("b", 2);
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.HasCount(1, rig.Asked);
+        Assert.AreEqual(3, rig.Asked[0].VariableCount);
+    }
+
+    [TestMethod]
+    public void 不确认就不删()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+        rig.Answer = (false, true);
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(1, rig.Vm.DeviceCount);
+        Assert.HasCount(3, rig.Vars.Items);
+    }
+
+    [TestMethod]
+    public void 勾了连同变量_设备删掉后只删它名下的变量()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline), ("b", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+        rig.SeedVars("b", 2);
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(1, rig.Vm.DeviceCount);
+        Assert.HasCount(2, rig.Vars.Items);
+        Assert.IsTrue(rig.Vars.Items.All(v => v.DeviceId == "b"));
+    }
+
+    [TestMethod]
+    public void 没勾连同变量_变量保留()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+        rig.Answer = (true, false);
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(0, rig.Vm.DeviceCount);
+        Assert.HasCount(3, rig.Vars.Items);
+    }
+
+    [TestMethod]
+    public void 引擎注销失败时_设备与变量都留着_并报错()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+        rig.Devices.RemoveSucceeds = false;
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(1, rig.Vm.DeviceCount);
+        Assert.HasCount(3, rig.Vars.Items, "设备没删成，变量不能先没了");
+        Assert.HasCount(1, rig.Errors);
+    }
+
+    [TestMethod]
+    public void 注销失败后改选保留变量再删_不沿用上一次的勾选()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.SeedVars("a", 3);
+
+        // 第一次：勾了连同变量，但引擎注销失败
+        rig.Devices.RemoveSucceeds = false;
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        // 第二次：这次选保留变量，注销成功
+        rig.Devices.RemoveSucceeds = true;
+        rig.Answer = (true, false);
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(0, rig.Vm.DeviceCount);
+        Assert.HasCount(3, rig.Vars.Items);
+    }
+
+    [TestMethod]
+    public void 没挂确认框时一律不删()
+    {
+        Rig rig = new Rig(("a", DeviceStatusType.Offline));
+        rig.Vm.ConfirmRemove = null;
+
+        rig.Vm.RemoveCommand.Execute(rig.Dev("a"));
+
+        Assert.AreEqual(1, rig.Vm.DeviceCount);
+    }
+}

@@ -1,0 +1,85 @@
+<!--
+  文件: Views/Controls/RemoveDeviceDialog.xaml
+  层级: UI 层 — WPF 通用控件
+  作用: 删除设备前的确认框。
+
+  对齐 Web 设备页的删除确认：说清删掉的是什么、不可恢复，
+  并问一句「要不要连它名下的变量一起删」。
+
+  变量这一句不能省：变量按 RouteId 挂在变量表里，与设备配置是两份数据，
+  删设备不会带走它们。不问的话，它们就留在一条已不存在的路由名下，
+  在变量页成为一个没有协议、没有地址的残留设备。
+-->
+<Window x:Class="CommunicationKernel.UI.Wpf.Views.Controls.RemoveDeviceDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        SizeToContent="Height"
+        Width="480"
+        WindowStartupLocation="CenterOwner"
+        FontFamily="{StaticResource SF.Font.Ui}"
+        FontSize="13"
+        Foreground="{StaticResource SF.Brush.Text.Primary}">
+
+    <Border Background="{StaticResource SF.Brush.Bg.Surface}"
+            BorderBrush="{StaticResource SF.Brush.Border.Default}"
+            BorderThickness="1"
+            CornerRadius="10"
+            Margin="12">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="Black"/>
+        </Border.Effect>
+        <StackPanel>
+            <!-- 标题 -->
+            <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,14">
+                <TextBlock x:Name="txtTitle" Text="删除设备" FontSize="15" FontWeight="SemiBold"/>
+            </Border>
+
+            <!-- 正文 -->
+            <StackPanel Margin="18,14,18,6">
+                <TextBlock TextWrapping="Wrap" LineHeight="21">
+                    <Run Text="将删除"/>
+                    <Run x:Name="runRoute" FontFamily="{StaticResource SF.Font.Mono}"/><Run x:Name="runWhat"/>
+                    <Run Text="此操作不可恢复。"/>
+                </TextBlock>
+
+                <!-- 名下有变量时才出现 -->
+                <StackPanel x:Name="pnlVars" Margin="0,12,0,0" Visibility="Collapsed">
+                    <CheckBox x:Name="chkVars" IsChecked="True"
+                              Style="{StaticResource SF.Style.DarkCheckBox}"
+                              Checked="Vars_Changed" Unchecked="Vars_Changed">
+                        <TextBlock>
+                            <Run Text="同时删除它的"/>
+                            <Run x:Name="runVarCount" FontFamily="{StaticResource SF.Font.Mono}"/>
+                            <Run Text="条变量"/>
+                        </TextBlock>
+                    </CheckBox>
+                    <TextBlock x:Name="txtVarsHint" Margin="24,6,0,0" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                </StackPanel>
+
+                <TextBlock Margin="0,12,0,8" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{StaticResource SF.Brush.Text.Dim}"
+                           Text="只是想让它下线的话，用卡片上的「断开」——配置会保留。"/>
+            </StackPanel>
+
+            <!-- 按钮 -->
+            <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                    BorderThickness="0,1,0,0"
+                    Padding="18,12">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="btnCancel" Content="取消" Style="{StaticResource SF.Style.DarkButton}"
+                            IsCancel="True" Click="Cancel_Click"/>
+                    <Button x:Name="btnOk" Content="确认删除" Style="{StaticResource SF.Style.DangerButton}"
+                            Margin="0" Click="Ok_Click"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>

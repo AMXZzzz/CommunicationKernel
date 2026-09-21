@@ -36,13 +36,16 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         /// <summary>设备服务，事件来源。</summary>
         private readonly IDeviceService _service;
 
+        /// <summary>切到 UI 线程的方式；见构造函数。</summary>
+        private readonly Action<Action> _post;
+
         /// <summary>
         /// 当前设备列表。<b>只允许在 UI 线程上读写。</b>
         /// </summary>
         /// <remarks>
         /// ObservableCollection 的 CollectionChanged 若在非 UI 线程触发，
         /// WPF 的 CollectionView 会抛 NotSupportedException（而且是在绑定层深处抛，
-        /// 堆栈里看不到是哪次修改导致的）。本类的所有写入都经 <see cref="OnUi"/>。
+        /// 堆栈里看不到是哪次修改导致的）。本类的所有写入都经 <see cref="_post"/>。
         /// </remarks>
         public ObservableCollection<DeviceInfo> Devices { get; }
             = new ObservableCollection<DeviceInfo>();
@@ -54,8 +57,18 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
 
         /// <param name="service">设备服务。</param>
         public DeviceListModel(IDeviceService service)
+            : this(service, OnUiThread)
+        {
+        }
+
+        /// <param name="service">设备服务。</param>
+        /// <param name="post">
+        /// 把一段工作切到 UI 线程执行。单元测试里没有 WPF Application，传 <c>a =&gt; a()</c> 就地执行。
+        /// </param>
+        public DeviceListModel(IDeviceService service, Action<Action> post)
         {
             _service = service ?? throw new ArgumentNullException(nameof(service));
+            _post = post ?? throw new ArgumentNullException(nameof(post));
 
             // 先用快照做初始填充，再订阅事件。
             //
@@ -87,7 +100,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         {
             if (items == null) return;
 
-            OnUi(() =>
+            _post(() =>
             {
                 var wanted = new HashSet<string>(
                     items.Where(i => i?.Device?.Id != null).Select(i => i.Device.Id),
@@ -113,7 +126,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         private void OnDeviceUpserted(DeviceListItem item)
         {
             if (item?.Device?.Id == null) return;
-            OnUi(() => ApplyItem_OnUi(item));
+            _post(() => ApplyItem_OnUi(item));
         }
 
         /// <summary>单台移除。</summary>
@@ -121,7 +134,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         {
             if (string.IsNullOrWhiteSpace(routeId)) return;
 
-            OnUi(() =>
+            _post(() =>
             {
                 DeviceInfo target = Find_OnUi(routeId);
                 if (target != null) Devices.Remove(target);
@@ -133,7 +146,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         {
             if (update?.RouteId == null) return;
 
-            OnUi(() =>
+            _post(() =>
             {
                 // 设备可能已被删除——状态流的最后一条常常晚于删除动作到达
                 DeviceInfo dev = Find_OnUi(update.RouteId);
@@ -146,7 +159,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
 
         /// <summary>把服务层的失败提示切到 UI 线程后再转发。</summary>
         private void OnOperationFailed(string message)
-            => OnUi(() => OperationFailed?.Invoke(message));
+            => _post(() => OperationFailed?.Invoke(message));
 
         // =====================================================================
         // 私有辅助（均须在 UI 线程调用，故以 _OnUi 结尾）
@@ -222,7 +235,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
         /// 那里丢的是错误提示与状态，属于真丢数据。
         /// </para>
         /// </remarks>
-        private static void OnUi(Action action)
+        private static void OnUiThread(Action action)
         {
             Application app = Application.Current;
             if (app == null) return;

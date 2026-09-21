@@ -26,18 +26,7 @@
     <Thickness x:Key="SF.Size.Button.BorderThickness">0</Thickness>
     <sys:Double x:Key="SF.ControlsSize.ButtonWidth">80</sys:Double>
     <sys:Double x:Key="SF.ControlsSize.ButtonHeight">32</sys:Double>
-    <Thickness x:Key="SF.ControlsSize.ButtonBorderThickness">0</Thickness>
 
-    <!-- ==================== 设备卡片 ==================== -->
-    <sys:Double x:Key="SF.Size.DeviceCard.Width">320</sys:Double>
-    <sys:Double x:Key="SF.Size.DeviceCard.Height">200</sys:Double>
-    <sys:Double x:Key="SF.Size.DeviceCard.AccentBarWidth">4</sys:Double>
-    <sys:Double x:Key="SF.Size.DeviceCard.AccentBarHeight">32</sys:Double>
-    <sys:Double x:Key="SF.Size.DeviceCard.StatusLight">10</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.PLCBarWidth">320</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.PLCBarHeight">200</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.AccentBarWidth">4</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.AccentBarHeight">32</sys:Double>
     <sys:Double x:Key="SF.ControlsSize.PlcStatusLightWidth">10</sys:Double>
     <sys:Double x:Key="SF.ControlsSize.PlcStatusLightHeight">10</sys:Double>
 

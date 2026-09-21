@@ -324,6 +324,7 @@ public partial class App : Application {
             new DevicePageViewModel(
                 sp.GetRequiredService<IDeviceService>(),
                 sp.GetRequiredService<DeviceListModel>(),
+                sp.GetRequiredService<IVariableService>(),
                 sp.GetRequiredService<IAppLogger>()));
 
         // 日志过滤与清空
@@ -456,6 +457,16 @@ public partial class App : Application {
     /// 在 async void 中即表现为退出时的未处理异常崩溃。
     /// </remarks>
     protected override async void OnExit(ExitEventArgs e) {
+        // 先把变量表排队中的落盘写完，而且必须<b>同步</b>等、放在第一个 await 之前：
+        // 本方法是 async void，一遇到 await 就把控制权交回 WPF，进程随即可能退出，
+        // 后台那次写盘被腰斩——关窗前最后改的那几条变量，下次打开就没了。
+        // 落盘内部全程 ConfigureAwait(false)，在 UI 线程上 Wait 不会死锁。
+        try {
+            _host?.Services.GetService<LocalVariableStore>()?.FlushAsync().Wait(TimeSpan.FromSeconds(3));
+        } catch {
+            // 写不完也不能挡住退出
+        }
+
         if (_host is not null) {
             // 先 Dispose 轮询服务，取消所有后台 ReadAsync 任务
             // 防止 gRPC 通道关闭后仍有任务尝试发起 RPC

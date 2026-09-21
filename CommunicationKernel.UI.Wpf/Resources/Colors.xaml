@@ -80,9 +80,6 @@
     <Color x:Key="SF.Color.Button.Danger.Pressed">#FF4A2828</Color>
     <Color x:Key="SF.Color.Button.Danger.HoverBorder">#FF7F1D1D</Color>
 
-    <Color x:Key="SF.Color.Button.Disconnect.Bg">#1F22C55E</Color>
-    <Color x:Key="SF.Color.Button.Disconnect.Fg">#FF4ADE80</Color>
-    <Color x:Key="SF.Color.Button.Disconnect.Border">#4D22C55E</Color>
 
     <!-- ==================== 遮罩 ==================== -->
     <Color x:Key="SF.Color.Overlay">#99000000</Color>
@@ -181,16 +178,6 @@
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Border" Color="{StaticResource SF.Color.Button.Danger.Border}"/>
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Hover" Color="{StaticResource SF.Color.Button.Danger.Hover}"/>
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Pressed" Color="{StaticResource SF.Color.Button.Danger.Pressed}"/>
-    <!-- 兼容旧 Key -->
-    <SolidColorBrush x:Key="SF.Brush.Button.Danger.Default" Color="{StaticResource SF.Color.Button.Danger.Bg}"/>
-
-    <SolidColorBrush x:Key="SF.Brush.Button.Disconnect.Bg" Color="{StaticResource SF.Color.Button.Disconnect.Bg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Button.Disconnect.Fg" Color="{StaticResource SF.Color.Button.Disconnect.Fg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Button.Disconnect.Border" Color="{StaticResource SF.Color.Button.Disconnect.Border}"/>
-    <!-- 兼容旧 Key -->
-    <SolidColorBrush x:Key="SF.Brush.DisconnectBtn.Bg" Color="{StaticResource SF.Color.Button.Disconnect.Bg}"/>
-    <SolidColorBrush x:Key="SF.Brush.DisconnectBtn.Fg" Color="{StaticResource SF.Color.Button.Disconnect.Fg}"/>
-    <SolidColorBrush x:Key="SF.Brush.DisconnectBtn.Border" Color="{StaticResource SF.Color.Button.Disconnect.Border}"/>
 
     <SolidColorBrush x:Key="SF.Brush.Overlay" Color="{StaticResource SF.Color.Overlay}"/>
 

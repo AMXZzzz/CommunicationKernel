@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
@@ -53,6 +54,39 @@ namespace CommunicationKernel.UI.Wpf.Core.Interfaces
         /// </summary>
         /// <param name="id">要移除的变量 Id（Guid 字符串）。</param>
         void Remove(string id);
+
+        /// <summary>某台设备（路由）名下有几条变量。</summary>
+        /// <param name="routeId">设备 RouteId，不区分大小写。</param>
+        /// <returns>条数；routeId 为空时为 0。</returns>
+        int CountByRoute(string routeId) =>
+            string.IsNullOrEmpty(routeId)
+                ? 0
+                : Variables.Count(v => string.Equals(v.DeviceId, routeId, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// 删掉某台设备（路由）名下的全部变量。
+        /// </summary>
+        /// <param name="routeId">设备 RouteId，不区分大小写。</param>
+        /// <returns>删掉的条数。</returns>
+        /// <remarks>
+        /// 删设备时用：变量按 RouteId 挂在变量表里，与设备配置是两份数据，
+        /// 设备删了变量不会自己走，留在一条不存在的路由名下成为残留。
+        /// 默认实现逐条 <see cref="Remove"/>；实现方可以一次删完、只落一次盘。
+        /// </remarks>
+        int RemoveByRoute(string routeId)
+        {
+            List<string> ids = string.IsNullOrEmpty(routeId)
+                ? new List<string>()
+                : Variables
+                    .Where(v => string.Equals(v.DeviceId, routeId, StringComparison.OrdinalIgnoreCase))
+                    .Select(v => v.Id)
+                    .ToList();
+
+            foreach (string id in ids)
+                Remove(id);
+
+            return ids.Count;
+        }
 
         /// <summary>
         /// 向 PLC 写入变量值，通过 gRPC WriteAsync 完成。

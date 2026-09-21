@@ -129,16 +129,6 @@
         <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 
-    <!-- ==================== 断开按钮（设备已连接时） ==================== -->
-    <Style x:Key="SF.Style.DisconnectButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
-        <Setter Property="Background" Value="{StaticResource SF.Brush.Button.Disconnect.Bg}"/>
-        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Button.Disconnect.Fg}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Button.Disconnect.Border}"/>
-        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#2E22C55E"/>
-        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
-        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Button.Disconnect.Fg}"/>
-    </Style>
-
     <!-- ==================== 小按钮：.btn-sm ==================== -->
     <Style x:Key="SF.Style.SmallButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Height" Value="28"/>

@@ -3,21 +3,29 @@
 // -----------------------------------------------------------------------------
 // 文件: ViewModels/DevicePageViewModel.cs
 // 层级: UI 层 — WPF 设备管理页 ViewModel
-// 作用: 封装设备列表增删改查、连接/断开、批量选中删除；View 不持有 IDeviceService。
+// 作用: 设备列表、汇总计数、连接 / 断开 / 编辑 / 删除；View 不持有 IDeviceService。
 // 调用链:
-//   DevicePage → DevicePageViewModel
+//   DevicePage（工具条与卡片按钮直接绑命令）→ DevicePageViewModel
 //     → IDeviceService.Add/Update/Remove/ConnectAsync/Disconnect
 //       → GrpcDeviceService → HostingClient
+//
+// 与 Web 端的关系：
+//   对应 WebMaster 的 DevicesPage.razor——工具条上「设备 N · 在线 N · 异常 N · 未连接 N」，
+//   卡片右下角「连接 / 编辑 / 删除」，删除时问要不要连带删掉它名下的变量。
+//
+//   此前 WPF 的删除是工具条上的「删除 → 勾选 → 确认删除」多选模式：
+//   要删一台得点三下，确认时不告诉删的是什么，名下的变量也不管——
+//   它们留在一条已不存在的路由名下，变成变量页里的残留设备。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Input;
 using CommunicationKernel.UI.Wpf.Core.Enums;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
 using CommunicationKernel.UI.Wpf.Core.Logging;
@@ -26,10 +34,17 @@ using CommunicationKernel.UI.Wpf.Views.Pages.Device;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels;
 
-/// <summary>
-/// 设备管理页（DevicePage）的 ViewModel。
-/// 负责设备列表展示、新设备添加、连接/断开操作，以及状态监听的生命周期。
-/// </summary>
+/// <summary>删除一台设备前要向人确认的内容。</summary>
+public sealed class RemoveDeviceAsk {
+
+    /// <summary>设备。</summary>
+    public DeviceInfo Device { get; init; }
+
+    /// <summary>名下变量条数。</summary>
+    public int VariableCount { get; init; }
+}
+
+/// <summary>设备管理页（DevicePage）的 ViewModel。</summary>
 public sealed class DevicePageViewModel : ViewModelBase {
 
     // ============================================================================
@@ -48,85 +63,24 @@ public sealed class DevicePageViewModel : ViewModelBase {
     /// </remarks>
     private readonly DeviceListModel _list;
 
+    /// <summary>变量表：删设备时数它名下有几条、按需一起删。</summary>
+    private readonly IVariableService _vars;
+
     /// <summary>应用日志记录器，可为 null（此时不记录日志）。</summary>
     private readonly IAppLogger _log;
 
-    /// <summary><see cref="IsSelectMode"/> 的后备字段。</summary>
-    private bool _isSelectMode;
-
-    /// <summary><see cref="DeviceCount"/> 的后备字段。</summary>
-    private int _deviceCount;
-
-    // ============================================================================
-    // 公开属性
-    // ============================================================================
-
     /// <summary>
-    /// 展示列表，包含 DeviceInfo 条目和末尾的 AddDeviceMarker 占位符。
-    /// DevicePage.xaml 的 ItemsControl 绑定此列表，DataTemplate 区分两种类型。
+    /// 已确认「连同变量一起删」、正等引擎注销结果的设备。
     /// </summary>
-    public ObservableCollection<object> DisplayList { get; } =
-        new ObservableCollection<object>();
+    /// <remarks>
+    /// 删设备是异步的：先向引擎注销路由，成功了才从列表里拿掉。注销失败时设备保留——
+    /// 这时变量要是已经先删了，人看到的是「删除失败」，却发现变量凭空少了一批。
+    /// 所以变量等设备真的从列表里消失那一刻再删，见 <see cref="OnDevicesChanged"/>。
+    /// </remarks>
+    private readonly HashSet<string> _dropVarsOnRemoved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>是否处于多选模式（批量删除）。</summary>
-    public bool IsSelectMode {
-        get => _isSelectMode;
-        set => SetField(ref _isSelectMode, value);
-    }
-
-    /// <summary>当前设备总数，绑定工具栏计数显示。</summary>
-    public int DeviceCount {
-        get => _deviceCount;
-        private set => SetField(ref _deviceCount, value);
-    }
-
-    // ============================================================================
-    // 命令（工具栏 / 多选确认）
-    // ============================================================================
-
-    /// <summary>全部连接命令。</summary>
-    public ICommand ConnectAllCommand { get; }
-
-    /// <summary>全部断开命令。</summary>
-    public ICommand DisconnectAllCommand { get; }
-
-    /// <summary>刷新列表命令，触发 IDeviceService.Load()。</summary>
-    public ICommand RefreshCommand { get; }
-
-    /// <summary>进入多选模式命令。</summary>
-    public ICommand EnterSelectModeCommand { get; }
-
-    /// <summary>确认批量删除命令，参数为选中 ID 集合。</summary>
-    public ICommand ConfirmDeleteCommand { get; }
-
-    /// <summary>取消多选模式命令。</summary>
-    public ICommand CancelSelectCommand { get; }
-
-    // ============================================================================
-    // 委托（DeviceCard 注入后调用）
-    // ============================================================================
-
-    /// <summary>
-    /// 连接单台设备。DevicePage 将此委托注入每个 DeviceCard。
-    /// Card 触发后调用 VM 执行，VM 调用 IDeviceService——View 不感知服务接口。
-    /// </summary>
-    public Func<string, CancellationToken, Task> ConnectDevice { get; }
-
-    /// <summary>断开单台设备。同上。</summary>
-    public Action<string> DisconnectDevice { get; }
-
-    // ============================================================================
-    // 事件（VM → View，驱动面板显示/隐藏）
-    // ============================================================================
-
-    /// <summary>请求打开新增面板。</summary>
-    public event Action RequestOpenAdd;
-
-    /// <summary>请求打开编辑面板并传入当前设备信息。</summary>
-    public event Action<DeviceInfo> RequestOpenEdit;
-
-    /// <summary>请求显示错误消息对话框。</summary>
-    public event Action<string> RequestShowError;
+    /// <summary>当前订阅了 PropertyChanged 的设备；列表重建时逐个退订。</summary>
+    private readonly List<DeviceInfo> _watched = new List<DeviceInfo>();
 
     // ============================================================================
     // 构造函数
@@ -134,31 +88,24 @@ public sealed class DevicePageViewModel : ViewModelBase {
 
     /// <param name="devices">设备管理服务（必须非 null）。</param>
     /// <param name="list">界面绑定的设备集合模型（必须非 null）。</param>
+    /// <param name="vars">变量表（必须非 null）。</param>
     /// <param name="logger">可选日志记录器，为 null 时不记录日志。</param>
-    public DevicePageViewModel(IDeviceService devices, DeviceListModel list, IAppLogger logger = null) {
-        // 设备服务与列表模型必填，日志器可空
+    public DevicePageViewModel(IDeviceService devices, DeviceListModel list, IVariableService vars, IAppLogger logger = null) {
         _devices = devices ?? throw new ArgumentNullException(nameof(devices));
         _list    = list    ?? throw new ArgumentNullException(nameof(list));
+        _vars    = vars    ?? throw new ArgumentNullException(nameof(vars));
         _log     = logger;
 
-        // 绑定工具栏命令：全部连接走 async，Task 被 RelayCommand 忽略属预期
-        ConnectAllCommand    = new RelayCommand(async () => await ConnectAllAsync());
-        DisconnectAllCommand = new RelayCommand(DisconnectAll);
+        ConnectAllCommand    = new RelayCommand(() => _ = ConnectAllAsync(), () => PendingCount + FaultCount > 0);
+        DisconnectAllCommand = new RelayCommand(DisconnectAll, () => OnlineCount + ConnectingCount > 0);
         RefreshCommand       = new RelayCommand(Refresh);
+        AddCommand           = new RelayCommand(OpenAdd);
 
-        // 进入/退出多选模式
-        EnterSelectModeCommand = new RelayCommand(() => IsSelectMode = true);
-        CancelSelectCommand    = new RelayCommand(() => IsSelectMode = false);
+        ToggleCommand = new RelayCommand<DeviceInfo>(d => _ = ToggleAsync(d), d => d != null);
+        EditCommand   = new RelayCommand<DeviceInfo>(OpenEdit, d => d != null);
+        RemoveCommand = new RelayCommand<DeviceInfo>(AskRemove, d => d != null);
 
-        // 批量删除：参数为选中设备的 RouteId 集合
-        ConfirmDeleteCommand = new RelayCommand<IEnumerable<string>>(ConfirmDelete);
-
-        // 封装服务调用，Card 只拿委托不拿服务接口
-        ConnectDevice    = (id, ct) => ConnectDeviceAsync(id, ct);
-        DisconnectDevice = id => _devices.Disconnect(id);
-
-        // 设备集合变化时重建展示列表（含末尾「添加」占位卡）
-        _list.Devices.CollectionChanged += (_, __) => RebuildDisplayList();
+        _list.Devices.CollectionChanged += OnDevicesChanged;
 
         // Add / Update 是即发即忘，失败只能通过此事件让用户看到原因。
         //
@@ -170,20 +117,105 @@ public sealed class DevicePageViewModel : ViewModelBase {
             RequestShowError?.Invoke(msg);
         };
 
-        // 构造时同步一次，避免页面打开时列表为空
         RebuildDisplayList();
     }
 
     // ============================================================================
-    // 公开操作（View 通过事件或直接调用）
+    // 公开属性
+    // ============================================================================
+
+    /// <summary>
+    /// 展示列表：各台设备，末尾一个 <see cref="AddDeviceMarker"/>（虚线「添加设备」卡）。
+    /// </summary>
+    public ObservableCollection<object> DisplayList { get; } = new ObservableCollection<object>();
+
+    /// <summary>设备总数。</summary>
+    public int DeviceCount => _list.Devices.Count;
+
+    /// <summary>在线（状态流报通）的台数。</summary>
+    public int OnlineCount => Count(DeviceStatusType.Success);
+
+    /// <summary>
+    /// 异常的台数：连过、但现在不通。
+    /// </summary>
+    /// <remarks>
+    /// 与「未连接」分开数：未连接是还没点过连接的正常中间态，点一下就好；
+    /// 异常是真故障，要去查线路和 PLC。合成一个「离线 N」，人不知道该做哪件事。
+    /// </remarks>
+    public int FaultCount => Count(DeviceStatusType.Error) + Count(DeviceStatusType.Warning);
+
+    /// <summary>还没连接的台数。</summary>
+    public int PendingCount => Count(DeviceStatusType.Offline);
+
+    /// <summary>正在连接的台数。</summary>
+    public int ConnectingCount => Count(DeviceStatusType.Connecting);
+
+    /// <summary>有在线的（汇总条里那一项才显示）。</summary>
+    public bool HasOnline => OnlineCount > 0;
+
+    /// <summary>有异常的。</summary>
+    public bool HasFault => FaultCount > 0;
+
+    /// <summary>有未连接的。</summary>
+    public bool HasPending => PendingCount > 0;
+
+    /// <summary>一台设备都没有（显示空状态）。</summary>
+    public bool IsEmpty => _list.Devices.Count == 0;
+
+    // ============================================================================
+    // 命令
+    // ============================================================================
+
+    /// <summary>连接所有未连接 / 异常的设备。</summary>
+    public RelayCommand ConnectAllCommand { get; }
+
+    /// <summary>断开所有已连接 / 连接中的设备。本地配置全部保留。</summary>
+    public RelayCommand DisconnectAllCommand { get; }
+
+    /// <summary>刷新：与引擎对账后重建列表。</summary>
+    public RelayCommand RefreshCommand { get; }
+
+    /// <summary>打开新增面板。只写本地配置，不需要引擎在线。</summary>
+    public RelayCommand AddCommand { get; }
+
+    /// <summary>卡片主按钮：未连接 / 异常时连接，已连接 / 连接中时断开。参数为设备。</summary>
+    public RelayCommand<DeviceInfo> ToggleCommand { get; }
+
+    /// <summary>卡片「编辑」。参数为设备。</summary>
+    public RelayCommand<DeviceInfo> EditCommand { get; }
+
+    /// <summary>卡片「删除」：先确认。参数为设备。</summary>
+    public RelayCommand<DeviceInfo> RemoveCommand { get; }
+
+    // ============================================================================
+    // 事件（VM → View）
+    // ============================================================================
+
+    /// <summary>请求打开新增面板。</summary>
+    public event Action RequestOpenAdd;
+
+    /// <summary>请求打开编辑面板并传入当前设备信息。</summary>
+    public event Action<DeviceInfo> RequestOpenEdit;
+
+    /// <summary>请求显示错误消息对话框。</summary>
+    public event Action<string> RequestShowError;
+
+    /// <summary>
+    /// 删除前向人确认：返回 (是否删, 是否连带删变量)。
+    /// </summary>
+    /// <remarks>由页面挂上真正的对话框；没挂时（测试）一律不删。</remarks>
+    public Func<RemoveDeviceAsk, (bool Ok, bool AlsoVariables)> ConfirmRemove { get; set; }
+
+    // ============================================================================
+    // 公开操作
     // ============================================================================
 
     /// <summary>触发"打开新增面板"事件。</summary>
     public void OpenAdd() => RequestOpenAdd?.Invoke();
 
     /// <summary>触发"打开编辑面板"事件，并传入目标设备信息。</summary>
+    /// <param name="info">目标设备；null 时不打开。</param>
     public void OpenEdit(DeviceInfo info) {
-        // 空对象不打开面板，避免编辑表单绑到 null
         if (info != null)
             RequestOpenEdit?.Invoke(info);
     }
@@ -195,7 +227,6 @@ public sealed class DevicePageViewModel : ViewModelBase {
     /// <param name="info">待保存的设备信息。</param>
     /// <param name="isNew">true = 新增；false = 更新。</param>
     public void SaveDevice(DeviceInfo info, bool isNew) {
-        // 空对象无法注册路由
         if (info == null) return;
 
         // 名称和协议是 RegisterRoute 的最低要求
@@ -205,52 +236,100 @@ public sealed class DevicePageViewModel : ViewModelBase {
         }
 
         try {
-            // 新增走 Add（生成 RouteId 并 RegisterRoute），更新走 Update（先注销再注册）
             if (isNew) _devices.Add(info);
             else       _devices.Update(info);
             _log?.Info("Device", (isNew ? "新增" : "更新") + "设备: " + info.Name);
         } catch (Exception ex) {
-            // 捕获服务层异常，通过事件通知 View 显示错误框
             RequestShowError?.Invoke(ex.Message);
             _log?.Error("Device", "保存设备失败", ex);
         }
     }
 
-    /// <summary>删除指定 ID 的设备。</summary>
-    public void RemoveDevice(string id) {
-        // 空 ID 无法定位路由
+    /// <summary>
+    /// 删除设备（已确认过）。
+    /// </summary>
+    /// <param name="id">设备 RouteId。</param>
+    /// <param name="alsoVariables">设备真的删掉之后，是否连带删掉它名下的变量。</param>
+    public void RemoveDevice(string id, bool alsoVariables) {
         if (string.IsNullOrEmpty(id)) return;
+
+        // 这一次的选择覆盖上一次：先前勾过「连同变量」但注销失败、
+        // 这次又选了「保留变量」，就不能沿用旧的勾选
+        if (alsoVariables) _dropVarsOnRemoved.Add(id);
+        else _dropVarsOnRemoved.Remove(id);
+
         try {
-            // 停止状态监听、gRPC 注销路由、本地列表与配置一并删除
+            // 停止状态监听 → 引擎注销路由 → 成功后本地列表与配置一并删除
             _devices.Remove(id);
             _log?.Info("Device", "删除设备: " + id);
         } catch (Exception ex) {
+            _dropVarsOnRemoved.Remove(id);
             RequestShowError?.Invoke(ex.Message);
             _log?.Error("Device", "删除设备失败", ex);
         }
     }
 
+    /// <summary>对某台设备的删除确认，数好它名下的变量。</summary>
+    /// <param name="info">设备。</param>
+    /// <returns>确认内容。</returns>
+    public RemoveDeviceAsk BuildRemoveAsk(DeviceInfo info) => new RemoveDeviceAsk {
+        Device = info,
+        VariableCount = _vars.CountByRoute(info?.Id),
+    };
+
     // ============================================================================
     // 内部操作
     // ============================================================================
 
-    /// <summary>连接所有未连接设备（串行）。</summary>
+    /// <summary>卡片「删除」：问过人再删。</summary>
+    /// <param name="info">设备。</param>
+    private void AskRemove(DeviceInfo info) {
+        if (info == null || string.IsNullOrEmpty(info.Id)) return;
+
+        (bool ok, bool alsoVars) = ConfirmRemove?.Invoke(BuildRemoveAsk(info)) ?? (false, false);
+        if (ok) RemoveDevice(info.Id, alsoVars);
+    }
+
+    /// <summary>卡片主按钮：通着就断开，不通就连接。</summary>
+    /// <param name="info">设备。</param>
+    /// <returns>连接任务。</returns>
+    private async Task ToggleAsync(DeviceInfo info) {
+        if (info == null || string.IsNullOrEmpty(info.Id)) return;
+
+        // 已连接或连接中 → 断开 / 取消
+        if (info.IsConnected || info.StatusType == DeviceStatusType.Connecting) {
+            _devices.Disconnect(info.Id);
+            return;
+        }
+
+        info.StatusType  = DeviceStatusType.Connecting;
+        info.IsConnected = false;
+
+        try {
+            await _devices.ConnectAsync(info.Id, CancellationToken.None).ConfigureAwait(true);
+        } catch (Exception ex) {
+            info.IsConnected = false;
+            info.StatusType  = DeviceStatusType.Error;
+            _log?.Error("Device", "连接失败: " + info.Name + " — " + ex.Message, ex);
+        }
+    }
+
+    /// <summary>连接所有未连接 / 异常的设备（串行，单台失败不影响其他）。</summary>
+    /// <returns>连接任务。</returns>
     private async Task ConnectAllAsync() {
-        // 快照未连接设备，避免迭代中集合变化
-        List<DeviceInfo> list = _list.Devices
-            .Where(d => d != null && !d.IsConnected)
+        List<DeviceInfo> targets = _list.Devices
+            .Where(d => d != null && !d.IsConnected && d.StatusType != DeviceStatusType.Connecting)
             .ToList();
 
-        // 先将所有目标设备标记为「连接中」，让卡片立刻变色
-        foreach (DeviceInfo d in list) {
+        // 先全部标成「连接中」，让卡片立刻变色，不必等前面那台连完
+        foreach (DeviceInfo d in targets) {
             d.StatusType  = DeviceStatusType.Connecting;
             d.IsConnected = false;
         }
 
-        // 依次启动 WatchRouteStatus；单台失败不影响其他设备
-        foreach (DeviceInfo d in list) {
+        foreach (DeviceInfo d in targets) {
             try {
-                await _devices.ConnectAsync(d.Id, CancellationToken.None);
+                await _devices.ConnectAsync(d.Id, CancellationToken.None).ConfigureAwait(true);
             } catch (Exception ex) {
                 d.IsConnected = false;
                 d.StatusType  = DeviceStatusType.Error;
@@ -259,70 +338,88 @@ public sealed class DevicePageViewModel : ViewModelBase {
         }
     }
 
-    /// <summary>连接单台设备（供 DeviceCard 委托调用）。</summary>
-    private async Task ConnectDeviceAsync(string id, CancellationToken ct) {
-        // 空 ID 无法启动状态流
-        if (string.IsNullOrEmpty(id)) return;
-        try {
-            // 启动 WatchRouteStatus，状态变更会写回 DeviceInfo
-            await _devices.ConnectAsync(id, ct);
-        } catch (Exception ex) {
-            _log?.Error("Device", "单台连接失败: " + id + " — " + ex.Message, ex);
-        }
-    }
-
-    /// <summary>断开所有已连接设备。</summary>
+    /// <summary>断开所有已连接 / 连接中的设备。</summary>
     private void DisconnectAll() {
         foreach (DeviceInfo d in _list.Devices.ToList()) {
             if (d == null || string.IsNullOrEmpty(d.Id)) continue;
-            // 取消 WatchRouteStatus 并把状态置为离线
+            if (!d.IsConnected && d.StatusType != DeviceStatusType.Connecting) continue;
             _devices.Disconnect(d.Id);
         }
     }
 
     /// <summary>从服务层重新拉取设备列表并重建 DisplayList。</summary>
     private void Refresh() {
-        // QueryRoutes 与本地配置对账后刷新卡片
         _devices.Load();
         RebuildDisplayList();
         _log?.Info("Device", "已刷新设备列表");
     }
 
-    /// <summary>批量删除选中设备，失败时汇总错误并上报。</summary>
-    private void ConfirmDelete(IEnumerable<string> ids) {
-        // 未传入选中集合则无需处理
-        if (ids == null) return;
+    /// <summary>设备集合变化：删掉的设备按需带走变量，然后重建展示列表。</summary>
+    /// <param name="sender">设备集合。</param>
+    /// <param name="e">变化参数。</param>
+    private void OnDevicesChanged(object sender, NotifyCollectionChangedEventArgs e) {
+        if (e.OldItems != null && e.Action != NotifyCollectionChangedAction.Replace) {
+            foreach (DeviceInfo gone in e.OldItems.OfType<DeviceInfo>()) {
+                if (gone == null || !_dropVarsOnRemoved.Remove(gone.Id)) continue;
 
-        var errors = new StringBuilder();
-        foreach (string id in ids.ToList()) {
-            try {
-                _devices.Remove(id);
-            } catch (Exception ex) {
-                _log?.Error("Device", "批量删除失败: " + id + " — " + ex.Message, ex);
-                errors.AppendLine(ex.Message);
+                // 设备在引擎上注销成功、已经从列表里拿掉了——这时再删变量
+                int n = _vars.RemoveByRoute(gone.Id);
+                if (n > 0)
+                    _log?.Info("Device", "删除设备 " + gone.Id + "，连带删除 " + n + " 条变量");
             }
         }
 
-        // 无论成败都退出多选模式
-        IsSelectMode = false;
-
-        // 有失败条目时弹出错误摘要
-        if (errors.Length > 0)
-            RequestShowError?.Invoke("部分设备删除失败：\n" + errors.ToString().TrimEnd());
+        RebuildDisplayList();
     }
 
     /// <summary>
-    /// 重建 DisplayList：设备条目 + 末尾添加标记占位符。
-    /// 每次设备集合变化时调用，使 UI 自动感知增删。
+    /// 重建 DisplayList：设备条目 + 末尾「添加设备」卡；同时重挂状态订阅。
     /// </summary>
     private void RebuildDisplayList() {
-        // 清空后按当前 Devices 重建，末尾固定放「添加设备」卡
-        DisplayList.Clear();
-        foreach (DeviceInfo d in _list.Devices)
-            DisplayList.Add(d);
+        foreach (DeviceInfo d in _watched)
+            d.PropertyChanged -= OnDevicePropertyChanged;
+        _watched.Clear();
 
-        // 末尾添加「添加设备」占位符卡片
+        DisplayList.Clear();
+        foreach (DeviceInfo d in _list.Devices) {
+            DisplayList.Add(d);
+            if (d == null) continue;
+
+            d.PropertyChanged += OnDevicePropertyChanged;
+            _watched.Add(d);
+        }
+
         DisplayList.Add(AddDeviceMarker.Instance);
-        DeviceCount = _list.Devices.Count;
+
+        OnPropertyChanged(nameof(DeviceCount));
+        OnPropertyChanged(nameof(IsEmpty));
+        RaiseCounts();
     }
+
+    /// <summary>某台设备状态变了：汇总计数与工具条按钮跟着变。</summary>
+    /// <param name="sender">设备。</param>
+    /// <param name="e">变化的属性。</param>
+    private void OnDevicePropertyChanged(object sender, PropertyChangedEventArgs e) {
+        if (e.PropertyName == nameof(DeviceInfo.StatusType) || e.PropertyName == nameof(DeviceInfo.IsConnected))
+            RaiseCounts();
+    }
+
+    /// <summary>通知汇总计数与命令可用性。</summary>
+    private void RaiseCounts() {
+        OnPropertyChanged(nameof(OnlineCount));
+        OnPropertyChanged(nameof(FaultCount));
+        OnPropertyChanged(nameof(PendingCount));
+        OnPropertyChanged(nameof(ConnectingCount));
+        OnPropertyChanged(nameof(HasOnline));
+        OnPropertyChanged(nameof(HasFault));
+        OnPropertyChanged(nameof(HasPending));
+
+        ConnectAllCommand.RaiseCanExecuteChanged();
+        DisconnectAllCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>某种状态的台数。</summary>
+    /// <param name="type">状态。</param>
+    /// <returns>台数。</returns>
+    private int Count(DeviceStatusType type) => _list.Devices.Count(d => d != null && d.StatusType == type);
 }

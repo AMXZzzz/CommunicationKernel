@@ -930,27 +930,14 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         if (d == null) return "该设备已不在设备管理里";
 
         string proto = string.IsNullOrWhiteSpace(d.Protocol) ? "" : d.Protocol + " · ";
-        return proto + Endpoint(d);
+        return proto + d.Endpoint;
     }
 
     /// <summary>下拉里的设备标签。</summary>
     /// <param name="d">设备。</param>
     /// <returns>可直接显示的标签。</returns>
     private static string DeviceLabel(DeviceInfo d) =>
-        (string.IsNullOrWhiteSpace(d.Name) ? d.Id : d.Name) + "  " + Endpoint(d);
-
-    /// <summary>
-    /// 连接端点文本。
-    /// </summary>
-    /// <param name="d">设备。</param>
-    /// <returns>串口设备给「COM3 @9600」，网口给「192.168.0.10:9094」。</returns>
-    /// <remarks>与 <c>MesDataSource.Endpoint</c> 保持同一种写法，两页对同一台设备的描述要一致。</remarks>
-    private static string Endpoint(DeviceInfo d) {
-        if (string.Equals(d.TransportKind, "Serial", StringComparison.OrdinalIgnoreCase))
-            return (d.SerialPort ?? "") + (d.BaudRate > 0 ? " @" + d.BaudRate : "");
-
-        return (d.Ip ?? "") + (d.Port > 0 ? ":" + d.Port : "");
-    }
+        (string.IsNullOrWhiteSpace(d.Name) ? d.Id : d.Name) + "  " + d.Endpoint;
 
     /// <summary>按 RouteId 找设备；找不到返回 null。</summary>
     /// <param name="routeId">设备 RouteId。</param>
