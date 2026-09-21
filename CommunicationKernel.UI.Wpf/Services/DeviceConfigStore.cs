@@ -246,9 +246,11 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             if (error != null)
             {
-                // 配置损坏不应阻止程序启动：以空配置继续，用户重新录入即可覆盖。
-                // 损坏文件刻意保留在磁盘上，便于事后排查。
-                _log?.Error("Device", "载入本地设备配置失败，将以空配置启动: " + error);
+                // 配置损坏不应阻止程序启动：以空配置继续。
+                // 但空配置的下一次保存会把原文件整个盖掉——先把它挪去存档，见 ConfigQuarantine
+                // 挪文件单独先做，不能写进 _log?.Error(…) 的参数里：没有日志器时 ?. 会连参数一起跳过
+                string kept = ConfigQuarantine.MoveAside(FilePath);
+                _log?.Error("Device", "载入本地设备配置失败，将以空配置启动: " + error + kept);
                 return;
             }
 

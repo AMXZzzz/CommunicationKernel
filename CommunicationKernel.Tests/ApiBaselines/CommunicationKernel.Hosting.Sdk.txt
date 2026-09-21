@@ -90,7 +90,10 @@
     CommunicationKernel.Hosting.Sdk.IHostingClient.WatchRouteStatusAsync(System.String routeId, System.Func<CommunicationKernel.Hosting.Sdk.RouteStatusDto, System.Threading.Tasks.Task> onStatus, System.Func<System.Threading.Tasks.Task> onDisconnected, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task
     CommunicationKernel.Hosting.Sdk.IHostingClient.WriteAsync(System.String routeId, System.String address, System.Byte[] data, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.WriteResultDto>
     CommunicationKernel.Hosting.Sdk.JsonFileStore.Load(System.String path, System.String& error) -> System.Collections.Generic.List<T>
+    CommunicationKernel.Hosting.Sdk.JsonFileStore.Load(System.String path, System.Text.Json.JsonSerializerOptions options, System.String& error) -> System.Collections.Generic.List<T>
+    CommunicationKernel.Hosting.Sdk.JsonFileStore.Quarantine(System.String path) -> System.String
     CommunicationKernel.Hosting.Sdk.JsonFileStore.Save(System.String path, System.Collections.Generic.IEnumerable<T> items, System.String& error) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.JsonFileStore.Save(System.String path, System.Collections.Generic.IEnumerable<T> items, System.Text.Json.JsonSerializerOptions options, System.String& error) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.JsonFileStore.SaveObject(System.String path, T value, System.String& error) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto..ctor(System.String ProtocolId, System.String DisplayName, System.Collections.Generic.IReadOnlyList<System.String> SupportedTransports, System.Boolean RequiresStation, System.String StationHint)
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto

@@ -23,6 +23,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
 using CommunicationKernel.Hosting.Sdk;
@@ -75,11 +77,19 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// 那种文件会被解析成一个所有字段都为 null 的空壳——
         /// 表现是「导入成功了，但一个模板都没有」，而 JSON 本身完全合法。
         /// </para>
+        /// <para>
+        /// <b>枚举一律写成名字</b>（<c>"Bool"</c>、<c>"ReadOnly"</c>），读时名字与数字都认。
+        /// 写数字的话，读写方向在两端的编号不一样——Web 是 ReadWrite=0 / ReadOnly=1 / WriteOnly=2，
+        /// 本端是 ReadOnly=0 / WriteOnly=1 / ReadWrite=2——同一个 1，Web 那边是只读，
+        /// 到这边成了只写，导入时不报任何错。名字没有这个歧义。
+        /// 本端自己的 templates.json 也用这套选项读写，老文件里的数字照样读得出来。
+        /// </para>
         /// </remarks>
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions {
             WriteIndented = true,
             Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
             PropertyNameCaseInsensitive = true,
+            Converters = { new JsonStringEnumConverter() },
         };
 
         /// <summary>模板库有变。</summary>
@@ -371,6 +381,9 @@ namespace CommunicationKernel.UI.Wpf.Services {
                 return 0;
             }
 
+            if (!PrepareImport(json, out json, out error))
+                return 0;
+
             TemplatePack pack;
             try {
                 pack = JsonSerializer.Deserialize<TemplatePack>(json, JsonOptions);
@@ -458,13 +471,126 @@ namespace CommunicationKernel.UI.Wpf.Services {
                 LoadFromDisk_NoLock();
         }
 
+        /// <summary>
+        /// 导入前先把「别人家」的写法翻成本端的。
+        /// </summary>
+        /// <param name="json">导入文件原文。</param>
+        /// <param name="prepared">可以直接反序列化的 JSON；无需翻译时即原文。</param>
+        /// <param name="error">不能导入时给人看的原因。</param>
+        /// <returns>可以继续导入则为真。</returns>
+        /// <remarks>
+        /// 两端的导出文件格式标识相同（ck.device-template.v1），但早先的写法不同：
+        /// <list type="bullet">
+        /// <item>Web 把数据类型写成名字（"Bool"），读写方向写成<b>数字</b>，按 Web 的编号
+        /// （ReadWrite=0 / ReadOnly=1 / WriteOnly=2）；</item>
+        /// <item>本端早先两者都写数字，读写方向按本端编号（ReadOnly=0 / WriteOnly=1 / ReadWrite=2）。</item>
+        /// </list>
+        /// 同一个 1 在两边意思不同，直接按本端编号读 Web 的文件，只读会变成只写、
+        /// 读写会变成只读，而且不报任何错。所以凭「数据类型是不是写成名字」认出 Web 的文件，
+        /// 把它的读写方向数字按 Web 的编号换成名字。现在两端导出都写名字，不再有歧义。
+        /// <para>
+        /// Web 有本端没有的数据类型（Hex）。遇到时整份拒绝并点名是哪个槽位——
+        /// 悄悄跳过那一槽的话，同步到变量表后设备会少一个功能，没有任何线索。
+        /// </para>
+        /// </remarks>
+        internal static bool PrepareImport(string json, out string prepared, out string error) {
+            prepared = json;
+            error = null;
+
+            JsonNode root;
+            try {
+                root = JsonNode.Parse(json, documentOptions: new JsonDocumentOptions {
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true,
+                });
+            } catch (JsonException ex) {
+                error = "不是有效的 JSON：" + ex.Message;
+                return false;
+            }
+
+            // 顶层可能是 { Schema, Templates:[…] }，也可能是裸数组；认不出来就交给后面的正常流程报错
+            JsonArray templates = root as JsonArray ?? Prop(root as JsonObject, "Templates") as JsonArray;
+            if (templates == null) return true;
+
+            List<string> unsupported = new List<string>();
+            bool changed = false;
+
+            foreach (JsonObject t in templates.OfType<JsonObject>()) {
+                if (Prop(t, "Slots") is not JsonArray slots) continue;
+
+                foreach (JsonObject slot in slots.OfType<JsonObject>()) {
+                    // 数据类型写成名字的，是 Web 的写法；写成数字的是本端旧写法，不动
+                    if (Prop(slot, "DataType") is not JsonValue dt || !dt.TryGetValue(out string typeName))
+                        continue;
+
+                    if (!Enum.TryParse(typeName, true, out Core.Enums.VariableDataType parsed)
+                        || !Enum.IsDefined(parsed)) {
+                        string slotName = Prop(slot, "Name") is JsonValue nv && nv.TryGetValue(out string n) ? n : "?";
+                        unsupported.Add(typeName + "（「" + slotName + "」）");
+                        continue;
+                    }
+
+                    if (Prop(slot, "Access") is JsonValue av && av.TryGetValue(out int code)) {
+                        string name = code switch {
+                            0 => nameof(Core.Enums.VariableAccess.ReadWrite),
+                            1 => nameof(Core.Enums.VariableAccess.ReadOnly),
+                            2 => nameof(Core.Enums.VariableAccess.WriteOnly),
+                            _ => null,
+                        };
+
+                        if (name == null) {
+                            error = "读写方向的取值 " + code + " 看不懂（槽位「" + slot["Name"] + "」）";
+                            return false;
+                        }
+
+                        slot[KeyOf(slot, "Access")] = name;
+                        changed = true;
+                    }
+                }
+            }
+
+            if (unsupported.Count > 0) {
+                error = "包含本端不支持的数据类型：" + string.Join("、", unsupported.Distinct())
+                      + "。请先在来源处把这些槽位改成本端有的类型再导出";
+                return false;
+            }
+
+            if (changed) prepared = root.ToJsonString();
+            return true;
+        }
+
+        /// <summary>不区分大小写地取属性：导出是 PascalCase，手写的多半是 camelCase。</summary>
+        /// <param name="obj">对象；可为 null。</param>
+        /// <param name="name">属性名。</param>
+        /// <returns>属性值；没有时为 null。</returns>
+        private static JsonNode Prop(JsonObject obj, string name) {
+            if (obj == null) return null;
+
+            foreach (KeyValuePair<string, JsonNode> kv in obj) {
+                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
+                    return kv.Value;
+            }
+
+            return null;
+        }
+
+        /// <summary>对象里实际用的那个键名（大小写以原文为准）。</summary>
+        /// <param name="obj">对象。</param>
+        /// <param name="name">属性名。</param>
+        /// <returns>原文里的键名；没有时就是 <paramref name="name"/>。</returns>
+        private static string KeyOf(JsonObject obj, string name) =>
+            obj.Select(kv => kv.Key).FirstOrDefault(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase)) ?? name;
+
         /// <summary>从磁盘载入。调用方须持有 <see cref="_lock"/>。</summary>
         private void LoadFromDisk_NoLock() {
-            List<DeviceTemplate> loaded = JsonFileStore.Load<DeviceTemplate>(_filePath, out string error);
+            List<DeviceTemplate> loaded = JsonFileStore.Load<DeviceTemplate>(_filePath, JsonOptions, out string error);
 
             if (error != null) {
-                // 配置损坏不应阻止程序启动。损坏文件刻意留在磁盘上便于事后排查
-                _log?.Error(Cat, "载入模板库失败，将以空库启动: " + error);
+                // 配置损坏不应阻止程序启动。但空库的下一次保存会把原文件整个盖掉——
+                // 先把它挪去存档，见 ConfigQuarantine
+                // 挪文件单独先做，不能写进 _log?.Error(…) 的参数里：没有日志器时 ?. 会连参数一起跳过
+                string kept = ConfigQuarantine.MoveAside(_filePath);
+                _log?.Error(Cat, "载入模板库失败，将以空库启动: " + error + kept);
                 return;
             }
 
@@ -487,7 +613,7 @@ namespace CommunicationKernel.UI.Wpf.Services {
 
         /// <summary>写盘。调用方须持有 <see cref="_lock"/>。</summary>
         private void SaveToDisk_NoLock() {
-            if (!JsonFileStore.Save(_filePath, _items, out string error))
+            if (!JsonFileStore.Save(_filePath, _items, JsonOptions, out string error))
                 _log?.Error(Cat, "保存模板库失败: " + error);
         }
 

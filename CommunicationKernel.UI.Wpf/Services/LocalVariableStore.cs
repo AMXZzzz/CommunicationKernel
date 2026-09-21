@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Core.Enums;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Core.Logging;
 using CommunicationKernel.UI.Wpf.Core.Models;
 
 namespace CommunicationKernel.UI.Wpf.Services
@@ -64,6 +65,9 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <summary>内存变量列表，所有 CRUD 操作均在此列表上进行。</summary>
         private readonly List<VariableItem> _items = new List<VariableItem>();
 
+        /// <summary>应用日志，可为 null。</summary>
+        private readonly IAppLogger _log;
+
         /// <summary>保护 _items 列表的同步锁（支持多线程访问）。</summary>
         private readonly object _lock = new object();
 
@@ -105,21 +109,23 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <param name="filePath">
         /// 持久化文件路径；留空用默认位置。测试指向临时文件用。
         /// </param>
+        /// <param name="log">应用日志；为 null 时读盘失败只能静默，不推荐。</param>
         /// <remarks>
         /// 写入必须按<b>目标设备</b>的字节序编码，不能一律大端：
         /// 同样是 Modbus，跨寄存器的 32 位值有的设备是 ABCD、有的是 CDAB。
         /// 编错的表现是写进去的数字与界面上填的完全不同，且不报任何错。
         /// </remarks>
         public LocalVariableStore(
-            HostingClient client, DeviceConfigStore devices, string filePath = null)
+            HostingClient client, DeviceConfigStore devices, string filePath = null, IAppLogger log = null)
         {
-            // gRPC 客户端与设备配置必填，写入走 WriteAsync
+            // gRPC 客户端与设备配置必填，写入走 WriteAsync；日志可空
             _client  = client  ?? throw new ArgumentNullException(nameof(client));
             _devices = devices ?? throw new ArgumentNullException(nameof(devices));
+            _log     = log;
 
             _persistPath = string.IsNullOrWhiteSpace(filePath) ? WpfPaths.VariablesFile : filePath;
 
-            // 启动时从磁盘恢复，恢复失败则静默忽略（内存列表为空，用户可重新导入）
+            // 启动时从磁盘恢复；读不出来时以空表继续，原文件挪去存档（见 LoadFromDisk）
             LoadFromDisk();
         }
 
@@ -461,7 +467,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         // ============================================================================
 
         /// <summary>
-        /// 从磁盘加载变量列表。文件不存在或解析失败时静默忽略（内存列表保持为空）。
+        /// 从磁盘加载变量列表。文件不存在时保持空表；解析失败时以空表继续，并把原文件挪去存档。
         /// 在构造函数中调用，不触发 VariablesChanged（避免启动时轮询服务尚未订阅）。
         /// </summary>
         private void LoadFromDisk()
@@ -494,9 +500,14 @@ namespace CommunicationKernel.UI.Wpf.Services
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // JSON 损坏或版本不兼容时静默忽略，不影响启动流程
+                // JSON 损坏或版本不兼容：不能挡住启动，但也不能让空表的下一次落盘
+                // 把现场一条条填的地址整份盖掉——先把原文件挪去存档，见 ConfigQuarantine。
+                // 此前这里一句日志都没有：人只看到变量全没了，不知道是文件读坏了
+                // 挪文件单独先做，不能写进 _log?.Error(…) 的参数里：没有日志器时 ?. 会连参数一起跳过
+                string kept = ConfigQuarantine.MoveAside(_persistPath);
+                _log?.Error("Variable", "载入变量表失败，将以空表启动: " + ex.Message + kept);
             }
         }
 

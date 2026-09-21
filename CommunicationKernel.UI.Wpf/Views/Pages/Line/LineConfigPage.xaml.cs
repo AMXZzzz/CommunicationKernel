@@ -22,6 +22,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Tools;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
 
@@ -93,6 +94,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
         /// </remarks>
         private void Edit_Changed (object sender, SelectionChangedEventArgs e) {
             e.Handled = true;
+
+            // 一行刚建出来时，下拉框按绑定选中初值也会触发一次——那不是人改的。
+            // 不挡的话一打开页面就显示「有未保存的修改」，见 SelectorEdits
+            if (!SelectorEdits.IsUserChange(sender)) return;
+
             _vm.Touch();
         }
 
@@ -108,6 +114,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
         /// </remarks>
         private void Controller_Changed (object sender, SelectionChangedEventArgs e) {
             e.Handled = true;
+
+            // 下拉按绑定选中初值时也会触发一次，那不是人换的，见 SelectorEdits
+            if (!SelectorEdits.IsUserChange(sender)) return;
+
             _vm.ChangeController();
         }
 

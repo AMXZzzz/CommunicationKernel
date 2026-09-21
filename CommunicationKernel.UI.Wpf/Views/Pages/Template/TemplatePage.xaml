@@ -12,6 +12,7 @@
 <Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Template.TemplatePage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
@@ -98,38 +99,27 @@
         </Grid.RowDefinitions>
 
         <!-- ============= 工具条 ============= -->
-        <Border Grid.Row="0"
-                Background="{StaticResource SF.Brush.Bg.TopBar}"
-                BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                BorderThickness="0 0 0 1"
-                Padding="14 10">
-            <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="寄存器模板"
-                               FontSize="15" FontWeight="Bold"
-                               VerticalAlignment="Center"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                    <TextBlock Text="维护设备有哪些功能；地址在变量配置页按设备填写"
-                               Style="{StaticResource TP.Hint}"
-                               VerticalAlignment="Center" Margin="12 0 0 0"/>
-                </StackPanel>
+        <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
+            <Grid VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="＋ 新建模板"
-                            Style="{StaticResource SF.Style.PrimaryButton}"
-                            Height="30" FontSize="12" Margin="0 0 8 0"
+                <controls:PageTitle Grid.Column="0" Text="寄存器模板"/>
+                <TextBlock Grid.Column="1" Margin="14,0,14,0"
+                           Style="{StaticResource SF.Style.ToolbarHint}"
+                           Text="维护设备有哪些功能；地址在变量配置页按设备填写"/>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="＋ 新建模板" Style="{StaticResource SF.Style.PrimaryButton}"
                             Command="{Binding AddTemplateCommand}"/>
-                    <Button Content="导出 JSON"
-                            Style="{StaticResource SF.Style.DarkButton}"
-                            Height="30" FontSize="12" Margin="0 0 8 0"
+                    <Button Content="导出 JSON" Style="{StaticResource SF.Style.DarkButton}"
                             Click="Export_Click"/>
-                    <Button Content="导入"
-                            Style="{StaticResource SF.Style.DarkButton}"
-                            Height="30" FontSize="12" Margin="0 0 8 0"
+                    <Button Content="导入" Style="{StaticResource SF.Style.DarkButton}"
                             Click="Import_Click"/>
-                    <Button Content="保存"
-                            Style="{StaticResource SF.Style.DarkButton}"
-                            Height="30" FontSize="12"
+                    <Button Content="保存" Style="{StaticResource SF.Style.DarkButton}" Margin="0"
                             Command="{Binding SaveCommand}"/>
                 </StackPanel>
             </Grid>
@@ -179,22 +169,21 @@
 
                     <ListBox x:Name="templateList"
                              ItemsSource="{Binding Templates}"
-                             Background="Transparent" BorderThickness="0"
-                             HorizontalContentAlignment="Stretch"
+                             Style="{StaticResource SF.Style.List}"
                              SelectionChanged="TemplateList_SelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Margin="2 4">
+                                <StackPanel>
                                     <TextBlock Text="{Binding Name}"
-                                               FontSize="12" FontWeight="SemiBold"
+                                               FontSize="13" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource SF.Brush.Text.Primary}"/>
                                     <!-- 副标题显示展开后的数量：只列自有槽位的话，
                                          一个纯引用组合而成的模板会显示成「空模板」，
                                          而它同步下去其实会生成一堆变量。 -->
                                     <TextBlock Text="{Binding Subtitle}"
-                                               FontSize="10" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                               FontSize="11.5" Margin="0 2 0 0"
+                                               Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -249,7 +238,7 @@
                                                 </StackPanel>
                                                 <Button Content="移除"
                                                         Style="{StaticResource SF.Style.DarkButton}"
-                                                        Height="24" Width="48" FontSize="10"
+                                                        Height="24" Width="48" FontSize="10" Padding="0"
                                                         VerticalAlignment="Center"
                                                         Command="{Binding DataContext.RemoveIncludeCommand,
                                                                   RelativeSource={RelativeSource AncestorType=Page}}"
@@ -328,27 +317,28 @@
                                                               Style="{StaticResource SF.Style.ComboBox}"
                                                               ItemsSource="{Binding DataContext.AccessKinds,
                                                                             RelativeSource={RelativeSource AncestorType=Page}}"
-                                                              SelectedItem="{Binding Access, Mode=TwoWay}"
+                                                              DisplayMemberPath="Value" SelectedValuePath="Key"
+                                                              SelectedValue="{Binding Access, Mode=TwoWay}"
                                                               ToolTip="一台设备哪些能写、哪些只能读是它的固有属性，随模板下发省得逐台重标"
                                                               SelectionChanged="Edit_Changed"/>
 
                                                     <Button Content="↑"
                                                             Style="{StaticResource SF.Style.DarkButton}"
-                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0"
+                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0" Padding="0"
                                                             ToolTip="往前挪一位"
                                                             Command="{Binding DataContext.MoveSlotUpCommand,
                                                                       RelativeSource={RelativeSource AncestorType=Page}}"
                                                             CommandParameter="{Binding}"/>
                                                     <Button Content="↓"
                                                             Style="{StaticResource SF.Style.DarkButton}"
-                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0"
+                                                            Height="26" Width="28" FontSize="11" Margin="0 0 4 0" Padding="0"
                                                             ToolTip="往后挪一位"
                                                             Command="{Binding DataContext.MoveSlotDownCommand,
                                                                       RelativeSource={RelativeSource AncestorType=Page}}"
                                                             CommandParameter="{Binding}"/>
                                                     <Button Content="删除"
                                                             Style="{StaticResource SF.Style.DangerButton}"
-                                                            Height="26" Width="52" FontSize="11"
+                                                            Height="26" Width="52" FontSize="11" Padding="0"
                                                             Command="{Binding DataContext.RemoveSlotCommand,
                                                                       RelativeSource={RelativeSource AncestorType=Page}}"
                                                             CommandParameter="{Binding}"/>

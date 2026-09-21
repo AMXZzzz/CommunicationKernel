@@ -261,9 +261,11 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             if (error != null)
             {
-                // 配置损坏不应阻止程序启动。损坏文件刻意留在磁盘上，便于事后排查——
-                // 产线编排是现场一站一站配出来的，不能因为一次解析失败就默默清空
-                _log?.Error("Line", "载入产线配置失败，将以空配置启动: " + error);
+                // 配置损坏不应阻止程序启动。但产线编排是现场一站一站配出来的，
+                // 空配置的下一次保存会把它整个盖掉——先把原文件挪去存档，见 ConfigQuarantine
+                // 挪文件单独先做，不能写进 _log?.Error(…) 的参数里：没有日志器时 ?. 会连参数一起跳过
+                string kept = ConfigQuarantine.MoveAside(_filePath);
+                _log?.Error("Line", "载入产线配置失败，将以空配置启动: " + error + kept);
                 return;
             }
 

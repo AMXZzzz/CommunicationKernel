@@ -211,9 +211,16 @@ public sealed class TemplatePageViewModel : ViewModelBase, IDisposable {
     public IReadOnlyList<VariableDataType> DataTypes { get; } =
         Enum.GetValues(typeof(VariableDataType)).Cast<VariableDataType>().ToList();
 
-    /// <summary>读写方向下拉的取值。</summary>
-    public IReadOnlyList<VariableAccess> AccessKinds { get; } =
-        Enum.GetValues(typeof(VariableAccess)).Cast<VariableAccess>().ToList();
+    /// <summary>读写方向下拉的取值：值 + 中文名。</summary>
+    /// <remarks>
+    /// 带上中文名，不直接列枚举：直接列的话下拉里显示的是 ReadWrite / ReadOnly，
+    /// 92 宽的框只露出「ReadWrit」，而下面展开结果里同一个值又写成「读写」，一页两种叫法。
+    /// 顺序按常用程度排：读写最常见，放第一个。
+    /// </remarks>
+    public IReadOnlyList<KeyValuePair<VariableAccess, string>> AccessKinds { get; } =
+        new[] { VariableAccess.ReadWrite, VariableAccess.ReadOnly, VariableAccess.WriteOnly }
+            .Select(a => new KeyValuePair<VariableAccess, string>(a, AccessText(a)))
+            .ToList();
 
     /// <summary>展开结果的摘要，形如「合计 12 项 · 自有 5 · 继承 7」。</summary>
     public string ResolvedSummary {

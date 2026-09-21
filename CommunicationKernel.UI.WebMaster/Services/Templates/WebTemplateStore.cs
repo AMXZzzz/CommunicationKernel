@@ -6,6 +6,7 @@
 
 using CommunicationKernel.Hosting.Sdk;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 
@@ -104,10 +105,18 @@ public sealed record ResolvedTemplateSlot(
 /// <summary>模板库磁盘镜像。</summary>
 public sealed class WebTemplateStore
 {
+    /// <summary>模板文件与导入导出的序列化选项。</summary>
+    /// <remarks>
+    /// <b>读写方向写成名字</b>（"ReadOnly"），读时名字与数字都认。
+    /// 写数字的话，WPF 端的编号与这里不同（WPF：ReadOnly=0 / WriteOnly=1 / ReadWrite=2，
+    /// 这里：ReadWrite=0 / ReadOnly=1 / WriteOnly=2），两端互相导入时同一个 1
+    /// 一边是只读、一边是只写，且不报任何错。本端老文件里的数字照样按本端编号读得出来。
+    /// </remarks>
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
     };
 
     private readonly object _lock = new();

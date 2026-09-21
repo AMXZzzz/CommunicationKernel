@@ -64,10 +64,20 @@ namespace CommunicationKernel.Hosting.Sdk
         /// 读到的列表；文件不存在、内容为 null、或解析失败时返回空列表。
         /// </returns>
         /// <remarks>
-        /// 配置损坏不应阻止程序启动，因此这里以空列表继续，用户重新录入即可覆盖。
-        /// <b>刻意不删除损坏文件</b>——留着便于事后排查。
+        /// 配置损坏不应阻止程序启动，因此这里以空列表继续。
+        /// 但调用方拿着空列表的下一次保存会把原文件整个盖掉——
+        /// 读失败时应先调 <see cref="Quarantine"/> 把原文件挪去存档，再以空列表继续。
         /// </remarks>
         public static List<T> Load<T>(string path, out string error)
+            => Load<T>(path, null, out error);
+
+        /// <summary>与 <see cref="Load{T}(string, out string)"/> 相同，但用调用方给的序列化选项。</summary>
+        /// <typeparam name="T">列表元素类型。</typeparam>
+        /// <param name="path">文件绝对路径。</param>
+        /// <param name="options">序列化选项；为 null 时用默认选项。例如要把枚举读写成名字时挂上 JsonStringEnumConverter。</param>
+        /// <param name="error">读取失败时的描述，成功或文件不存在时为 null。</param>
+        /// <returns>读到的列表；失败时为空列表。</returns>
+        public static List<T> Load<T>(string path, JsonSerializerOptions options, out string error)
         {
             error = null;
 
@@ -78,7 +88,7 @@ namespace CommunicationKernel.Hosting.Sdk
                     return new List<T>();
 
                 string json = File.ReadAllText(path);
-                List<T> loaded = JsonSerializer.Deserialize<List<T>>(json, SerializerOptions);
+                List<T> loaded = JsonSerializer.Deserialize<List<T>>(json, options ?? SerializerOptions);
 
                 // 文件内容是字面量 null 时反序列化结果也是 null
                 return loaded ?? new List<T>();
@@ -104,6 +114,16 @@ namespace CommunicationKernel.Hosting.Sdk
         /// 会留下一个被截断的 JSON，下次启动直接丢失全部配置。
         /// </remarks>
         public static bool Save<T>(string path, IEnumerable<T> items, out string error)
+            => Save(path, items, null, out error);
+
+        /// <summary>与 <see cref="Save{T}(string, IEnumerable{T}, out string)"/> 相同，但用调用方给的序列化选项。</summary>
+        /// <typeparam name="T">列表元素类型。</typeparam>
+        /// <param name="path">文件绝对路径；所在目录会被自动创建。</param>
+        /// <param name="items">要写入的内容。</param>
+        /// <param name="options">序列化选项；为 null 时用默认选项。</param>
+        /// <param name="error">写入失败时的描述，成功时为 null。</param>
+        /// <returns>写入是否成功。</returns>
+        public static bool Save<T>(string path, IEnumerable<T> items, JsonSerializerOptions options, out string error)
         {
             error = null;
 
@@ -121,7 +141,7 @@ namespace CommunicationKernel.Hosting.Sdk
                     Directory.CreateDirectory(directory);
 
                 string json = JsonSerializer.Serialize(
-                    new List<T>(items ?? Array.Empty<T>()), SerializerOptions);
+                    new List<T>(items ?? Array.Empty<T>()), options ?? SerializerOptions);
 
                 // 写到同目录下的临时文件——必须同目录，跨卷时 File.Replace 会失败
                 string tempPath = path + ".tmp";
@@ -188,6 +208,43 @@ namespace CommunicationKernel.Hosting.Sdk
             {
                 error = "保存 " + path + " 失败: " + ex.Message;
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// 把一份读不出来的配置文件改名存档，腾出原位置。
+        /// </summary>
+        /// <param name="path">读失败的那个文件。</param>
+        /// <returns>存档后的完整路径；文件不存在或改名失败时为 null。</returns>
+        /// <remarks>
+        /// 配置库读失败时都选择「以空库继续」——配置写坏不该让程序打不开。
+        /// 但空库的下一次保存会把原文件整个覆盖掉：现场手改 json 时多敲了一个逗号，
+        /// 结果是整份设备 / 变量表被一份空表替换，而日志里只有一行「载入失败」。
+        /// <para>
+        /// 所以在以空库继续<b>之前</b>先把原文件挪到
+        /// <c>原名.bad-yyyyMMdd-HHmmss</c>：原位置空出来给新数据用，
+        /// 写坏的那份原样留着，改好后改回原名即可恢复。
+        /// </para>
+        /// </remarks>
+        public static string Quarantine(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                    return null;
+
+                string backup = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+
+                // 同一秒里连着坏两次（例如反复重启）时不覆盖上一份存档
+                for (int i = 1; File.Exists(backup); i++)
+                    backup = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + i;
+
+                File.Move(path, backup);
+                return backup;
+            }
+            catch
+            {
+                return null;
             }
         }
     }

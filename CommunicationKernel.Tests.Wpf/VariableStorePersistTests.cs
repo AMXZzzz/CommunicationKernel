@@ -94,6 +94,25 @@ public class VariableStorePersistTests
         Assert.AreSame(flush, await Task.WhenAny(flush, Task.Delay(1000)));
     }
 
+    [TestMethod]
+    public async Task 读不出来的变量表先挪去存档_之后的改动不会盖掉它()
+    {
+        string file = NewFile();
+        const string broken = "[ { \"Id\": \"a\", \"Name\": \"半截";
+        File.WriteAllText(file, broken);
+
+        LocalVariableStore store = Open(file);
+        Assert.IsEmpty(store.Variables);
+
+        // 人看到变量全没了，随手加一条——这一下会落盘
+        store.Add(Var("新加的", "dev1"));
+        await store.FlushAsync();
+
+        string[] kept = Directory.GetFiles(Path.GetDirectoryName(file), Path.GetFileName(file) + ".bad-*");
+        Assert.HasCount(1, kept);
+        Assert.AreEqual(broken, File.ReadAllText(kept[0]));
+    }
+
     // ============================================================================
     // 按设备删变量
     // ============================================================================

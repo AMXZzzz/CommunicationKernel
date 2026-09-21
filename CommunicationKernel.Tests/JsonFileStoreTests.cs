@@ -184,4 +184,41 @@ public class JsonFileStoreTests {
         StringAssert.Contains(raw, "192.168.1.10");
         Assert.IsFalse(File.Exists(_file + ".tmp"));
     }
+
+    // =========================================================================
+    // 读坏的文件挪去存档
+    // =========================================================================
+
+    [TestMethod]
+    public void Quarantine_把原文件改名存档_原位置空出来() {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(_file, "[ { 写坏了");
+
+        string backup = JsonFileStore.Quarantine(_file);
+
+        Assert.IsNotNull(backup);
+        Assert.IsFalse(File.Exists(_file), "原位置要空出来，给之后的保存用");
+        Assert.AreEqual("[ { 写坏了", File.ReadAllText(backup), "存档原样保留");
+        StringAssert.StartsWith(Path.GetFileName(backup), "records.json.bad-");
+    }
+
+    [TestMethod]
+    public void Quarantine_同一秒坏两次_不覆盖上一份存档() {
+        Directory.CreateDirectory(_dir);
+
+        File.WriteAllText(_file, "第一份");
+        string first = JsonFileStore.Quarantine(_file);
+        File.WriteAllText(_file, "第二份");
+        string second = JsonFileStore.Quarantine(_file);
+
+        Assert.AreNotEqual(first, second);
+        Assert.AreEqual("第一份", File.ReadAllText(first));
+        Assert.AreEqual("第二份", File.ReadAllText(second));
+    }
+
+    [TestMethod]
+    public void Quarantine_文件不存在时返回null() {
+        Assert.IsNull(JsonFileStore.Quarantine(_file));
+        Assert.IsNull(JsonFileStore.Quarantine(""));
+    }
 }

@@ -97,6 +97,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             if (deviceHeader != null)
                 deviceHeader.DeviceList = _vm.DeviceList;
 
+            // 工具条右侧的「N 个变量 · M 个在轮询」
+            if (toolBar != null)
+                toolBar.VariableService = _vm.VariableService;
+
             if (exportPanel != null)
                 exportPanel.VariableService = _vm.VariableService;
 

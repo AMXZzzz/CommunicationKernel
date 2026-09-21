@@ -38,8 +38,8 @@
             <!-- 列表：自带滚动，响应滚轮 -->
             <ListBox x:Name="listDevices"
                      BorderThickness="0"
-                     Background="{StaticResource SF.Brush.Bg.App}"
-                     Padding="8"
+                     Background="Transparent"
+                     Padding="0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ScrollViewer.CanContentScroll="True"
@@ -62,41 +62,9 @@
                     </ControlTemplate>
                 </ListBox.Template>
 
+                <!-- 选中项与其它页左栏一致：深蓝底 + 左侧 3px 强调色条（见 SF.Style.ListItem） -->
                 <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                        <Setter Property="Padding" Value="0"/>
-                        <Setter Property="Margin" Value="0,0,0,6"/>
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Bd"
-                                            Background="Transparent"
-                                            CornerRadius="8"
-                                            Padding="12,10"
-                                            BorderThickness="1"
-                                            BorderBrush="Transparent">
-                                        <ContentPresenter/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background"
-                                                    Value="{StaticResource SF.Brush.Bg.TopBar}"/>
-                                            <Setter TargetName="Bd" Property="BorderBrush"
-                                                    Value="{StaticResource SF.Brush.Border.Default}"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background"
-                                                    Value="{StaticResource SF.Brush.Var.DeviceSelectedBg}"/>
-                                            <Setter TargetName="Bd" Property="BorderBrush"
-                                                    Value="{StaticResource SF.Brush.Var.DeviceSelectedBorder}"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
+                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource SF.Style.ListItem}"/>
                 </ListBox.ItemContainerStyle>
 
                 <ListBox.ItemTemplate>
@@ -115,14 +83,25 @@
                                            FontSize="13"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                <!-- 型号多半没填：空的时候不占这一行，否则名字和变量数之间隔着一大块空白 -->
                                 <TextBlock Text="{Binding SubTitle}"
                                            FontSize="11"
                                            Margin="0,2,0,0"
-                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                           Foreground="{StaticResource SF.Brush.Text.Secondary}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SubTitle}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <TextBlock Text="{Binding VariableCountText}"
-                                           FontSize="11"
-                                           Margin="0,4,0,0"
-                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                           FontSize="11.5"
+                                           Margin="0,2,0,0"
+                                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                             </StackPanel>
                         </Grid>
                     </DataTemplate>

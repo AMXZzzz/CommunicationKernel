@@ -169,10 +169,12 @@ public class LineConfigStoreTests
     // =========================================================================
 
     /// <summary>
-    /// 配置文件被写坏时以空配置起步，不抛异常，并且<b>不删原文件</b>。
+    /// 配置文件被写坏时以空配置起步，不抛异常，并且原文件<b>挪去存档、原样保留</b>。
     /// </summary>
     /// <remarks>
-    /// 抛出去的话程序直接起不来；而把坏文件删掉，就把唯一的排查线索也销毁了。
+    /// 抛出去的话程序直接起不来；把坏文件删掉，就把唯一的排查线索也销毁了；
+    /// 而把它留在原位，空配置的下一次保存（人发现产线没了，第一反应是再建一条）
+    /// 就会把它整个盖掉。所以挪到 .bad-时间戳 存档，原位置留给新数据。
     /// </remarks>
     [TestMethod]
     public void BrokenFile_StartsEmptyAndKeepsTheFile()
@@ -185,7 +187,11 @@ public class LineConfigStoreTests
             LineConfigStore store = new LineConfigStore(null, file);
 
             Assert.IsEmpty(store.GetAll());
-            Assert.IsTrue(File.Exists(file), "坏掉的配置文件被删了，没法再排查");
+
+            string[] kept = Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileName(file) + ".bad-*");
+            Assert.HasCount(1, kept, "坏掉的配置文件没有另存，之后的保存会把它盖掉");
+            Assert.AreEqual("{ 这不是 json", File.ReadAllText(kept[0]));
+            foreach (string k in kept) File.Delete(k);
         }
         finally { File.Delete(file); }
     }

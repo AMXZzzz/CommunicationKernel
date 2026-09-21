@@ -58,14 +58,6 @@
         <Setter Property="Margin" Value="0,0,0,8"/>
     </Style>
 
-    <!-- 表单字段标签：12px、muted -->
-    <Style x:Key="SF.Style.FieldLabel" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="12"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
-        <Setter Property="Margin" Value="0,0,8,0"/>
-    </Style>
-
     <!-- ==================== 卡片 ==================== -->
     <!-- 卡片：surface2 底、1px 边、圆角 8 -->
     <Style x:Key="SF.Style.Card" TargetType="Border">
@@ -79,31 +71,6 @@
     <Style x:Key="SF.Style.Panel" TargetType="Border" BasedOn="{StaticResource SF.Style.Card}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Surface}"/>
         <Setter Property="CornerRadius" Value="10"/>
-    </Style>
-
-    <!-- 卡头：surface3 底、下边分隔线、内边距 13/14（.mes-head） -->
-    <Style x:Key="SF.Style.CardHead" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-        <Setter Property="BorderThickness" Value="0,0,0,1"/>
-        <Setter Property="Padding" Value="14,13"/>
-        <Setter Property="CornerRadius" Value="8,8,0,0"/>
-    </Style>
-
-    <!-- 卡脚：上边淡分隔线、内边距 10/14/14（.card-ft） -->
-    <Style x:Key="SF.Style.CardFoot" TargetType="Border">
-        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Soft}"/>
-        <Setter Property="BorderThickness" Value="0,1,0,0"/>
-        <Setter Property="Padding" Value="14,10,14,14"/>
-    </Style>
-
-    <!-- 左栏列表头：.panel-hd —— 12px muted、surface2 底、下边线 -->
-    <Style x:Key="SF.Style.PanelHead" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-        <Setter Property="BorderThickness" Value="0,0,0,1"/>
-        <Setter Property="Padding" Value="14,10"/>
-        <Setter Property="CornerRadius" Value="10,10,0,0"/>
     </Style>
 
     <!-- 计数小徽：.panel-hd .count —— 灰底圆角 -->
@@ -146,17 +113,6 @@
     <Style x:Key="SF.Style.Pill.Online" TargetType="Border" BasedOn="{StaticResource SF.Style.Pill}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Status.SuccessBg}"/>
         <Setter Property="BorderBrush" Value="#4D22C55E"/>
-    </Style>
-
-    <!-- ==================== 指示灯：.card-led ==================== -->
-    <!-- 10×10；在线时外带一圈绿色光晕，离线是实心灰 -->
-    <Style x:Key="SF.Style.Led" TargetType="Ellipse">
-        <Setter Property="Width" Value="10"/>
-        <Setter Property="Height" Value="10"/>
-        <Setter Property="Fill" Value="#FF4A4D53"/>
-        <Setter Property="Stroke" Value="{StaticResource SF.Brush.Border.Default}"/>
-        <Setter Property="StrokeThickness" Value="1"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <!-- ==================== 汇总格：.mes-sum > div ==================== -->
@@ -232,12 +188,4 @@
         <Setter Property="Margin" Value="0,0,0,10"/>
     </Style>
 
-    <!-- 描边小标签：.tag —— 例如「静态预览，不读设备」 -->
-    <Style x:Key="SF.Style.Tag" TargetType="Border">
-        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="4"/>
-        <Setter Property="Padding" Value="6,1"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
 </ResourceDictionary>

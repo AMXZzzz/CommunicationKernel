@@ -51,7 +51,6 @@
          这个蓝是 3.5:1。 -->
     <Color x:Key="SF.Color.Accent.Default">#FF3D8BFD</Color>  <!-- css accent -->
     <Color x:Key="SF.Color.Accent.Hover">#FF2F6FD0</Color>    <!-- css accent-2：悬停变深而不是变亮 -->
-    <Color x:Key="SF.Color.Accent.Pressed">#FF285FB5</Color>
     <Color x:Key="SF.Color.Accent.Dim">#FF1D2732</Color>      <!-- css accent-dim -->
     <Color x:Key="SF.Color.Accent.Ink">#FF93C5FD</Color>      <!-- css accent-ink：压在深底上的蓝色文字 -->
 
@@ -66,8 +65,6 @@
     <Color x:Key="SF.Color.Status.ErrorInk">#FFFF7B72</Color>    <!-- css danger-ink -->
     <Color x:Key="SF.Color.Status.SuccessBg">#1F22C55E</Color>   <!-- css success-bg，12% -->
     <Color x:Key="SF.Color.Status.ErrorBg">#1FEF4444</Color>     <!-- css danger-bg，12% -->
-    <Color x:Key="SF.Color.Status.Violet">#FF7C3AED</Color>      <!-- css violet -->
-    <Color x:Key="SF.Color.Status.VioletInk">#FFC678DD</Color>   <!-- css violet-ink -->
 
     <!-- ==================== 按钮（危险 / 断开） ==================== -->
     <!-- 危险按钮对齐 .btn.ghost.danger：平时是一颗普通的深色按钮、只有字是红的，
@@ -77,7 +74,6 @@
     <Color x:Key="SF.Color.Button.Danger.Fg">#FFFF7B72</Color>
     <Color x:Key="SF.Color.Button.Danger.Border">#FF33363B</Color>
     <Color x:Key="SF.Color.Button.Danger.Hover">#FF3B2222</Color>
-    <Color x:Key="SF.Color.Button.Danger.Pressed">#FF4A2828</Color>
     <Color x:Key="SF.Color.Button.Danger.HoverBorder">#FF7F1D1D</Color>
 
 
@@ -85,65 +81,18 @@
     <Color x:Key="SF.Color.Overlay">#99000000</Color>
 
     <!-- ==================== MES 监控 ==================== -->
-    <Color x:Key="SF.Color.Mes.LiveBg">#1F22C55E</Color>
-    <Color x:Key="SF.Color.Mes.LiveFg">#FF4ADE80</Color>
 
-    <Color x:Key="SF.Color.Mes.AlarmBg">#1FEF4444</Color>
-    <Color x:Key="SF.Color.Mes.AlarmBorder">#FF7F1D1D</Color>
-    <Color x:Key="SF.Color.Mes.AlarmFg">#FFFF7B72</Color>
 
-    <Color x:Key="SF.Color.Mes.WidthBarBg">#FF1A2332</Color>
-    <Color x:Key="SF.Color.Mes.WidthBarBorder">#FF1E3A5F</Color>
-    <Color x:Key="SF.Color.Mes.WidthTitle">#FF93C5FD</Color>
-    <Color x:Key="SF.Color.Mes.WidthIconBg">#FF1E40AF</Color>
-    <Color x:Key="SF.Color.Mes.WidthInputBg">#FF0F172A</Color>
-    <Color x:Key="SF.Color.Mes.WidthInputBorder">#FF334155</Color>
-    <Color x:Key="SF.Color.Mes.WidthMuted">#FF64748B</Color>
-    <Color x:Key="SF.Color.Mes.WidthValue">#FFE2E8F0</Color>
-    <Color x:Key="SF.Color.Mes.WidthAdjusting">#FFFBBF24</Color>
-    <Color x:Key="SF.Color.Mes.ModeOnBg">#FF1E40AF</Color>
-    <Color x:Key="SF.Color.Mes.ModeOnBorder">#FF3B82F6</Color>
-    <Color x:Key="SF.Color.Mes.ModeOffFg">#FF888888</Color>
-    <Color x:Key="SF.Color.Mes.TagDualBg">#FF1E3A5F</Color>
-    <Color x:Key="SF.Color.Mes.TagSingleBg">#FF334155</Color>
-    <Color x:Key="SF.Color.Mes.TagSingleFg">#FF94A3B8</Color>
 
     <!-- ==================== 变量配置表 ==================== -->
     <Color x:Key="SF.Color.Var.PanelBg">#FF1A1B1E</Color>
     <Color x:Key="SF.Color.Var.PanelBorder">#FF33363B</Color>
     <Color x:Key="SF.Color.Var.HeaderBg">#FF1A1B1E</Color>
-    <Color x:Key="SF.Color.Var.DeviceSelectedBg">#FF132433</Color>
-    <Color x:Key="SF.Color.Var.DeviceSelectedBorder">#FF3D8BFD</Color>
 
     <Color x:Key="SF.Color.Var.Addr">#FF93C5FD</Color>
-    <Color x:Key="SF.Color.Var.TypeBg">#FF1E3A5F</Color>
-    <Color x:Key="SF.Color.Var.TypeFg">#FF93C5FD</Color>
-    <Color x:Key="SF.Color.Var.TypeBoolBg">#FF14532D</Color>
-    <Color x:Key="SF.Color.Var.TypeBoolFg">#FF86EFAC</Color>
-    <Color x:Key="SF.Color.Var.TypeFloatBg">#FF422006</Color>
-    <Color x:Key="SF.Color.Var.TypeFloatFg">#FFFBBF24</Color>
-    <Color x:Key="SF.Color.Var.TypeStringBg">#FF3B1A5A</Color>
-    <Color x:Key="SF.Color.Var.TypeStringFg">#FFC4B5FD</Color>
-    <Color x:Key="SF.Color.Var.RwRBg">#FF1E3A5F</Color>
-    <Color x:Key="SF.Color.Var.RwRFg">#FF93C5FD</Color>
-    <Color x:Key="SF.Color.Var.RwWBg">#FF422006</Color>
-    <Color x:Key="SF.Color.Var.RwWFg">#FFFBBF24</Color>
-    <Color x:Key="SF.Color.Var.RwRwBg">#FF14532D</Color>
-    <Color x:Key="SF.Color.Var.RwRwFg">#FF86EFAC</Color>
-    <Color x:Key="SF.Color.Var.CatStatusBg">#FF1E3A5F</Color>
-    <Color x:Key="SF.Color.Var.CatStatusFg">#FF93C5FD</Color>
-    <Color x:Key="SF.Color.Var.CatDataBg">#FF2A313A</Color>
-    <Color x:Key="SF.Color.Var.CatDataFg">#FFB7C3D0</Color>
-    <Color x:Key="SF.Color.Var.CatWidthBg">#FF3B2A1A</Color>
-    <Color x:Key="SF.Color.Var.CatWidthFg">#FFFBBF24</Color>
-    <Color x:Key="SF.Color.Var.WriteBtnBg">#FF11486C</Color>
-    <Color x:Key="SF.Color.Var.WriteBtnBorder">#FF2A628A</Color>
-    <Color x:Key="SF.Color.Var.WriteBtnFg">#FFBFE6FF</Color>
-    <Color x:Key="SF.Color.Var.BoolOn">#FF4ADE80</Color>
     <Color x:Key="SF.Color.Var.RowHover">#FF28313B</Color>
     <Color x:Key="SF.Color.Var.HintBg">#FF1E2A38</Color>
     <Color x:Key="SF.Color.Var.HintBorder">#FF35506C</Color>
-    <Color x:Key="SF.Color.Var.HintText">#FF9AA9BA</Color>
 
     <!-- ================================================================== -->
     <!--                              Brush                                 -->
@@ -166,7 +115,6 @@
     <!-- 强调 / 状态 -->
     <SolidColorBrush x:Key="SF.Brush.Accent.Default" Color="{StaticResource SF.Color.Accent.Default}"/>
     <SolidColorBrush x:Key="SF.Brush.Accent.Hover" Color="{StaticResource SF.Color.Accent.Hover}"/>
-    <SolidColorBrush x:Key="SF.Brush.Accent.Pressed" Color="{StaticResource SF.Color.Accent.Pressed}"/>
 
     <SolidColorBrush x:Key="SF.Brush.Status.Success" Color="{StaticResource SF.Color.Status.Success}"/>
     <SolidColorBrush x:Key="SF.Brush.Status.Warning" Color="{StaticResource SF.Color.Status.Warning}"/>
@@ -177,84 +125,30 @@
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Fg" Color="{StaticResource SF.Color.Button.Danger.Fg}"/>
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Border" Color="{StaticResource SF.Color.Button.Danger.Border}"/>
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.Hover" Color="{StaticResource SF.Color.Button.Danger.Hover}"/>
-    <SolidColorBrush x:Key="SF.Brush.Button.Danger.Pressed" Color="{StaticResource SF.Color.Button.Danger.Pressed}"/>
 
     <SolidColorBrush x:Key="SF.Brush.Overlay" Color="{StaticResource SF.Color.Overlay}"/>
 
     <!-- MES -->
-    <SolidColorBrush x:Key="SF.Brush.Mes.LiveBg" Color="{StaticResource SF.Color.Mes.LiveBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.LiveFg" Color="{StaticResource SF.Color.Mes.LiveFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.AlarmBg" Color="{StaticResource SF.Color.Mes.AlarmBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.AlarmBorder" Color="{StaticResource SF.Color.Mes.AlarmBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.AlarmFg" Color="{StaticResource SF.Color.Mes.AlarmFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthBarBg" Color="{StaticResource SF.Color.Mes.WidthBarBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthBarBorder" Color="{StaticResource SF.Color.Mes.WidthBarBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthTitle" Color="{StaticResource SF.Color.Mes.WidthTitle}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthIconBg" Color="{StaticResource SF.Color.Mes.WidthIconBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthInputBg" Color="{StaticResource SF.Color.Mes.WidthInputBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthInputBorder" Color="{StaticResource SF.Color.Mes.WidthInputBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthMuted" Color="{StaticResource SF.Color.Mes.WidthMuted}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthValue" Color="{StaticResource SF.Color.Mes.WidthValue}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.WidthAdjusting" Color="{StaticResource SF.Color.Mes.WidthAdjusting}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.ModeOnBg" Color="{StaticResource SF.Color.Mes.ModeOnBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.ModeOnBorder" Color="{StaticResource SF.Color.Mes.ModeOnBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.ModeOffFg" Color="{StaticResource SF.Color.Mes.ModeOffFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.TagDualBg" Color="{StaticResource SF.Color.Mes.TagDualBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.TagSingleBg" Color="{StaticResource SF.Color.Mes.TagSingleBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Mes.TagSingleFg" Color="{StaticResource SF.Color.Mes.TagSingleFg}"/>
 
     <!-- 变量表 -->
     <SolidColorBrush x:Key="SF.Brush.Var.PanelBg" Color="{StaticResource SF.Color.Var.PanelBg}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.PanelBorder" Color="{StaticResource SF.Color.Var.PanelBorder}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.HeaderBg" Color="{StaticResource SF.Color.Var.HeaderBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.DeviceSelectedBg" Color="{StaticResource SF.Color.Var.DeviceSelectedBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.DeviceSelectedBorder" Color="{StaticResource SF.Color.Var.DeviceSelectedBorder}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Addr" Color="{StaticResource SF.Color.Var.Addr}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeBg" Color="{StaticResource SF.Color.Var.TypeBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeFg" Color="{StaticResource SF.Color.Var.TypeFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeBoolBg" Color="{StaticResource SF.Color.Var.TypeBoolBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeBoolFg" Color="{StaticResource SF.Color.Var.TypeBoolFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeFloatBg" Color="{StaticResource SF.Color.Var.TypeFloatBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeFloatFg" Color="{StaticResource SF.Color.Var.TypeFloatFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeStringBg" Color="{StaticResource SF.Color.Var.TypeStringBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.TypeStringFg" Color="{StaticResource SF.Color.Var.TypeStringFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwRBg" Color="{StaticResource SF.Color.Var.RwRBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwRFg" Color="{StaticResource SF.Color.Var.RwRFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwWBg" Color="{StaticResource SF.Color.Var.RwWBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwWFg" Color="{StaticResource SF.Color.Var.RwWFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwRwBg" Color="{StaticResource SF.Color.Var.RwRwBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.RwRwFg" Color="{StaticResource SF.Color.Var.RwRwFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatStatusBg" Color="{StaticResource SF.Color.Var.CatStatusBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatStatusFg" Color="{StaticResource SF.Color.Var.CatStatusFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatDataBg" Color="{StaticResource SF.Color.Var.CatDataBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatDataFg" Color="{StaticResource SF.Color.Var.CatDataFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatWidthBg" Color="{StaticResource SF.Color.Var.CatWidthBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.CatWidthFg" Color="{StaticResource SF.Color.Var.CatWidthFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.WriteBtnBg" Color="{StaticResource SF.Color.Var.WriteBtnBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.WriteBtnBorder" Color="{StaticResource SF.Color.Var.WriteBtnBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.WriteBtnFg" Color="{StaticResource SF.Color.Var.WriteBtnFg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.BoolOn" Color="{StaticResource SF.Color.Var.BoolOn}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.RowHover" Color="{StaticResource SF.Color.Var.RowHover}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.HintBg" Color="{StaticResource SF.Color.Var.HintBg}"/>
     <SolidColorBrush x:Key="SF.Brush.Var.HintBorder" Color="{StaticResource SF.Color.Var.HintBorder}"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.HintText" Color="{StaticResource SF.Color.Var.HintText}"/>
     <!-- 类型徽标：对齐 Web 的 .type.* —— 描边式，底色透明，边框是实体色、字是 ink 色。
          四类在深色底上彼此拉得开：蓝=整数、绿=布尔、橙=浮点、紫=文本，
          紫色刻意不与任何状态语义（成功/警告/危险）重合。 -->
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.Bool.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Bool.Fg" Color="#FF4ADE80"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Bool.Border" Color="#FF22C55E"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.Int16.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Int16.Fg" Color="#FF93C5FD"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Int16.Border" Color="#FF1D2732"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.Int32.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Int32.Fg" Color="#FF93C5FD"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.Float.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Float.Fg" Color="#FFE3B341"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Float.Border" Color="#FFF59E0B"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.Double.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.Double.Fg" Color="#FFE3B341"/>
-    <SolidColorBrush x:Key="SF.Brush.Var.Type.String.Bg" Color="#00000000"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.String.Fg" Color="#FFC678DD"/>
     <SolidColorBrush x:Key="SF.Brush.Var.Type.String.Border" Color="#FF7C3AED"/>
 
@@ -282,8 +176,6 @@
     <SolidColorBrush x:Key="SF.Brush.Status.ErrorInk" Color="{StaticResource SF.Color.Status.ErrorInk}"/>
     <SolidColorBrush x:Key="SF.Brush.Status.SuccessBg" Color="{StaticResource SF.Color.Status.SuccessBg}"/>
     <SolidColorBrush x:Key="SF.Brush.Status.ErrorBg" Color="{StaticResource SF.Color.Status.ErrorBg}"/>
-    <SolidColorBrush x:Key="SF.Brush.Status.Violet" Color="{StaticResource SF.Color.Status.Violet}"/>
-    <SolidColorBrush x:Key="SF.Brush.Status.VioletInk" Color="{StaticResource SF.Color.Status.VioletInk}"/>
     <SolidColorBrush x:Key="SF.Brush.Button.Danger.HoverBorder" Color="{StaticResource SF.Color.Button.Danger.HoverBorder}"/>
 
     <!-- 字体：与 Web 的 font / font-mono 同序。中文落到微软雅黑，

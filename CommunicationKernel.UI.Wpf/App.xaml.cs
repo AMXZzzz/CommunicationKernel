@@ -260,7 +260,8 @@ public partial class App : Application {
         services.AddSingleton<LocalVariableStore>(sp =>
             new LocalVariableStore(
                 sp.GetRequiredService<HostingClient>(),
-                sp.GetRequiredService<DeviceConfigStore>()));
+                sp.GetRequiredService<DeviceConfigStore>(),
+                log: sp.GetRequiredService<IAppLogger>()));
 
         // 同一单例再按接口取出：两份实例会各自抢同一个 variables.json，
         // 后写的一份把先写的整个盖掉
