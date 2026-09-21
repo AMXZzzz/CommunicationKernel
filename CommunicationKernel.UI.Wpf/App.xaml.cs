@@ -54,6 +54,16 @@ public partial class App : Application {
     /// <summary>.NET 泛型主机，持有 DI 容器和生命周期。</summary>
     private IHost _host;
 
+    /// <summary>
+    /// 本进程内的通讯引擎。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="_host"/> 是两个独立的宿主：那个装界面的服务，
+    /// 这个装 Kestrel + gRPC 端点。不合成一个，是为了让引擎起不来时
+    /// 界面仍能打开——合成一个的话，引擎启动失败会连带界面一起起不来。
+    /// </remarks>
+    private EmbeddedEngineHost _engine;
+
     // =========================================================================
     // 启动
     // =========================================================================
@@ -88,6 +98,18 @@ public partial class App : Application {
 
         // 2. 启动主机（初始化 Hosted Services）
         await _host.StartAsync().ConfigureAwait(true);
+
+        // 2.5 在本进程带起通讯引擎。
+        //
+        //     必须<b>早于</b>第 3 步：IDeviceService.Load() 会立刻发一次 QueryRoutes，
+        //     引擎还没监听的话那一次直接失败，界面上全部设备显示离线，
+        //     要等操作员手动点一次「刷新」才对账。
+        //
+        //     地址指向别的机器、或本机已有引擎在跑时，这里什么也不起，
+        //     界面照常连过去——详见 EmbeddedEngineHost.StartAsync。
+        _engine = await EmbeddedEngineHost.StartAsync(
+            WpfAppSettings.ReadAddress(_host.Services.GetRequiredService<IConfiguration>()),
+            _host.Services.GetRequiredService<IAppLogger>()).ConfigureAwait(true);
 
         // 3. 预加载设备列表：后台 QueryRoutes，完成后刷新 DevicePage。
         //
@@ -447,6 +469,20 @@ public partial class App : Application {
                 // 退出阶段的异常不应弹出崩溃对话框，静默吞掉
             }
         }
+
+        // 最后停引擎：界面那边的轮询与状态流都已经收口，这时再撤 gRPC 端点
+        // 才不会让它们在关闭途中撞上一个正在拆除的服务端。
+        //
+        // 不停的话 Kestrel 还占着端口，而「关掉再开一次」是现场排障的第一反应——
+        // 第二次会起不来，且提示是「端口被占用」，看不出占用者就是上一个自己。
+        if (_engine is not null) {
+            try {
+                await _engine.DisposeAsync().ConfigureAwait(false);
+            } catch {
+                // 同上，退出阶段静默
+            }
+        }
+
         // 交给 WPF 基类完成其余关闭流程
         base.OnExit(e);
     }

@@ -3,8 +3,13 @@
   <!-- ========================================================================
        文件: CommunicationKernel.UI.Wpf.csproj
        层级: UI 层 — WPF 桌面客户端
-       作用: 通过 gRPC 连接 Hosting.App，提供桌面端监控与配置界面。
-       依赖: Grpc.Net.Client + Google.Protobuf + Grpc.Tools（生成客户端 stub）
+       作用: 本进程带上 Hosting.App（引擎 + gRPC），界面经 Hosting.Sdk 连回环。
+             不必再单独启动 Hosting.App.exe。
+       依赖: Hosting.Sdk（gRPC 客户端）+ Hosting.App（引擎）+ 五个插件 DLL
+
+       与 WebMaster 的关系：
+         两者都内嵌宿主，而宿主互斥量（HostingComposition.InstanceMutexName）
+         是全机唯一的。先起的那个做宿主，后起的连上去——见 EmbeddedEngineHost。
        ======================================================================== -->
 
   <PropertyGroup>
@@ -21,6 +26,22 @@
     <!-- 继承 Directory.Build.props 的 TreatWarningsAsErrors=true -->
     <AssemblyName>CommunicationKernel.UI.Wpf</AssemblyName>
     <RootNamespace>CommunicationKernel.UI.Wpf</RootNamespace>
+
+    <!--
+      允许自包含发布引用 Hosting.App。
+
+      Hosting.App 走 Microsoft.NET.Sdk.Web，OutputType 默认是 Exe（它要能在树莓派
+      上独立跑）。而本项目以 SelfContained=true 发布时，SDK 会报 NETSDK1150
+      拦下「自包含应用引用非自包含可执行文件」——VS 里表现为一句无关的
+      "未能找到元数据文件 ...\obj\Release\...\ref\...dll"，因为编译在生成 ref
+      程序集之前就被拦停了，很难联想到真正的原因。
+
+      这条校验防的是「把被引用的 exe 也当 exe 分发」：那个 apphost 是框架依赖的，
+      混进自包含产物里跑不起来。本项目不属于这种情况——我们只用 Hosting.App 的
+      程序集（引擎 + gRPC 端点），入口点是 WPF 自己的 App，
+      Hosting.App 的 Main 从不执行。
+    -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,11 +61,178 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 内嵌 Kestrel + gRPC 服务端，但不走 Web SDK（那会让 VS 配出控制台）。 -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 共享 gRPC 客户端。
          proto 代码生成、通道管理、DTO 全部在该库内完成，
          本项目不再自行引用 Grpc.Tools 生成一份 stub——
          两份生成代码会产生同名类型，且与 Blazor 端各自漂移。 -->
     <ProjectReference Include="..\CommunicationKernel.Hosting.Sdk\CommunicationKernel.Hosting.Sdk.csproj" />
+
+    <!-- 本进程带上 Hosting.App（引擎 + gRPC 端点）。界面只经 Hosting.Sdk 访问，
+         不直接碰引擎类型——分层约束不因为同进程而松掉。 -->
+    <ProjectReference Include="..\CommunicationKernel.Hosting.App\CommunicationKernel.Hosting.App.csproj">
+      <ExcludeAssets>contentfiles;build;analyzers</ExcludeAssets>
+    </ProjectReference>
   </ItemGroup>
+
+  <!-- ==========================================================================
+       插件部署
+       ==========================================================================
+       宿主在运行时从 $(OutDir)plugins 扫描 *.dll 发现协议与传输插件。
+       此处只建立「构建顺序」依赖，不产生编译期引用——
+       ReferenceOutputAssembly=false 保证界面代码无法直接使用插件类型，
+       从而守住「UI 层不持有任何具体协议知识」这条架构约束。
+
+       与 Hosting.App / WebMaster 里那两份是同一套规则，三处必须一致：
+       任何一处漏掉，对应的产物就会「服务在跑、一个协议都没有」，且不报错。
+       ========================================================================== -->
+  <ItemGroup>
+    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Modbus\CommunicationKernel.Plugins.Protocol.Modbus.csproj" />
+    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Panasonic\CommunicationKernel.Plugins.Protocol.Panasonic.csproj" />
+    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Siemens.S7\CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" />
+    <PluginProject Include="..\CommunicationKernel.Plugins.Transport.Tcp\CommunicationKernel.Plugins.Transport.Tcp.csproj" />
+    <PluginProject Include="..\CommunicationKernel.Plugins.Transport.SerialPort\CommunicationKernel.Plugins.Transport.SerialPort.csproj" />
+
+    <!--
+      GlobalPropertiesToRemove：插件是类库，不带 RuntimeIdentifier。
+      本项目以 -r win-x64 发布时，若把 RID 传播给插件工程，
+      MSBuild 会去 bin/Release/net8.0/win-x64/ 找它们的输出——
+      那个目录根本不存在，发布直接失败。
+    -->
+    <ProjectReference Include="@(PluginProject)"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun" />
+  </ItemGroup>
+
+  <!--
+    将插件程序集复制到 plugins 目录。
+
+    关键约束：绝不复制 CommunicationKernel.* 共享契约程序集。
+    PluginLoadContext 用 AssemblyDependencyResolver 优先在插件目录内解析依赖；
+    若共享契约（如 Core.Protocol.dll）也出现在 plugins 下，插件会加载到自己
+    那一份，其 IProtocolDriverFactory 与宿主的将是两个不同类型，
+    IsAssignableFrom 判定失败 → 所有插件工厂静默注册不上，且不抛任何异常。
+  -->
+  <Target Name="CopyPluginsToOutput" AfterTargets="Build">
+    <MSBuild Projects="@(PluginProject)"
+             Targets="GetTargetPath"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun">
+      <Output TaskParameter="TargetOutputs" ItemName="_PluginAssembly" />
+    </MSBuild>
+
+    <Copy SourceFiles="@(_PluginAssembly)"
+          DestinationFolder="$(OutDir)plugins"
+          SkipUnchangedFiles="true" />
+
+    <Message Importance="high"
+             Text="已部署 @(_PluginAssembly->Count()) 个插件到 $(OutDir)plugins" />
+  </Target>
+
+  <!--
+    复制插件的第三方私有依赖（如串口插件的 System.IO.Ports）。
+    用目标批处理（Outputs 元数据）令每批只含一个插件目录，
+    这样 ItemGroup 的 Include 通配符才能在执行期正确展开——
+    Copy 任务本身不做通配符匹配。
+  -->
+  <Target Name="CopyPluginThirdPartyDeps"
+          AfterTargets="CopyPluginsToOutput"
+          Outputs="%(_PluginAssembly.Identity)">
+    <ItemGroup>
+      <_PluginDep Remove="@(_PluginDep)" />
+      <_PluginRuntimeAsset Remove="@(_PluginRuntimeAsset)" />
+      <_PluginDepsJson Remove="@(_PluginDepsJson)" />
+
+      <!-- 排除清单精确到「宿主也加载的四个共享契约」，理由见上方注释 -->
+      <_PluginDep Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)*.dll"
+                  Exclude="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Abstractions.dll;
+                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Protocol.dll;
+                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Transport.dll;
+                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Plugin.Context.dll" />
+
+      <!-- deps.json：AssemblyDependencyResolver 据此选择 RID 专属实现，
+           缺失则只能加载到会抛 PlatformNotSupportedException 的外观程序集 -->
+      <_PluginDepsJson Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)%(_PluginAssembly.Filename).deps.json" />
+
+      <!-- RID 专属运行时资产（如 runtimes\win\lib\net8.0\System.IO.Ports.dll），
+           必须保持目录结构，解析器按 RID 路径查找 -->
+      <_PluginRuntimeAsset Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)runtimes\**\*.*" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(_PluginDep)"
+          DestinationFolder="$(OutDir)plugins"
+          SkipUnchangedFiles="true" />
+
+    <Copy SourceFiles="@(_PluginDepsJson)"
+          DestinationFolder="$(OutDir)plugins"
+          SkipUnchangedFiles="true"
+          Condition="Exists('%(_PluginDepsJson.FullPath)')" />
+
+    <Copy SourceFiles="@(_PluginRuntimeAsset)"
+          DestinationFiles="@(_PluginRuntimeAsset->'$(OutDir)plugins\runtimes\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <!--
+    把 plugins 目录一并带进发布产物。
+
+    上面两个目标挂在 Build 上，拷贝目的地是 $(OutDir)；而 dotnet publish
+    的输出目录是 $(PublishDir)，两者不同——不补这一步，发布产物里没有任何插件，
+    宿主启动后加载到 0 个协议，且不报错（插件加载失败是静默的）。
+  -->
+  <Target Name="CopyPluginsToPublishDir" AfterTargets="Publish">
+    <ItemGroup>
+      <_DeployedPluginFile Include="$(OutDir)plugins\**\*.*" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(_DeployedPluginFile)"
+          DestinationFiles="@(_DeployedPluginFile->'$(PublishDir)plugins\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <Message Importance="high"
+             Text="已将 @(_DeployedPluginFile->Count()) 个插件文件复制到发布目录 $(PublishDir)plugins" />
+  </Target>
+
+  <!--
+    发布时剔除 Hosting.App 带过来的 appsettings.json。
+
+    Hosting.App 是本项目的 ProjectReference，它自己那份 appsettings.json 会随引用
+    复制过来，把本项目的同名文件覆盖掉——那份里写的是 Hosting.App 独立运行时的
+    Kestrel 端点，而本进程的端口由 EmbeddedEngineHost 自己定；更要紧的是
+    本项目那份里的 Hosting.App:Address 会因此消失，界面回落到硬编码地址。
+  -->
+  <Target Name="DropHostAppSettings" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish
+          Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.RelativePath)' == 'appsettings.json'
+                     And $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('Hosting.App'))" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    发布时剔除 Hosting.App 的 apphost 及其配套文件。
+
+    本项目自包含发布时，Hosting.App.dll 已经打进产物，但 SDK 仍会把被引用项目的
+    apphost（Hosting.App.exe）连同 runtimeconfig.json / deps.json 一起带出来：
+      · 那个 exe 是「框架依赖」的，而自包含产物的前提正是目标机器没装 .NET，
+        双击它只会弹一句缺运行时；
+      · 它和本程序抢同一个宿主互斥量与端口，现场很容易误点。
+    独立部署 Hosting.App（树莓派/无界面场景）走它自己的发布配置，不受这里影响。
+  -->
+  <Target Name="DropHostAppHost" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish
+          Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.RelativePath)' == 'CommunicationKernel.Hosting.App.exe'
+                     Or '%(ResolvedFileToPublish.RelativePath)' == 'CommunicationKernel.Hosting.App.runtimeconfig.json'
+                     Or '%(ResolvedFileToPublish.RelativePath)' == 'CommunicationKernel.Hosting.App.deps.json'" />
+    </ItemGroup>
+  </Target>
 
 </Project>
