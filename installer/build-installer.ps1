@@ -4,8 +4,14 @@
 #
 # 用法（在仓库根目录）:
 #     powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+#     powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
+#     powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App All
 #
 # 可选参数:
+#     -App Web|Wpf|All  打哪个的包（默认 Web，与以往行为一致）
+#                         Web  CommunicationKernel-Setup-<版本>.exe          （CommunicationKernel.iss）
+#                         Wpf  CommunicationKernel-Desktop-Setup-<版本>.exe  （CommunicationKernel.Wpf.iss）
+#                         All  两个都打，用<b>同一个</b>版本号
 #     -SkipPublish      跳过 dotnet publish，直接用现有发布产物打包
 #     -Version 1.2.0    钉一个纯数字版本号（默认用打包时刻，形如 V20260919_113528）
 #
@@ -14,6 +20,9 @@
 
 [CmdletBinding()]
 param(
+    [ValidateSet('Web', 'Wpf', 'All')]
+    [string] $App = 'Web',
+
     [switch] $SkipPublish,
     [string] $Version,
 
@@ -22,7 +31,7 @@ param(
     # 默认 true，且刻意在命令行显式传给 dotnet publish，不依赖 .pubxml 里的值——
     # 那个文件由 Visual Studio 的发布界面维护，勾一下就会被改写，
     # 而改成 false 之后打出的包在没装 .NET 8 的机器上直接起不来，
-    # 且安装过程一切正常，只有双击图标时"什么都不发生"（本程序是 WinExe，无控制台）。
+    # 且安装过程一切正常，只有双击图标时"什么都不发生"（两个程序都是 WinExe，无控制台）。
     # 现场工控机常年不联网、也未必有管理员，让安装包自带运行时最省事。
     [bool] $SelfContained = $true
 )
@@ -30,11 +39,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # 脚本在 installer\ 下，仓库根目录是它的上一级
-$Root      = Split-Path -Parent $PSScriptRoot
-$Project   = Join-Path $Root 'CommunicationKernel.UI.WebMaster'
-$PublishIn = Join-Path $Project 'bin\Release\net8.0-windows\publish\win-x64'
-$IssFile   = Join-Path $PSScriptRoot 'CommunicationKernel.iss'
-$OutDir    = Join-Path $PSScriptRoot 'output'
+$Root   = Split-Path -Parent $PSScriptRoot
+$OutDir = Join-Path $PSScriptRoot 'output'
 
 # --- 版本号 -----------------------------------------------------------------
 # 默认用<b>打包时刻</b>，精确到秒。每打一次就是一个新版本，
@@ -56,7 +62,7 @@ $OutDir    = Join-Path $PSScriptRoot 'output'
 #     写成 0919 也会被读成 919，不如一开始就一致。
 #
 # 两种写法都从<b>同一次</b> Get-Date 切出来——分两次取时间，赶上秒进位时
-# 两边会差一秒，对不上。
+# 两边会差一秒，对不上。-App All 时两个包也共用这一次取的时间。
 #
 # Directory.Build.props 里的 <Version> 从此只管本机开发构建（VS 里 F5）。
 if ($Version) {
@@ -102,83 +108,180 @@ if (-not $Iscc) {
 }
 Write-Host "Inno Setup: $Iscc" -ForegroundColor Cyan
 
-# --- 发布 -------------------------------------------------------------------
-if (-not $SkipPublish) {
-    Write-Host "`n[1/2] 发布自包含产物（首次约 1 分钟）…" -ForegroundColor Yellow
+$scArg = if ($SelfContained) { 'true' } else { 'false' }
 
-    # 先清掉上一次的产物：publish 不会删除已不再需要的文件，
-    # 改过名或删掉的文件会一直留在目录里，被安装包原样打进去。
-    if (Test-Path $PublishIn) { Remove-Item $PublishIn -Recurse -Force }
-
-    $scArg = if ($SelfContained) { 'true' } else { 'false' }
-    Write-Host "  自包含: $scArg" -ForegroundColor DarkGray
-
-    # 版本号必须显式传进去。此前这里不传，程序集版本一律是 props 里的 1.0.0——
-    # 用 -Version 打出来的包，安装包是新号，装进去的程序却还报 1.0.0。
-    # 全局属性会传到所有被引用的项目，内嵌的 Hosting.App 因此是同一个号。
-    #
-    #   Version               纯数字那一种，程序集版本与文件版本都从它来
-    #   InformationalVersion  给人看的那一种；程序状态栏显示的就是它
-    #   IncludeSourceRevision… 关掉。.NET 8 默认把四十位 git 提交号拼在
-    #                         InformationalVersion 后面，文件属性里的「产品版本」
-    #                         就成了 V20260919_113528+384d431… 一长串
-    & dotnet publish $Project -c Release -p:PublishProfile=FolderProfile -p:SelfContained=$scArg `
-        "-p:Version=$NumVersion" "-p:InformationalVersion=$Version" `
-        -p:IncludeSourceRevisionInInformationalVersion=false
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败（退出码 $LASTEXITCODE）" }
-} else {
-    Write-Host "`n[1/2] 已跳过发布（-SkipPublish）" -ForegroundColor DarkGray
-}
-
-# 打包前确认关键文件都在。缺了照样能编译出安装包，
-# 但装到客户机上才会发现界面没样式或一个协议都加载不出来。
-$MustExist = @(
-    (Join-Path $PublishIn 'CommunicationKernel.UI.WebMaster.exe'),
-    (Join-Path $PublishIn 'appsettings.json'),
-    (Join-Path $PublishIn 'wwwroot'),
-    (Join-Path $PublishIn 'plugins')
+# 版本号必须显式传给 publish。此前这里不传，程序集版本一律是 props 里的 1.0.0——
+# 用 -Version 打出来的包，安装包是新号，装进去的程序却还报 1.0.0。
+# 全局属性会传到所有被引用的项目，内嵌的 Hosting.App 因此是同一个号。
+#
+#   Version               纯数字那一种，程序集版本与文件版本都从它来
+#   InformationalVersion  给人看的那一种；程序状态栏显示的就是它
+#   IncludeSourceRevision… 关掉。.NET 8 默认把四十位 git 提交号拼在
+#                         InformationalVersion 后面，文件属性里的「产品版本」
+#                         就成了 V20260919_113528+384d431… 一长串
+$VersionArgs = @(
+    "-p:Version=$NumVersion",
+    "-p:InformationalVersion=$Version",
+    '-p:IncludeSourceRevisionInInformationalVersion=false'
 )
-foreach ($p in $MustExist) {
-    if (-not (Test-Path $p)) { throw "发布产物缺少: $p" }
+
+# =============================================================================
+# 发布前后的检查，每个程序各一份
+# =============================================================================
+
+<#
+.SYNOPSIS
+  插件目录里的 DLL 数是否够。
+.DESCRIPTION
+  插件缺失时程序不报错，只是一个协议都用不了——必须在打包前拦住。
+  5 = 3 个协议 + 2 个传输；第三方依赖（System.IO.Ports 等）另算，只会更多。
+#>
+function Assert-Plugins([string] $PublishIn) {
+    $n = @(Get-ChildItem (Join-Path $PublishIn 'plugins') -Filter 'CommunicationKernel.Plugins.*.dll').Count
+    if ($n -lt 5) {
+        throw "plugins 目录只有 $n 个插件 DLL，应为 5 个（3 协议 + 2 传输）。插件缺失时程序不报错，只是一个协议都用不了。"
+    }
+    return $n
 }
 
-$PluginCount = @(Get-ChildItem (Join-Path $PublishIn 'plugins') -Filter '*.dll').Count
-if ($PluginCount -lt 5) {
-    throw "plugins 目录只有 $PluginCount 个 DLL，应为 5 个（3 协议 + 2 传输）。插件缺失时程序不报错，只是一个协议都用不了。"
-}
+<#
+.SYNOPSIS
+  发布 WebMaster（单文件）并检查产物。
+#>
+function Publish-Web {
+    $project   = Join-Path $Root 'CommunicationKernel.UI.WebMaster'
+    $publishIn = Join-Path $project 'bin\Release\net8.0-windows\publish\win-x64'
 
-# 自包含产物的主 exe 必然上百 MB（.NET 运行时都在里面）。
-# 只有几 MB 说明 SelfContained 实际没生效——多半是 .pubxml 里的值压过了命令行，
-# 或改了发布配置。这一步必须拦住：漏过去的话安装包能正常打出来、能正常装完，
-# 只有在没装 .NET 的目标机器上双击时"什么都不发生"，排查代价极高。
-$ExePath = Join-Path $PublishIn 'CommunicationKernel.UI.WebMaster.exe'
-$ExeMB   = [math]::Round((Get-Item $ExePath).Length / 1MB, 1)
+    if (-not $SkipPublish) {
+        Write-Host "`n[Web] 发布自包含单文件产物（首次约 1 分钟）…" -ForegroundColor Yellow
 
-if ($SelfContained -and $ExeMB -lt 50) {
-    throw @"
-自包含发布未生效：主 exe 只有 $ExeMB MB（自包含应为 150 MB 以上）。
+        # 先清掉上一次的产物：publish 不会删除已不再需要的文件，
+        # 改过名或删掉的文件会一直留在目录里，被安装包原样打进去。
+        if (Test-Path $publishIn) { Remove-Item $publishIn -Recurse -Force }
 
-请检查 $Project\Properties\PublishProfiles\FolderProfile.pubxml
+        & dotnet publish $project -c Release -p:PublishProfile=FolderProfile -p:SelfContained=$scArg @VersionArgs
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish（Web）失败（退出码 $LASTEXITCODE）" }
+    }
+
+    # 打包前确认关键文件都在。缺了照样能编译出安装包，
+    # 但装到客户机上才会发现界面没样式或一个协议都加载不出来。
+    foreach ($p in @('CommunicationKernel.UI.WebMaster.exe', 'appsettings.json', 'wwwroot', 'plugins')) {
+        if (-not (Test-Path (Join-Path $publishIn $p))) { throw "Web 发布产物缺少: $p" }
+    }
+    $plugins = Assert-Plugins $publishIn
+
+    # 自包含单文件产物的主 exe 必然上百 MB（.NET 运行时都在里面）。
+    # 只有几 MB 说明 SelfContained 实际没生效——多半是 .pubxml 里的值压过了命令行。
+    # 漏过去的话安装包能正常打出来、能正常装完，只有在没装 .NET 的目标机器上
+    # 双击时"什么都不发生"，排查代价极高。
+    $exeMB = [math]::Round((Get-Item (Join-Path $publishIn 'CommunicationKernel.UI.WebMaster.exe')).Length / 1MB, 1)
+    if ($SelfContained -and $exeMB -lt 50) {
+        throw @"
+Web 自包含发布未生效：主 exe 只有 $exeMB MB（自包含应为 150 MB 以上）。
+
+请检查 $project\Properties\PublishProfiles\FolderProfile.pubxml
 里的 <SelfContained>。Visual Studio 的发布界面会改写该文件。
 "@
+    }
+    if (-not $SelfContained -and $exeMB -gt 50) {
+        throw "指定了 -SelfContained `$false，但 Web 主 exe 有 $exeMB MB，看起来仍是自包含产物。"
+    }
+
+    Write-Host "[Web] 产物校验通过：插件 $plugins 个，主 exe $exeMB MB" -ForegroundColor Green
 }
-if (-not $SelfContained -and $ExeMB -gt 50) {
-    throw "指定了 -SelfContained `$false，但主 exe 有 $ExeMB MB，看起来仍是自包含产物。"
+
+<#
+.SYNOPSIS
+  发布 WPF 桌面版（文件夹式）并检查产物。
+.DESCRIPTION
+  不做单文件：WPF + 内嵌 ASP.NET Core 做单文件要处理原生库自解压，
+  而插件要从 exe 旁的 plugins 目录加载——文件夹式部署最稳。
+  发布参数全部在命令行给出，本项目没有 .pubxml，不会被 VS 的发布界面改写。
+#>
+function Publish-Wpf {
+    $project   = Join-Path $Root 'CommunicationKernel.UI.Wpf'
+    $publishIn = Join-Path $project 'bin\Release\net8.0-windows\publish\win-x64'
+
+    if (-not $SkipPublish) {
+        Write-Host "`n[Wpf] 发布自包含文件夹产物（首次约 1 分钟）…" -ForegroundColor Yellow
+        if (Test-Path $publishIn) { Remove-Item $publishIn -Recurse -Force }
+
+        # 输出目录用 -o 而不是 -p:PublishDir=…\：以反斜杠结尾的参数传给原生程序时，
+        # 路径里一旦有空格被加上引号，结尾的 \" 会被当成转义的引号，整条参数就错位了
+        & dotnet publish $project -c Release -r win-x64 -p:SelfContained=$scArg -p:PublishSingleFile=false `
+            -o $publishIn @VersionArgs
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish（Wpf）失败（退出码 $LASTEXITCODE）" }
+    }
+
+    foreach ($p in @('CommunicationKernel.UI.Wpf.exe', 'appsettings.json', 'plugins',
+                     'CommunicationKernel.Hosting.App.dll')) {
+        if (-not (Test-Path (Join-Path $publishIn $p))) { throw "Wpf 发布产物缺少: $p" }
+    }
+    $plugins = Assert-Plugins $publishIn
+
+    # 带出来的 appsettings.json 必须是本项目那份。此前它被随项目引用带来的
+    # Hosting.App 那份顶替，里面的 Kestrel 端点让内嵌引擎双击启动时自己跟自己抢端口
+    if (Select-String -Path (Join-Path $publishIn 'appsettings.json') -Pattern '"Kestrel"' -Quiet) {
+        throw "Wpf 发布产物里的 appsettings.json 是 Hosting.App 那份（含 Kestrel 端点），应为 UI.Wpf 自己的。检查 csproj 里 appsettings.json 的 None 项。"
+    }
+
+    # 被引用项目的 apphost 不能混进来：它是框架依赖的，还会和本程序抢宿主互斥量
+    if (Test-Path (Join-Path $publishIn 'CommunicationKernel.Hosting.App.exe')) {
+        throw "Wpf 发布产物里混进了 CommunicationKernel.Hosting.App.exe，检查 csproj 的 DropHostAppHost 目标。"
+    }
+
+    # 文件夹式发布的主 exe 只是个几百 KB 的启动器，不能像 Web 那样看大小判断自包含。
+    # 改看运行时本体：自包含产物里一定有 coreclr.dll 与 WPF 的 PresentationFramework.dll
+    $runtimeFiles = @('coreclr.dll', 'hostfxr.dll', 'PresentationFramework.dll', 'Microsoft.AspNetCore.Server.Kestrel.Core.dll')
+    $missing = $runtimeFiles | Where-Object { -not (Test-Path (Join-Path $publishIn $_)) }
+    if ($SelfContained -and $missing) {
+        throw "Wpf 自包含发布未生效：产物里缺少运行时文件 $($missing -join ', ')。"
+    }
+    if (-not $SelfContained -and (Test-Path (Join-Path $publishIn 'coreclr.dll'))) {
+        throw "指定了 -SelfContained `$false，但 Wpf 产物里有 coreclr.dll，看起来仍是自包含产物。"
+    }
+
+    $sizeMB = [math]::Round(((Get-ChildItem $publishIn -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 0)
+    Write-Host "[Wpf] 产物校验通过：插件 $plugins 个，目录共 $sizeMB MB" -ForegroundColor Green
 }
+
+<#
+.SYNOPSIS
+  用 Inno Setup 编译一个安装包，并确认产物确实生成了。
+#>
+function Build-Setup([string] $IssName, [string] $SetupPrefix, [string] $Label) {
+    Write-Host "`n[$Label] 生成安装包（LZMA2 压缩，约 1-2 分钟）…" -ForegroundColor Yellow
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+    # 编译输出直接给控制台（Out-Host）：不然会混进本函数的返回值里
+    & $Iscc "/DAppVersion=$Version" "/DAppVersionNum=$NumVersion" (Join-Path $PSScriptRoot $IssName) | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译 $IssName 失败（退出码 $LASTEXITCODE）" }
+
+    $setup = Join-Path $OutDir "$SetupPrefix-Setup-$Version.exe"
+    if (-not (Test-Path $setup)) { throw "未生成预期的安装包: $setup" }
+
+    $mb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+    Write-Host "[$Label] 完成: $setup ($mb MB)" -ForegroundColor Green
+    return $setup
+}
+
+# =============================================================================
+# 执行
+# =============================================================================
 
 $Mode = if ($SelfContained) { '自包含（目标机无需安装 .NET）' }
         else { '框架依赖（目标机需 .NET 8 桌面运行时 + ASP.NET Core 运行时）' }
-Write-Host "发布产物校验通过：插件 $PluginCount 个，主 exe $ExeMB MB，$Mode" -ForegroundColor Green
+Write-Host "打包: $App，$Mode" -ForegroundColor Cyan
+if ($SkipPublish) { Write-Host "已跳过发布（-SkipPublish），直接用现有产物" -ForegroundColor DarkGray }
 
-# --- 打包 -------------------------------------------------------------------
-Write-Host "`n[2/2] 生成安装包（LZMA2 压缩 180 MB，约 1-2 分钟）…" -ForegroundColor Yellow
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+# 先把要打的都发布并校验完，再统一编译安装包：
+# 任何一个产物有问题都在最前面失败，不会出现「Web 包打好了、Wpf 发布才报错」的半成品
+if ($App -in 'Web', 'All') { Publish-Web }
+if ($App -in 'Wpf', 'All') { Publish-Wpf }
 
-& $Iscc "/DAppVersion=$Version" "/DAppVersionNum=$NumVersion" $IssFile
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败（退出码 $LASTEXITCODE）" }
+$made = @()
+if ($App -in 'Web', 'All') { $made += Build-Setup 'CommunicationKernel.iss'     'CommunicationKernel'         'Web' }
+if ($App -in 'Wpf', 'All') { $made += Build-Setup 'CommunicationKernel.Wpf.iss' 'CommunicationKernel-Desktop' 'Wpf' }
 
-$Setup = Join-Path $OutDir "CommunicationKernel-Setup-$Version.exe"
-if (-not (Test-Path $Setup)) { throw "未生成预期的安装包: $Setup" }
-
-$SizeMB = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
-Write-Host "`n完成: $Setup ($SizeMB MB)" -ForegroundColor Green
+Write-Host "`n全部完成：" -ForegroundColor Green
+$made | ForEach-Object { Write-Host "  $_" -ForegroundColor Green }

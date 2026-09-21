@@ -29,6 +29,7 @@ using CommunicationKernel.UI.Wpf.Core.Logging;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -167,15 +168,32 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// WebMaster 绑全网卡是因为它本来就是给别的机器用的服务端，
         /// 而本程序是操作员桌面端，引擎只服务于本进程。绑全网卡等于把一个
         /// 能改产线设定值的接口挂到车间网上，而界面上没有任何地方提示这件事。
+        /// <para>
+        /// <b>监听地址只由这里的代码决定，不读任何配置文件。</b>此前 exe 旁放着的是
+        /// Hosting.App 那份 appsettings.json，里面有 <c>Kestrel:Endpoints</c> 指向 5000；
+        /// 双击启动时工作目录就是 exe 目录，宿主读到了它，于是配置绑一次 5000、
+        /// 代码 <c>ListenLocalhost</c> 再绑一次——自己跟自己抢端口，引擎起不来，
+        /// 界面一直「引擎未连接」。用脚本或从别的目录启动时读不到那份文件，一切正常，
+        /// 所以开发时从没撞上。
+        /// </para>
+        /// <para>
+        /// 内容根也钉在 exe 目录：默认取的是工作目录，开机自启（注册表 Run）时那是 System32。
+        /// </para>
+        /// <para>
+        /// 环境变量 ASPNETCORE_URLS 不必另行处理：代码里显式 Listen 时 Kestrel 忽略 urls，
+        /// 只记一条 Overriding 警告。
+        /// </para>
         /// </remarks>
         private static WebApplication Build(int port) {
-            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions {
+                ContentRootPath = AppContext.BaseDirectory,
+            });
 
-            // ASPNETCORE_URLS 会压掉下面的显式绑定
-            Environment.SetEnvironmentVariable("ASPNETCORE_URLS", null);
-
-            builder.WebHost.ConfigureKestrel(options =>
-                options.ListenLocalhost(port, HostingComposition.ListenGrpc));
+            builder.WebHost.ConfigureKestrel(options => {
+                // 换成一份空配置：丢掉默认挂上的 Kestrel 配置段，见上方说明
+                options.Configure(new ConfigurationBuilder().Build());
+                options.ListenLocalhost(port, HostingComposition.ListenGrpc);
+            });
 
             HostingComposition.AddServices(builder.Services, builder.Configuration);
 

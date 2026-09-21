@@ -42,6 +42,10 @@
       Hosting.App 的 Main 从不执行。
     -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+
+    <!-- 程序图标：exe 文件、任务栏、Alt+Tab 都用它。与 Web 版同一个图标——是同一个产品。
+         不设的话任务栏上是 Windows 默认的空白窗口图标，现场在一排程序里找不到它。 -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -55,9 +59,15 @@
 
   <ItemGroup>
     <!-- 出厂默认配置，跟 exe 一起走。操作员保存的地址在 exe 旁 config/。
-         用 Update 而不是 Include：SDK 已默认把 appsettings.json 收成 Content，
-         再 Include 一次会 NETSDK1022（重复 Content 项）。 -->
-    <Content Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+
+         必须是 None 而不是 Content：本项目是 Microsoft.NET.Sdk（不是 Web SDK），
+         json 文件默认归入 None 项。此前这里写的是 Content Update——更新一个不存在的项，
+         什么也没发生，本文件从来没被复制到输出目录；输出目录里那份 appsettings.json
+         其实是随项目引用带过来的 Hosting.App 的（里面有 Kestrel 端点配置），
+         内嵌引擎双击启动时读到它，自己跟自己抢 5000 端口，见 EmbeddedEngineHost.Build。
+
+         本项目自己有了同名项之后，SDK 会按 TargetPath 去重，被引用项目那份不再复制。 -->
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
