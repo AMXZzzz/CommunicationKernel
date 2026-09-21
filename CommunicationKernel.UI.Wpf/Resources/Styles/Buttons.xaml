@@ -1,214 +1,238 @@
-﻿<!--
+<!--
     文件: Resources/Styles/Buttons.xaml
     层级: UI 层 — WPF 主题
     作用: 通用按钮样式。颜色只引用 SF.Brush.*，禁止字面量。
+
+    与 Web 端的关系：
+      尺寸与配色逐项对齐 base.css 的 .btn 一族：
+        .btn            高 32、左右内边距 16、圆角 6、13px、字重 500
+        .btn.primary    → SF.Style.PrimaryButton
+        .btn.ghost      → SF.Style.DarkButton
+        .btn.ghost.danger → SF.Style.DangerButton
+        .btn-sm         → SF.Style.SmallButton（高 28、圆角 4、12px）
+        .page-mes .btn.ok / .stop / .reset → SF.Style.GoButton / StopButton / ResetButton
+
+    只有一份模板（SF.Template.Button），各变体通过 ButtonAssist 附加属性
+    把悬停色、点亮色给进去。此前四个变体各抄一整份模板，只为了改悬停那一个颜色，
+    结果圆角、内边距、禁用规则各不相同。
+
+    不设 MinWidth：此前默认 MinWidth=80，而 WPF 里 MinWidth 压过 Width——
+    页面上写了 Width="28" 的「↑」按钮实际渲染成 80 宽，排版怎么调都对不齐。
 -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:tools="clr-namespace:CommunicationKernel.UI.Wpf.Views.Tools">
 
-    <!--
-      通用按钮样式
-      尺寸：SF.ControlsSize.* / SF.Size.Button.*
-      颜色：SF.Brush.*（禁止字面量）
-    -->
+    <!-- ==================== 唯一的按钮模板 ==================== -->
+    <ControlTemplate x:Key="SF.Template.Button" TargetType="Button">
+        <Border x:Name="Root"
+                Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{Binding Path=(tools:ButtonAssist.CornerRadius), RelativeSource={RelativeSource TemplatedParent}}"
+                Padding="{TemplateBinding Padding}"
+                SnapsToDevicePixels="True">
+            <ContentPresenter x:Name="Content"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              RecognizesAccessKey="True"/>
+        </Border>
+        <ControlTemplate.Triggers>
+            <!-- 点亮：保持中的那一个用实底（见 ButtonAssist.IsLit） -->
+            <Trigger Property="tools:ButtonAssist.IsLit" Value="True">
+                <Setter TargetName="Root" Property="Background"
+                        Value="{Binding Path=(tools:ButtonAssist.LitBackground), RelativeSource={RelativeSource TemplatedParent}}"/>
+                <Setter TargetName="Root" Property="BorderBrush"
+                        Value="{Binding Path=(tools:ButtonAssist.LitBorderBrush), RelativeSource={RelativeSource TemplatedParent}}"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Root" Property="Background"
+                        Value="{Binding Path=(tools:ButtonAssist.HoverBackground), RelativeSource={RelativeSource TemplatedParent}}"/>
+                <Setter TargetName="Root" Property="BorderBrush"
+                        Value="{Binding Path=(tools:ButtonAssist.HoverBorderBrush), RelativeSource={RelativeSource TemplatedParent}}"/>
+                <Setter TargetName="Content" Property="TextElement.Foreground"
+                        Value="{Binding Path=(tools:ButtonAssist.HoverForeground), RelativeSource={RelativeSource TemplatedParent}}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Root" Property="Opacity" Value="0.85"/>
+            </Trigger>
+            <!-- 键盘焦点环。操作员用 Tab / 扫码枪 / 薄膜键盘时靠它知道焦点在哪 -->
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource SF.Brush.Accent.Default}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+            </Trigger>
+            <!-- 语义色按钮禁用时去色而不是只降透明度，理由见 ButtonAssist.DesaturateWhenDisabled -->
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsEnabled" Value="False"/>
+                    <Condition Property="tools:ButtonAssist.DesaturateWhenDisabled" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Root" Property="Opacity" Value="1"/>
+                <Setter TargetName="Root" Property="Background" Value="Transparent"/>
+                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+                <Setter TargetName="Content" Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            </MultiTrigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
 
-    <!-- ==================== 深色按钮（普通操作） ==================== -->
-    <Style x:Key="SF.Style.DarkButton" TargetType="Button">
+    <!-- ==================== 公共基底：对齐 .btn ==================== -->
+    <Style x:Key="SF.Style.ButtonBase" TargetType="Button">
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="FontFamily" Value="{StaticResource SF.Font.Ui}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Height" Value="{StaticResource SF.ControlsSize.ButtonHeight}"/>
+        <Setter Property="Padding" Value="16,0"/>
+        <!-- 右边留 8：与 Web 工具条的 gap:8px 一致 -->
+        <Setter Property="Margin" Value="0,0,8,0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <!-- 禁用的按钮也要能看到提示。WPF 默认不给禁用控件弹 ToolTip——
+             而按钮为什么是灰的，恰恰写在 ToolTip 里 -->
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+        <Setter Property="Template" Value="{StaticResource SF.Template.Button}"/>
+    </Style>
+
+    <!-- ==================== 次按钮：.btn.ghost ==================== -->
+    <Style x:Key="SF.Style.DarkButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
         <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
         <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Height" Value="{StaticResource SF.ControlsSize.ButtonHeight}"/>
-        <Setter Property="MinWidth" Value="{StaticResource SF.ControlsSize.ButtonWidth}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,12,0"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Pressed}"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Pressed}"/>
-                            <Setter TargetName="Root" Property="Opacity" Value="0.9"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.5"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#FF32353A"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 
-    <!-- ==================== 主按钮（强调色） ==================== -->
-    <Style x:Key="SF.Style.PrimaryButton" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <!-- ==================== 主按钮：.btn.primary ==================== -->
+    <Style x:Key="SF.Style.PrimaryButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Accent.Default}"/>
         <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Height" Value="{StaticResource SF.ControlsSize.ButtonHeight}"/>
-        <Setter Property="MinWidth" Value="{StaticResource SF.ControlsSize.ButtonWidth}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,12,0"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Accent.Hover}"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Accent.Pressed}"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.5"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Accent.Default}"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="{StaticResource SF.Brush.Accent.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Accent.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 
-    <!-- ==================== 危险按钮 ==================== -->
-    <Style x:Key="SF.Style.DangerButton" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <!-- ==================== 危险按钮：.btn.ghost.danger ==================== -->
+    <!-- 平时是一颗普通的深色按钮、只有字是红的，悬停才整块泛红。
+         实心红底的删除按钮在一排按钮里太抢眼，会让人第一眼先看到「删除」。 -->
+    <Style x:Key="SF.Style.DangerButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Button.Danger.Bg}"/>
         <Setter Property="Foreground" Value="{StaticResource SF.Brush.Button.Danger.Fg}"/>
         <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Button.Danger.Border}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Height" Value="{StaticResource SF.ControlsSize.ButtonHeight}"/>
-        <Setter Property="MinWidth" Value="{StaticResource SF.ControlsSize.ButtonWidth}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,12,0"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Button.Danger.Hover}"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Root" Property="Background"
-                                    Value="{StaticResource SF.Brush.Button.Danger.Pressed}"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.5"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="{StaticResource SF.Brush.Button.Danger.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Button.Danger.HoverBorder}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 
-    <!-- ==================== 断开按钮（绿色系，设备已连接时） ==================== -->
-    <Style x:Key="SF.Style.DisconnectButton" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <!-- ==================== 断开按钮（设备已连接时） ==================== -->
+    <Style x:Key="SF.Style.DisconnectButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Button.Disconnect.Bg}"/>
         <Setter Property="Foreground" Value="{StaticResource SF.Brush.Button.Disconnect.Fg}"/>
         <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Button.Disconnect.Border}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Height" Value="{StaticResource SF.ControlsSize.ButtonHeight}"/>
-        <Setter Property="MinWidth" Value="{StaticResource SF.ControlsSize.ButtonWidth}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,12,0"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.9"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.8"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Root" Property="Opacity" Value="0.5"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#2E22C55E"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Button.Disconnect.Fg}"/>
     </Style>
 
+    <!-- ==================== 小按钮：.btn-sm ==================== -->
+    <Style x:Key="SF.Style.SmallButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="tools:ButtonAssist.CornerRadius" Value="4"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+    </Style>
+
+    <!-- ==================== 启动 / 停止 / 复位：.page-mes .btn.ok / .stop / .reset ==================== -->
+    <!-- 描边式：透明底 + 半透明语义色边 + ink 色字。禁用时整个去色（见模板）。 -->
+    <Style x:Key="SF.Style.GoButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+        <Setter Property="BorderBrush" Value="#8022C55E"/>
+        <Setter Property="tools:ButtonAssist.DesaturateWhenDisabled" Value="True"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#1F22C55E"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+        <Setter Property="tools:ButtonAssist.LitBackground" Value="#2E22C55E"/>
+        <Setter Property="tools:ButtonAssist.LitBorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
+    </Style>
+
+    <Style x:Key="SF.Style.StopButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+        <Setter Property="BorderBrush" Value="#80EF4444"/>
+        <Setter Property="tools:ButtonAssist.DesaturateWhenDisabled" Value="True"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#1FEF4444"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Status.Error}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+        <Setter Property="tools:ButtonAssist.LitBackground" Value="#2EEF4444"/>
+        <Setter Property="tools:ButtonAssist.LitBorderBrush" Value="{StaticResource SF.Brush.Status.Error}"/>
+    </Style>
+
+    <Style x:Key="SF.Style.ResetButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+        <Setter Property="BorderBrush" Value="#80F59E0B"/>
+        <Setter Property="tools:ButtonAssist.DesaturateWhenDisabled" Value="True"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="#1FF59E0B"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Status.Warning}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+    </Style>
+
+    <!-- 工站卡片上的小号启停复位：.page-mes .btn-sm.ok / .stop / .reset -->
+    <Style x:Key="SF.Style.GoButton.Small" TargetType="Button" BasedOn="{StaticResource SF.Style.GoButton}">
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
+        <Setter Property="tools:ButtonAssist.CornerRadius" Value="4"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+    </Style>
+    <Style x:Key="SF.Style.StopButton.Small" TargetType="Button" BasedOn="{StaticResource SF.Style.StopButton}">
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
+        <Setter Property="tools:ButtonAssist.CornerRadius" Value="4"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+    </Style>
+    <Style x:Key="SF.Style.ResetButton.Small" TargetType="Button" BasedOn="{StaticResource SF.Style.ResetButton}">
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
+        <Setter Property="tools:ButtonAssist.CornerRadius" Value="4"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+    </Style>
 
     <!-- 「写入」 -->
-    <Style x:Key="SF.Style.VarWriteBtn" TargetType="Button">
+    <Style x:Key="SF.Style.VarWriteBtn" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
+        <Setter Property="Height" Value="Auto"/>
         <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Padding" Value="8,3"/>
         <Setter Property="Margin" Value="4,0,0,0"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Var.WriteBtnFg}"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="bd"
-                            Background="{StaticResource SF.Brush.Var.WriteBtnBg}"
-                            BorderBrush="{StaticResource SF.Brush.Var.WriteBtnBorder}"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background"
-                                    Value="{StaticResource SF.Brush.Accent.Hover}"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="tools:ButtonAssist.CornerRadius" Value="4"/>
+        <!-- 对齐 .btn-sm.primary -->
+        <Setter Property="Background" Value="#FF1B3358"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Accent.Ink}"/>
+        <Setter Property="BorderBrush" Value="#FF2C4A7A"/>
+        <Setter Property="tools:ButtonAssist.HoverBackground" Value="{StaticResource SF.Brush.Accent.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverBorderBrush" Value="{StaticResource SF.Brush.Accent.Hover}"/>
+        <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 </ResourceDictionary>

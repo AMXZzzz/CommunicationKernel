@@ -11,6 +11,9 @@
       xmlns:device="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Device"
       xmlns:models="clr-namespace:CommunicationKernel.UI.Wpf.Core.Models"
       xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
+      FontFamily="{StaticResource SF.Font.Ui}"
+      FontSize="13"
+      Foreground="{StaticResource SF.Brush.Text.Primary}"
       Background="{StaticResource SF.Brush.Bg.App}"
       Title="DevicePage">
 

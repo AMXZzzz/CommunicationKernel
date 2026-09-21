@@ -3,30 +3,196 @@
   层级: UI 层 — MES 监控页
   作用: 按产线编排显示工站状态，并提供启停复位与参数下发。
 
-  这一页显示的每一个数字都来自 MesDataSource 的快照，没有任何写死的值。
-  没有配产线时整页显示引导，而不是画一条不存在的线——
-  上一版这里摆着一整条虚构的 SMT 线（轨道宽度、报警条目、设备 IP 都是编的），
-  屏幕上没有任何线索表明它是假的。
+  版式对齐 Web 端 Components/Pages/Index.razor：
+    工具条 → 六格汇总 → 每条产线一块（产线头：名称 / 状态徽标 / 启停复位 / 参数下发，
+    然后班次指标条、工艺流、离散设备）→ 底部说明。
+  全部产线纵向排在一页里，不做产线切换。
 
-  与 Web 端 Components/Pages/Index.razor 对应，规则逐条一致。
+  这一页显示的每一个数字都来自 MesDataSource 的快照，没有任何写死的值。
 -->
 <Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor.DataMonitorPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
+      xmlns:tools="clr-namespace:CommunicationKernel.UI.Wpf.Views.Tools"
+      FontFamily="{StaticResource SF.Font.Ui}"
+      FontSize="13"
+      Foreground="{StaticResource SF.Brush.Text.Primary}"
       Background="{StaticResource SF.Brush.Bg.App}">
 
     <Page.Resources>
 
-        <Style x:Key="MM.Hint" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        <!-- 产线状态徽标：.page-mes .state.* -->
+        <Style x:Key="MM.Badge" TargetType="Border">
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Badge}" Value="Run">
+                    <Setter Property="BorderBrush" Value="#8022C55E"/>
+                    <Setter Property="Background" Value="#1A22C55E"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Going">
+                    <Setter Property="BorderBrush" Value="#8022C55E"/>
+                    <Setter Property="Background" Value="#1A22C55E"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Stop">
+                    <Setter Property="BorderBrush" Value="#80F59E0B"/>
+                    <Setter Property="Background" Value="#1AF59E0B"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Halting">
+                    <Setter Property="BorderBrush" Value="#80F59E0B"/>
+                    <Setter Property="Background" Value="#1AF59E0B"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Alarm">
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Error}"/>
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Status.ErrorBg}"/>
+                </DataTrigger>
+                <!-- 启停并存：给中性蓝而不是绿或黄——逼人去看清是哪一站，
+                     而不是扫一眼颜色就当整条线都在那个方向上 -->
+                <DataTrigger Binding="{Binding Badge}" Value="Mixed">
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Accent.Dim}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="MM.BadgeText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Badge}" Value="Run">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Going">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Stop">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Halting">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Alarm">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="Mixed">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Accent.Ink}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
-        <!-- 报警弹窗里的空状态：有报警时收起。
-             空状态本身也必须有——弹窗开出来一片空白，看的人分不清
-             是「没有报警」还是「列表没加载出来」。 -->
-        <Style x:Key="MM.EmptyAlarms" TargetType="TextBlock" BasedOn="{StaticResource MM.Hint}">
+        <!-- 工站卡片：.page-mes .st —— bg 底、1px 边、圆角 8、居中；
+             报警整张描红，离线整张压暗（它上面的数值都是上一次读到的） -->
+        <Style x:Key="MM.Station" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="10,10,10,8"/>
+            <Setter Property="Width" Value="156"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Alarm">
+                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Error}"/>
+                    <Setter Property="Background" Value="#0FEF4444"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Offline">
+                    <Setter Property="Opacity" Value="0.55"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="MM.StationLed" TargetType="Ellipse">
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="Fill" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Run">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Success}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Alarm">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Stop">
+                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="MM.StationState" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Run">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Stop">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Alarm">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <!-- 工站之间的连接线：.st + .st::before —— 绿；前后任一离线则灰，本站报警则红 -->
+        <Style x:Key="MM.Connector" TargetType="Border">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Status.Success}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ConnectorState}" Value="Offline">
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Border.Default}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ConnectorState}" Value="Alarm">
+                    <Setter Property="Background" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 产线块：.page-mes .line —— 有未确认报警时整块描红边 -->
+        <Style x:Key="MM.Line" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasAlarm}" Value="True">
+                    <Setter Property="BorderBrush" Value="#73EF4444"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 参数回显：读回来的当前值；各站不一致时标琥珀 -->
+        <Style x:Key="MM.ParamEcho" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Mixed}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 汇总格上边那道 2px 色条：平时强调色，有报警那一格是红色 -->
+        <Style x:Key="MM.SumBar" TargetType="Border">
+            <Setter Property="Height" Value="2"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Accent.Default}"/>
+        </Style>
+
+        <!-- 报警弹窗里的空状态 -->
+        <Style x:Key="MM.EmptyAlarms" TargetType="TextBlock" BasedOn="{StaticResource SF.Style.Hint}">
             <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HasAlarm}" Value="False">
@@ -34,301 +200,79 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-
-        <Style x:Key="MM.SectionTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0 0 0 6"/>
-            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
-        </Style>
-
-        <Style x:Key="MM.Block" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="12"/>
-            <Setter Property="Margin" Value="0 0 0 10"/>
-        </Style>
-
-        <!-- 状态徽标。四档各一个颜色，且<b>离线与待机必须分得开</b>：
-             待机是设备好好的、只是没在生产；离线是根本读不到它。
-             两者同色的话，一台掉线的设备看上去和一台等料的设备一模一样。 -->
-        <Style x:Key="MM.StateBadge" TargetType="Border">
-            <Setter Property="CornerRadius" Value="4"/>
-            <Setter Property="Padding" Value="8 2"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding State}" Value="Run">
-                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
-                    <Setter Property="Background" Value="{StaticResource SF.Brush.Mes.LiveBg}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding State}" Value="Alarm">
-                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Mes.AlarmBorder}"/>
-                    <Setter Property="Background" Value="{StaticResource SF.Brush.Mes.AlarmBg}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding State}" Value="Stop">
-                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Warning}"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="MM.StateText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding State}" Value="Run">
-                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Mes.LiveFg}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding State}" Value="Alarm">
-                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Mes.AlarmFg}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding State}" Value="Stop">
-                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Warning}"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- 工站卡片。报警的那一张要整张变色，不能只靠角上一个小红点——
-             一排十张卡片时，小红点要盯着找。 -->
-        <Style x:Key="MM.StationCard" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="10"/>
-            <Setter Property="Margin" Value="0 0 8 8"/>
-            <Setter Property="Width" Value="228"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding State}" Value="Alarm">
-                    <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Mes.AlarmBorder}"/>
-                    <Setter Property="BorderThickness" Value="1 1 1 3"/>
-                </DataTrigger>
-                <!-- 离线的卡片压暗：它上面所有数值都是上一次读到的，
-                     和当下的设备状态没有关系。 -->
-                <DataTrigger Binding="{Binding State}" Value="Offline">
-                    <Setter Property="Opacity" Value="0.55"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- KPI 的一格。 -->
-        <Style x:Key="MM.KpiCell" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
-            <Setter Property="CornerRadius" Value="5"/>
-            <Setter Property="Padding" Value="10 8"/>
-            <Setter Property="Margin" Value="0 0 8 0"/>
-            <Setter Property="MinWidth" Value="104"/>
-        </Style>
-
     </Page.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ============= 页头 ============= -->
-        <Border Grid.Row="0"
-                Background="{StaticResource SF.Brush.Bg.TopBar}"
-                BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                BorderThickness="0 0 0 1"
-                Padding="14 10">
-            <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="MES 监控"
-                               FontSize="15" FontWeight="Bold"
-                               VerticalAlignment="Center"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                    <TextBlock Text="{Binding LineName}"
-                               FontSize="13" Margin="12 0 0 0"
-                               VerticalAlignment="Center"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                    <TextBlock Text="{Binding ControllerText}"
-                               Style="{StaticResource MM.Hint}"
-                               VerticalAlignment="Center" Margin="10 0 0 0"/>
-                </StackPanel>
+        <!-- ============= 工具条 ============= -->
+        <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
+            <DockPanel VerticalAlignment="Center">
+                <controls:PageTitle DockPanel.Dock="Left" Text="MES 监控" Margin="0,0,14,0"/>
+                <Button DockPanel.Dock="Left" Content="配置产线"
+                        Style="{StaticResource SF.Style.DarkButton}"
+                        Click="GoToLineConfig_Click"/>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <!-- 刷新周期按变量各自的 ScanRateMs，没有统一数字可写；
-                         这里报的是「这一页上次重算的时刻」，那是确定的。 -->
-                    <TextBlock Style="{StaticResource MM.Hint}" VerticalAlignment="Center">
-                        <Run Text="上次刷新 "/><Run Text="{Binding UpdatedAt, Mode=OneWay}"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 报警记录入口：有未处理报警时数字标红 -->
+                    <Button Style="{StaticResource SF.Style.SmallButton}" Margin="0,0,10,0"
+                            Click="OpenAlarms_Click">
+                        <TextBlock>
+                            <Run Text="报警记录 "/><Run Text="{Binding AlarmCount, Mode=OneWay}"/>
+                        </TextBlock>
+                    </Button>
+                    <!-- 「实时」胶囊。刷新周期按变量各自的 ScanRateMs，没有统一数字可写；
+                         这里报的是「这一页上次重算的时刻」，那是确定的 -->
+                    <Border Style="{StaticResource SF.Style.Pill.Online}" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="6" Height="6" Fill="{StaticResource SF.Brush.Status.Success}"
+                                     VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock Text="实时" FontSize="11" Foreground="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource SF.Style.ToolbarHint}" Margin="0">
+                        <Run Text="上次 "/><Run Text="{Binding UpdatedAt, Mode=OneWay}"
+                                              FontFamily="{StaticResource SF.Font.Mono}"
+                                              Foreground="{StaticResource SF.Brush.Text.Primary}"/>
                     </TextBlock>
                 </StackPanel>
-            </Grid>
+
+                <Border/>
+            </DockPanel>
         </Border>
 
         <!-- ============= 空状态 ============= -->
         <Border Grid.Row="1" Visibility="{Binding EmptyVisibility}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
-                <TextBlock Text="还没有配置产线"
-                           FontSize="16" FontWeight="SemiBold"
-                           HorizontalAlignment="Center"
-                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                <TextBlock Style="{StaticResource MM.Hint}"
-                           TextAlignment="Center" Margin="0 10 0 16"
+                <TextBlock Text="还没有产线"
+                           FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Style="{StaticResource SF.Style.Hint}"
+                           TextAlignment="Center" Margin="0,10,0,16"
                            Text="这一页显示的是产线上每个工站的状态，以及对它们的启停控制。先到「产线配置」把设备编成一条工艺流，并指定哪个点位代表运行、启动、停止。"/>
-                <Button Content="去产线配置"
-                        Style="{StaticResource SF.Style.PrimaryButton}"
-                        Height="32" Width="120" FontSize="12"
+                <Button Content="去配置产线" HorizontalAlignment="Center"
+                        Style="{StaticResource SF.Style.PrimaryButton}" Margin="0"
                         Click="GoToLineConfig_Click"/>
             </StackPanel>
         </Border>
 
         <!-- ============= 主体 ============= -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="14 12"
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                      Padding="{StaticResource SF.Thickness.PageBody}"
                       Visibility="{Binding BodyVisibility}">
             <StackPanel>
 
-                <!-- 产线选择器：只有一条线时不占位置 -->
-                <ItemsControl ItemsSource="{Binding Lines}"
-                              Visibility="{Binding LineTabsVisibility}"
-                              Margin="0 0 0 10">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <RadioButton GroupName="MesLine"
-                                         Content="{Binding Name}"
-                                         IsChecked="{Binding IsSelected, Mode=OneWay}"
-                                         Style="{StaticResource SF.Style.VarFilterTab}"
-                                         Margin="0 0 6 0"
-                                         Tag="{Binding Id}"
-                                         Checked="LineTab_Checked"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- ============= 整线控制栏 ============= -->
-                <Border Style="{StaticResource MM.Block}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- 整线状态 -->
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="整线状态" Style="{StaticResource MM.Hint}"
-                                       VerticalAlignment="Center" Margin="0 0 10 0"/>
-                            <Border Style="{StaticResource MM.StateBadge}">
-                                <TextBlock Text="{Binding StateCode}" Style="{StaticResource MM.StateText}"/>
-                            </Border>
-                            <TextBlock Text="{Binding StateText}" Style="{StaticResource MM.Hint}"
-                                       VerticalAlignment="Center" Margin="8 0 0 0"/>
-                        </StackPanel>
-
-                        <!-- 启动 / 停止 / 复位。
-                             按不了时按钮灰着，原因摆在 ToolTip 里——而原因本身
-                             已经由 MesControlGuard 挑过：能动手改的排在前面。 -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal"
-                                    HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Button Content="▶ 启动"
-                                    Style="{StaticResource SF.Style.PrimaryButton}"
-                                    Height="32" Width="92" FontSize="12" Margin="0 0 8 0"
-                                    Command="{Binding StartCommand}"
-                                    ToolTip="{Binding StartReason}"/>
-                            <Button Content="■ 停止"
-                                    Style="{StaticResource SF.Style.DangerButton}"
-                                    Height="32" Width="92" FontSize="12" Margin="0 0 8 0"
-                                    Command="{Binding StopCommand}"
-                                    ToolTip="{Binding StopReason}"/>
-                            <Button Content="↺ 复位"
-                                    Style="{StaticResource SF.Style.DarkButton}"
-                                    Height="32" Width="92" FontSize="12"
-                                    Command="{Binding ResetCommand}"
-                                    ToolTip="{Binding ResetReason}"/>
-                        </StackPanel>
-
-                        <!-- 报警入口 -->
-                        <Button Grid.Column="2" Background="Transparent" BorderThickness="0"
-                                Padding="0" Cursor="Hand" Click="OpenAlarms_Click">
-                            <Border CornerRadius="6" Padding="10 6" BorderThickness="1"
-                                    Background="{StaticResource SF.Brush.Bg.App}">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasAlarm}" Value="True">
-                                                <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Mes.AlarmBorder}"/>
-                                                <Setter Property="Background" Value="{StaticResource SF.Brush.Mes.AlarmBg}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="!" FontSize="15" FontWeight="Bold"
-                                               VerticalAlignment="Center" Margin="0 0 10 0">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasAlarm}" Value="True">
-                                                        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Mes.AlarmFg}"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding AlarmHeadline}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                        <TextBlock Style="{StaticResource MM.Hint}">
-                                            <Run Text="{Binding AlarmCount, Mode=OneWay}"/><Run Text=" 条活动报警 · "/><Run Text="{Binding AlarmSummary, Mode=OneWay}"/>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </Button>
-                    </Grid>
-                </Border>
-
-                <!-- ============= 指令保持横幅 ============= -->
-                <!-- 按一次不等于只发一次：启停按下去是一个会一直维持的意图。
-                     横幅必须常驻，否则没人知道后台还在反复下发——
-                     而这正是 PLC 关电再上电之后能自动回到自动状态的原因。 -->
-                <Border Visibility="{Binding HoldVisibility}"
-                        Background="{StaticResource SF.Brush.Bg.Card}"
-                        BorderBrush="{StaticResource SF.Brush.Accent.Default}"
-                        BorderThickness="1 1 1 3"
-                        CornerRadius="6" Padding="12 9" Margin="0 0 0 10">
-                    <Grid>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding HoldText}" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                            <TextBlock Text="{Binding HoldPending}"
-                                       Style="{StaticResource MM.Hint}" Margin="0 3 0 0"
-                                       Visibility="{Binding HoldPendingVisibility}"/>
-                        </StackPanel>
-                        <Button Content="撤销保持"
-                                Style="{StaticResource SF.Style.DarkButton}"
-                                Height="26" Width="80" FontSize="11"
-                                HorizontalAlignment="Right" VerticalAlignment="Center"
-                                Command="{Binding CancelHoldCommand}"
-                                ToolTip="撤销之后不再自动重发；设备掉出目标状态也不会有人管"/>
-                    </Grid>
-                </Border>
-
-                <!-- ============= 下发结果 ============= -->
+                <!-- 下发结果：三档而不是成功/失败两档——五个工站里三个下发了、
+                     两个连不上，既不是成功也不是失败，归成成功会把两台没启动的设备藏掉 -->
                 <Border Visibility="{Binding OutcomeVisibility}"
-                        CornerRadius="5" Padding="10 7" Margin="0 0 0 10"
-                        Background="{StaticResource SF.Brush.Bg.Card}">
+                        CornerRadius="6" Padding="12,8" Margin="0,0,0,12"
+                        Background="{StaticResource SF.Brush.Bg.Card}" BorderThickness="1">
                     <Border.Style>
                         <Style TargetType="Border">
-                            <Setter Property="BorderThickness" Value="1"/>
                             <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
                             <Style.Triggers>
-                                <!-- 三档而不是成功/失败两档：五个工站里三个下发了、
-                                     两个连不上，既不是成功也不是失败。归成成功会把
-                                     两台没启动的设备藏掉。 -->
                                 <DataTrigger Binding="{Binding OutcomeLevel}" Value="Partial">
                                     <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Warning}"/>
                                 </DataTrigger>
@@ -338,350 +282,423 @@
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
-                    <TextBlock Text="{Binding Outcome}" FontSize="12" TextWrapping="Wrap"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                    <TextBlock Text="{Binding Outcome}" FontSize="12" TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- ============= 班次指标 ============= -->
-                <Border Style="{StaticResource MM.Block}">
-                    <StackPanel>
-                        <TextBlock Text="班次指标" Style="{StaticResource MM.SectionTitle}"/>
-                        <StackPanel Orientation="Horizontal">
-                            <Border Style="{StaticResource MM.KpiCell}">
-                                <StackPanel>
-                                    <TextBlock Text="产量" Style="{StaticResource MM.Hint}"/>
-                                    <TextBlock Text="{Binding Kpi.OutputText}" FontSize="16" FontWeight="SemiBold"
-                                               FontFamily="Consolas" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                </StackPanel>
+                <!-- ============= 六格汇总：.mes-sum ============= -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition/><ColumnDefinition Width="12"/>
+                        <ColumnDefinition/><ColumnDefinition Width="12"/>
+                        <ColumnDefinition/><ColumnDefinition Width="12"/>
+                        <ColumnDefinition/><ColumnDefinition Width="12"/>
+                        <ColumnDefinition/><ColumnDefinition Width="12"/>
+                        <ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid><Border Style="{StaticResource MM.SumBar}"/>
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="产线" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding LineCount}" Style="{StaticResource SF.Style.SumValue}"/>
+                            </StackPanel></Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid><Border Style="{StaticResource MM.SumBar}"/>
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="离散设备" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding SoloCount}" Style="{StaticResource SF.Style.SumValue}"/>
+                            </StackPanel></Grid>
+                    </Border>
+                    <Border Grid.Column="4" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid><Border Style="{StaticResource MM.SumBar}"/>
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="设备合计" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding DeviceCount}" Style="{StaticResource SF.Style.SumValue}"/>
+                            </StackPanel></Grid>
+                    </Border>
+                    <Border Grid.Column="6" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid><Border Style="{StaticResource MM.SumBar}"/>
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="运行中" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding RunningCount}" Style="{StaticResource SF.Style.SumValue}"
+                                           Foreground="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                            </StackPanel></Grid>
+                    </Border>
+                    <Border Grid.Column="8" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid><Border Style="{StaticResource MM.SumBar}"/>
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="离线" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding OfflineCount}" Style="{StaticResource SF.Style.SumValue}"
+                                           Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
+                            </StackPanel></Grid>
+                    </Border>
+                    <Border Grid.Column="10" Style="{StaticResource SF.Style.SumCell}">
+                        <Grid>
+                            <Border>
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource MM.SumBar}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasActiveAlarm}" Value="True">
+                                                <Setter Property="Background" Value="{StaticResource SF.Brush.Status.Error}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                             </Border>
-                            <Border Style="{StaticResource MM.KpiCell}">
+                            <StackPanel Margin="14,10">
+                                <TextBlock Text="活动报警" Style="{StaticResource SF.Style.SumKey}"/>
+                                <TextBlock Text="{Binding ActiveAlarmCount}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource SF.Style.SumValue}">
+                                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasActiveAlarm}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ============= 每条产线一块 ============= -->
+                <ItemsControl ItemsSource="{Binding Lines}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource MM.Line}">
                                 <StackPanel>
-                                    <TextBlock Text="目标" Style="{StaticResource MM.Hint}"/>
-                                    <TextBlock Text="{Binding Kpi.TargetText}" FontSize="16" FontWeight="SemiBold"
-                                               FontFamily="Consolas" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource MM.KpiCell}">
-                                <StackPanel>
-                                    <TextBlock Text="良率" Style="{StaticResource MM.Hint}"/>
-                                    <TextBlock Text="{Binding Kpi.YieldText}" FontSize="16" FontWeight="SemiBold"
-                                               FontFamily="Consolas" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource MM.KpiCell}">
-                                <StackPanel>
-                                    <TextBlock Text="节拍" Style="{StaticResource MM.Hint}"/>
-                                    <TextBlock Text="{Binding Kpi.CycleText}" FontSize="16" FontWeight="SemiBold"
-                                               FontFamily="Consolas" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource MM.KpiCell}">
-                                <StackPanel>
-                                    <TextBlock Text="停机" Style="{StaticResource MM.Hint}"/>
-                                    <TextBlock Text="{Binding Kpi.DowntimeText}" FontSize="16" FontWeight="SemiBold"
-                                               FontFamily="Consolas" Margin="0 2 0 0"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <!-- 没绑点位的项给一条短横，不给 0——
-                             0 会被当成「这条线今天一件没做」。 -->
-                        <TextBlock Style="{StaticResource MM.Hint}" Margin="0 8 0 0"
-                                   Text="短横表示该项没有指定点位，不是 0。点位在产线配置页指定。"/>
-                    </StackPanel>
-                </Border>
 
-                <!-- ============= 可下发参数 ============= -->
-                <Border Style="{StaticResource MM.Block}" Visibility="{Binding ParamsVisibility}">
-                    <StackPanel>
-                        <TextBlock Text="参数下发" Style="{StaticResource MM.SectionTitle}"/>
-                        <TextBlock Style="{StaticResource MM.Hint}" Margin="0 0 0 8"
-                                   Text="填一次值，一次性写入所有已指定该参数的工站。写一次就完了，不保持——设定值现场常要在 HMI 上微调，保持会把人刚调好的值改回去。"/>
-
-                        <ItemsControl ItemsSource="{Binding Params}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                            CornerRadius="4" Padding="9 7" Margin="0 0 0 6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
-                                                       VerticalAlignment="Center" Width="110"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-
-                                            <!-- 回显：各工站当前是什么值 -->
-                                            <TextBlock Text="当前" Style="{StaticResource MM.Hint}"
-                                                       VerticalAlignment="Center" Margin="0 0 5 0"/>
-                                            <TextBlock Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"
-                                                       VerticalAlignment="Center" MinWidth="64"
-                                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                            <TextBlock Text="{Binding Unit}" Style="{StaticResource MM.Hint}"
-                                                       VerticalAlignment="Center" Margin="3 0 10 0"/>
-
-                                            <!-- 各站不一致时必须说出来。随便挑一个显示的话，
-                                                 某一站没跟上会被完全掩盖。 -->
-                                            <Border Visibility="{Binding MixedVisibility}"
-                                                    Background="{StaticResource SF.Brush.Bg.Card}"
-                                                    BorderBrush="{StaticResource SF.Brush.Status.Warning}"
-                                                    BorderThickness="1" CornerRadius="3"
-                                                    Padding="6 1" Margin="0 0 10 0"
-                                                    VerticalAlignment="Center"
-                                                    ToolTip="各工站当前的值不一致，可能有工站没收到上一次下发">
-                                                <TextBlock Text="各站不一致" FontSize="10"
-                                                           Foreground="{StaticResource SF.Brush.Status.Warning}"/>
-                                            </Border>
-
-                                            <TextBlock Text="下发" Style="{StaticResource MM.Hint}"
-                                                       VerticalAlignment="Center" Margin="0 0 5 0"/>
-                                            <TextBox Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     Style="{StaticResource SF.Style.DialogTextBox}"
-                                                     Width="80" Height="26" FontSize="12" Margin="0 0 8 0"
-                                                     IsEnabled="{Binding CanWrite}"/>
-                                            <Button Content="写入"
-                                                    Style="{StaticResource SF.Style.PrimaryButton}"
-                                                    Height="26" Width="60" FontSize="11"
-                                                    IsEnabled="{Binding CanWrite}"
-                                                    ToolTip="{Binding WriteHint}"
-                                                    Command="{Binding DataContext.WriteParamCommand,
-                                                              RelativeSource={RelativeSource AncestorType=Page}}"
-                                                    CommandParameter="{Binding}"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
-
-                <!-- ============= 工艺流 ============= -->
-                <Border Style="{StaticResource MM.Block}">
-                    <StackPanel>
-                        <TextBlock Text="工站" Style="{StaticResource MM.SectionTitle}"/>
-                        <ItemsControl ItemsSource="{Binding Stations}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{StaticResource MM.StationCard}">
-                                        <StackPanel>
-                                            <Grid Margin="0 0 0 6">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                                            CornerRadius="9" Width="18" Height="18"
-                                                            Margin="0 0 7 0">
-                                                        <TextBlock Text="{Binding Seq}" FontSize="10"
-                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                                    </Border>
-                                                    <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis" MaxWidth="110"
-                                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                                </StackPanel>
-                                                <Border Style="{StaticResource MM.StateBadge}"
-                                                        HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding StateCode}"
-                                                               Style="{StaticResource MM.StateText}" FontSize="10"/>
-                                                </Border>
-                                            </Grid>
-
-                                            <TextBlock Text="{Binding Model}" Style="{StaticResource MM.Hint}"
-                                                       FontSize="10" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding SubText}" Style="{StaticResource MM.Hint}"
-                                                       Margin="0 3 0 0"/>
-
-                                            <Border Visibility="{Binding AlarmVisibility}"
-                                                    Background="{StaticResource SF.Brush.Mes.AlarmBg}"
-                                                    BorderBrush="{StaticResource SF.Brush.Mes.AlarmBorder}"
-                                                    BorderThickness="1" CornerRadius="3"
-                                                    Padding="6 2" Margin="0 6 0 0"
-                                                    HorizontalAlignment="Left">
-                                                <TextBlock FontSize="10"
-                                                           Foreground="{StaticResource SF.Brush.Mes.AlarmFg}">
-                                                    <Run Text="{Binding AlarmCount, Mode=OneWay}"/><Run Text=" 条报警"/>
+                                    <!-- 产线头：.line-hd -->
+                                    <Border Background="{StaticResource SF.Brush.Bg.Hover}"
+                                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                            BorderThickness="0,0,0,1"
+                                            CornerRadius="10,10,0,0"
+                                            Padding="16,10">
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <StackPanel VerticalAlignment="Center" Margin="0,2,16,2">
+                                                <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"/>
+                                                <TextBlock Style="{StaticResource SF.Style.Mono}" FontSize="12"
+                                                           Foreground="{StaticResource SF.Brush.Text.Dim}">
+                                                    <Run Text="{Binding StationSummary, Mode=OneWay}"/><Run Text="  ·  "/><Run Text="{Binding ControllerText, Mode=OneWay}"/>
                                                 </TextBlock>
+                                            </StackPanel>
+
+                                            <!-- 状态徽标：报警 › 保持中的指令 › 读回来的状态 -->
+                                            <Border Style="{StaticResource MM.Badge}" ToolTip="{Binding BadgeWhy}" Margin="0,2,12,2">
+                                                <TextBlock Text="{Binding BadgeText}" Style="{StaticResource MM.BadgeText}"/>
                                             </Border>
 
-                                            <!-- 单站控制。整线下发之外还要有单站，
-                                                 是因为现场常常只需要把某一台停下来换料。 -->
-                                            <StackPanel Orientation="Horizontal" Margin="0 8 0 0">
-                                                <Button Content="启动"
-                                                        Style="{StaticResource SF.Style.DarkButton}"
-                                                        Height="24" Width="52" FontSize="10" Margin="0 0 4 0"
-                                                        IsEnabled="{Binding CanStart}"
+                                            <!-- 启动 / 停止 / 复位。点位没配好、设备没连上时也不置灰，
+                                                 只在下发时挡下并说明原因；唯一置灰的是下发在途 -->
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2">
+                                                <Button Content="▶ 启动" Style="{StaticResource SF.Style.GoButton}" Margin="0,0,6,0"
+                                                        tools:ButtonAssist.IsLit="{Binding StartLit}"
                                                         ToolTip="{Binding StartReason}"
-                                                        Command="{Binding DataContext.StationStartCommand,
-                                                                  RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        Command="{Binding DataContext.StartCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                         CommandParameter="{Binding}"/>
-                                                <Button Content="停止"
-                                                        Style="{StaticResource SF.Style.DarkButton}"
-                                                        Height="24" Width="52" FontSize="10" Margin="0 0 4 0"
-                                                        IsEnabled="{Binding CanStop}"
+                                                <Button Content="■ 停止" Style="{StaticResource SF.Style.StopButton}" Margin="0,0,6,0"
+                                                        tools:ButtonAssist.IsLit="{Binding StopLit}"
                                                         ToolTip="{Binding StopReason}"
-                                                        Command="{Binding DataContext.StationStopCommand,
-                                                                  RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        Command="{Binding DataContext.StopCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                         CommandParameter="{Binding}"/>
-                                                <Button Content="复位"
-                                                        Style="{StaticResource SF.Style.DarkButton}"
-                                                        Height="24" Width="52" FontSize="10"
-                                                        IsEnabled="{Binding CanReset}"
+                                                <Button Content="↺ 复位" Style="{StaticResource SF.Style.ResetButton}" Margin="0,0,10,0"
                                                         ToolTip="{Binding ResetReason}"
-                                                        Command="{Binding DataContext.StationResetCommand,
-                                                                  RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        Command="{Binding DataContext.ResetCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                         CommandParameter="{Binding}"/>
                                             </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
 
-                <!-- ============= 独立设备 ============= -->
-                <Border Style="{StaticResource MM.Block}" Visibility="{Binding SoloVisibility}">
-                    <StackPanel>
-                        <TextBlock Text="独立设备" Style="{StaticResource MM.SectionTitle}"/>
-                        <TextBlock Style="{StaticResource MM.Hint}" Margin="0 0 0 8"
-                                   Text="不参与整线启停，只读取数值。"/>
-                        <ItemsControl ItemsSource="{Binding Solo}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                            CornerRadius="5" Padding="10" Margin="0 0 8 8" Width="228">
+                                            <!-- 三个都下发不了时，把原因直接摆在按钮旁边，并链到该去的那一页 -->
+                                            <Button Visibility="{Binding WhyVisibility}"
+                                                    Background="Transparent" BorderThickness="0" Padding="0"
+                                                    Cursor="Hand" VerticalAlignment="Center" Margin="0,2,16,2"
+                                                    ToolTip="{Binding StartReason}"
+                                                    Click="Why_Click">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <ContentPresenter/>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                                <TextBlock Text="{Binding WhyText}" FontSize="12"
+                                                           Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
+                                            </Button>
+
+                                            <!-- 参数下发：.line-params。比启停轻一档——参数改的是设定值，
+                                                 启停改的是机器动不动 -->
+                                            <Border Visibility="{Binding ParamsVisibility}"
+                                                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                                    BorderThickness="1,0,0,0" Padding="14,0,0,0" Margin="0,2">
+                                                <ItemsControl ItemsSource="{Binding Params}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <!-- 一个参数是一组，组内绝不换行：否则按钮发的是哪个参数就说不清了 -->
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                                                                <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}" Margin="0,0,5,0"
+                                                                           ToolTip="{Binding ValueWhy}"/>
+                                                                <TextBox Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                         Style="{StaticResource SF.Style.DialogTextBox}"
+                                                                         Tag="新值"
+                                                                         Width="64" Height="26" FontSize="12" Padding="6,0"
+                                                                         HorizontalContentAlignment="Right"
+                                                                         FontFamily="{StaticResource SF.Font.Mono}"
+                                                                         IsEnabled="{Binding CanWrite}"/>
+                                                                <TextBlock Text="{Binding Unit}" FontSize="11" VerticalAlignment="Center"
+                                                                           Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="5,0"/>
+                                                                <Button Content="下发" Style="{StaticResource SF.Style.SmallButton}"
+                                                                        Height="26" Margin="0"
+                                                                        ToolTip="{Binding WriteHint}"
+                                                                        IsEnabled="{Binding CanWrite}"
+                                                                        Command="{Binding DataContext.WriteParamCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                                <!-- 回显：读回来的当前值，不是上次发的值 -->
+                                                                <TextBlock Text="{Binding ValueText}" Style="{StaticResource MM.ParamEcho}"
+                                                                           ToolTip="{Binding ValueWhy}"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Border>
+                                        </WrapPanel>
+                                    </Border>
+
+                                    <!-- 指令保持横幅：按一次不等于只发一次，横幅必须常驻，
+                                         否则没人知道后台还在反复下发 -->
+                                    <Border Visibility="{Binding HoldVisibility}"
+                                            Background="{StaticResource SF.Brush.Accent.Dim}"
+                                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                            BorderThickness="0,0,0,1" Padding="16,8">
+                                        <Grid>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding HoldText}" FontSize="12" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource SF.Brush.Accent.Ink}"/>
+                                                <TextBlock Text="{Binding HoldPending}" Style="{StaticResource SF.Style.Hint}"
+                                                           Margin="0,2,0,0" Visibility="{Binding HoldPendingVisibility}"/>
+                                            </StackPanel>
+                                            <Button Content="撤销保持" Style="{StaticResource SF.Style.SmallButton}"
+                                                    HorizontalAlignment="Right" Margin="0"
+                                                    ToolTip="撤销之后不再自动重发；设备掉出目标状态也不会有人管"
+                                                    Command="{Binding DataContext.CancelHoldCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding}"/>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- 班次指标：.line-kpi。没绑点位的项给一条短横，不给 0——
+                                         0 会被当成「这条线今天一件没做」 -->
+                                    <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                            BorderThickness="0,0,0,1" Padding="16,8">
+                                        <WrapPanel>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="0,0,22,0">
+                                                <Run Text="班次产量"/><Run Text=" "/><Run Text="{Binding Kpi.OutputText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="0,0,22,0">
+                                                <Run Text="目标"/><Run Text=" "/><Run Text="{Binding Kpi.TargetText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="0,0,22,0">
+                                                <Run Text="良率"/><Run Text=" "/><Run Text="{Binding Kpi.YieldText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="0,0,22,0">
+                                                <Run Text="节拍"/><Run Text=" "/><Run Text="{Binding Kpi.CycleText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}">
+                                                <Run Text="停机"/><Run Text=" "/><Run Text="{Binding Kpi.DowntimeText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                        </WrapPanel>
+                                    </Border>
+
+                                    <!-- 工艺流：.flow-t + .flow -->
+                                    <TextBlock Text="{Binding FlowTitle}" FontSize="11.5" Margin="16,10,16,0"
+                                               Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding Stations}" Margin="16">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Border Style="{StaticResource MM.Connector}" Visibility="{Binding ConnectorVisibility}"/>
+                                                        <Border Style="{StaticResource MM.Station}">
+                                                            <Grid>
+                                                                <Ellipse Style="{StaticResource MM.StationLed}"
+                                                                         HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                                                                <Border Visibility="{Binding AlarmVisibility}"
+                                                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                                        Background="{StaticResource SF.Brush.Status.Error}"
+                                                                        CornerRadius="8" MinWidth="16" Padding="4,0"
+                                                                        ToolTip="未确认报警数">
+                                                                    <TextBlock Text="{Binding AlarmCount}" FontSize="10" FontWeight="Bold"
+                                                                               HorizontalAlignment="Center" Foreground="White"/>
+                                                                </Border>
+                                                                <StackPanel HorizontalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                                               HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                               MaxWidth="120" Margin="0,2,0,0"/>
+                                                                    <TextBlock Text="{Binding Model}" Style="{StaticResource SF.Style.Mono}"
+                                                                               FontSize="10.5" HorizontalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" MaxWidth="130"
+                                                                               Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                                    <TextBlock Text="{Binding StateCode}" Style="{StaticResource MM.StationState}"/>
+                                                                    <!-- 这一行始终占位：空着时不留高度的话，同一排卡片会高低不齐 -->
+                                                                    <TextBlock Text="{Binding SubText}" FontSize="11" HorizontalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" MaxWidth="130"
+                                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                                                        <Button Content="启" Style="{StaticResource SF.Style.GoButton.Small}"
+                                                                                tools:ButtonAssist.IsLit="{Binding StartLit}"
+                                                                                ToolTip="{Binding StartReason}"
+                                                                                Command="{Binding DataContext.StationStartCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                                CommandParameter="{Binding}"/>
+                                                                        <Button Content="停" Style="{StaticResource SF.Style.StopButton.Small}"
+                                                                                tools:ButtonAssist.IsLit="{Binding StopLit}"
+                                                                                ToolTip="{Binding StopReason}"
+                                                                                Command="{Binding DataContext.StationStopCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                                CommandParameter="{Binding}"/>
+                                                                        <Button Content="复" Style="{StaticResource SF.Style.ResetButton.Small}" Margin="0"
+                                                                                ToolTip="{Binding ResetReason}"
+                                                                                Command="{Binding DataContext.StationResetCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                                CommandParameter="{Binding}"/>
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
+                                    <!-- 离散设备：.solo -->
+                                    <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                            BorderThickness="0,1,0,0" Padding="16,10,16,14">
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                            <TextBlock Text="{Binding Meta}" Style="{StaticResource MM.Hint}"
-                                                       FontSize="10" TextTrimming="CharacterEllipsis"/>
-                                            <ItemsControl ItemsSource="{Binding Values}" Margin="0 6 0 0">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                <TextBlock Text="离散设备" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                <Border Style="{StaticResource SF.Style.Count}" Margin="8,0">
+                                                    <TextBlock Text="{Binding SoloCount}" FontSize="11"
+                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                </Border>
+                                                <TextBlock Style="{StaticResource SF.Style.ToolbarHint}" Margin="0"
+                                                           Text="归属本线但不在工艺流中的伺服 / 变频器 / 传感器 · 仅监视，值随变量轮询更新"/>
+                                            </StackPanel>
+                                            <ItemsControl ItemsSource="{Binding Solo}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Grid Margin="0 0 0 3">
-                                                            <TextBlock Text="{Binding Label}" FontSize="11"
-                                                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                                <TextBlock Text="{Binding Text}" FontSize="11"
-                                                                           FontFamily="Consolas" FontWeight="SemiBold"
-                                                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                                                <TextBlock Text="{Binding Unit}" FontSize="10" Margin="3 0 0 0"
-                                                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                        <Border Style="{StaticResource SF.Style.Card}" Background="{StaticResource SF.Brush.Bg.App}"
+                                                                Padding="12,10" Margin="0,0,10,10" Width="220">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="{Binding Meta}" Style="{StaticResource SF.Style.Mono}" FontSize="10.5"
+                                                                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                                <ItemsControl ItemsSource="{Binding Values}" Margin="0,6,0,0">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate>
+                                                                            <Border Style="{StaticResource SF.Style.KvRow}">
+                                                                                <Grid>
+                                                                                    <TextBlock Text="{Binding Label}" Style="{StaticResource SF.Style.KvKey}"/>
+                                                                                    <TextBlock Style="{StaticResource SF.Style.KvValue}" FontFamily="{StaticResource SF.Font.Mono}">
+                                                                                        <Run Text="{Binding Text, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Unit, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                                                    </TextBlock>
+                                                                                </Grid>
+                                                                            </Border>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <!-- 陈旧标记必须显式说出来：停住不动的数字和恰好没变的数字看上去一样 -->
+                                                                <TextBlock Text="{Binding PollText}" Style="{StaticResource SF.Style.Hint}"
+                                                                           FontSize="10.5" Margin="0,5,0,0"/>
                                                             </StackPanel>
-                                                        </Grid>
+                                                        </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
-                                            <!-- 陈旧标记必须显式说出来：一个停住不动的数字
-                                                 和一个恰好没变的数字，看上去完全一样。 -->
-                                            <TextBlock Text="{Binding PollText}" Style="{StaticResource MM.Hint}"
-                                                       FontSize="10" Margin="0 5 0 0"/>
                                         </StackPanel>
                                     </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
+                <!-- 页尾说明 -->
+                <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,2,0,0"
+                           Text="工站状态来自「产线配置」里指定的状态点位，读值由变量轮询刷新——点位没设轮询时会显示为离线。离散设备只显示变量值，不参与报警与整线控制；读失败、或超过几个扫描周期没有新值时，数值变灰并标「陈旧」。"/>
             </StackPanel>
         </ScrollViewer>
-
-        <!-- ============= 状态栏 ============= -->
-        <Border Grid.Row="2"
-                Background="{StaticResource SF.Brush.Bg.TopBar}"
-                BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                BorderThickness="0 1 0 0"
-                Padding="14 6">
-            <TextBlock Style="{StaticResource MM.Hint}"
-                       Text="这一页的每个数字都来自实时读取；没有指定点位的项显示为短横。"/>
-        </Border>
 
         <!-- ============= 报警弹窗 ============= -->
         <Popup x:Name="alarmPopup" AllowsTransparency="True" StaysOpen="False"
                Placement="Center" MaxHeight="560" Width="620">
             <Border Background="{StaticResource SF.Brush.Bg.Surface}"
                     BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                    BorderThickness="1" CornerRadius="8">
+                    BorderThickness="1" CornerRadius="10">
                 <DockPanel>
-                    <Border DockPanel.Dock="Top" Padding="14 12"
-                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                            BorderThickness="0 0 0 1">
+                    <Border DockPanel.Dock="Top" Padding="16,12"
+                            BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,0,0,1">
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="活动报警" FontSize="14" FontWeight="SemiBold"
-                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                <TextBlock Style="{StaticResource MM.Hint}" Margin="0 2 0 0">
+                                <TextBlock Text="报警记录" FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,2,0,0">
                                     <Run Text="共 "/><Run Text="{Binding AlarmCount, Mode=OneWay}"/><Run Text=" 条 · "/><Run Text="{Binding AlarmSummary, Mode=OneWay}"/>
                                 </TextBlock>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Button Content="全部确认"
-                                        Style="{StaticResource SF.Style.DarkButton}"
-                                        Height="28" FontSize="11" Margin="0 0 8 0"
+                                <Button Content="全部确认" Style="{StaticResource SF.Style.DarkButton}"
                                         Command="{Binding AckAllCommand}"
                                         ToolTip="确认只表示「人看到并接手了」，不清除报警"/>
-                                <Button Content="关闭"
-                                        Style="{StaticResource SF.Style.DarkButton}"
-                                        Height="28" FontSize="11"
+                                <Button Content="关闭" Style="{StaticResource SF.Style.DarkButton}" Margin="0"
                                         Click="CloseAlarms_Click"/>
                             </StackPanel>
                         </Grid>
                     </Border>
 
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
                         <StackPanel>
-                            <!-- 无报警时的空状态 -->
                             <TextBlock Style="{StaticResource MM.EmptyAlarms}" TextAlignment="Center"
-                                       Margin="0 24" Text="暂无活动报警。"/>
+                                       Margin="0,24" Text="暂无活动报警。"/>
 
                             <ItemsControl ItemsSource="{Binding Alarms}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                                CornerRadius="5" Padding="10" Margin="0 0 0 6">
+                                                CornerRadius="6" Padding="12,10" Margin="0,0,0,6">
                                             <Border.Style>
                                                 <Style TargetType="Border">
-                                                    <Setter Property="BorderThickness" Value="3 0 0 0"/>
+                                                    <Setter Property="BorderThickness" Value="3,0,0,0"/>
                                                     <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Warning}"/>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding Severity}" Value="Critical">
-                                                            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Mes.AlarmFg}"/>
+                                                            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Error}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
                                             <Grid>
-                                                <StackPanel VerticalAlignment="Center" Margin="0 0 120 0">
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,130,0">
                                                     <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding SeverityText}" FontSize="10"
-                                                                   VerticalAlignment="Center" Margin="0 0 8 0"
-                                                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                        <TextBlock Text="{Binding SeverityText}" FontSize="11" VerticalAlignment="Center"
+                                                                   Margin="0,0,8,0" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                                                         <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                                                   TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
-                                                    <TextBlock Style="{StaticResource MM.Hint}" Margin="0 3 0 0">
+                                                    <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,3,0,0">
                                                         <Run Text="{Binding Where, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding When, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding AckText, Mode=OneWay}"/>
                                                     </TextBlock>
                                                 </StackPanel>
-                                                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                    <Button Content="确认"
-                                                            Style="{StaticResource SF.Style.DarkButton}"
-                                                            Height="26" Width="56" FontSize="11" Margin="0 0 0 4"
-                                                            Command="{Binding DataContext.AckAlarmCommand,
-                                                                      RelativeSource={RelativeSource AncestorType=Page}}"
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <Button Content="确认" Style="{StaticResource SF.Style.SmallButton}" Margin="0,0,6,0"
+                                                            Command="{Binding DataContext.AckAlarmCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                             CommandParameter="{Binding}"/>
-                                                    <Button Content="详情"
-                                                            Style="{StaticResource SF.Style.DarkButton}"
-                                                            Height="26" Width="56" FontSize="11"
+                                                    <Button Content="详情" Style="{StaticResource SF.Style.SmallButton}" Margin="0"
                                                             Click="ShowDetail_Click"/>
                                                 </StackPanel>
                                             </Grid>
@@ -691,63 +708,53 @@
                             </ItemsControl>
 
                             <!-- 详情 -->
-                            <Border Visibility="{Binding DetailVisibility}"
-                                    Background="{StaticResource SF.Brush.Bg.Card}"
-                                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                                    BorderThickness="1" CornerRadius="5"
-                                    Padding="12" Margin="0 6 0 0">
+                            <Border Visibility="{Binding DetailVisibility}" Style="{StaticResource SF.Style.Card}"
+                                    Padding="14" Margin="0,6,0,0">
                                 <StackPanel DataContext="{Binding Detail}">
-                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                    <TextBlock Style="{StaticResource MM.Hint}" Margin="0 3 0 8">
+                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"/>
+                                    <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,3,0,8">
                                         <Run Text="{Binding Code, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding Where, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding When, Mode=OneWay}"/>
                                     </TextBlock>
-                                    <TextBlock Text="{Binding Description}" Style="{StaticResource MM.Hint}"
-                                               Margin="0 0 0 8"/>
+                                    <TextBlock Text="{Binding Description}" Style="{StaticResource SF.Style.Hint}" Margin="0,0,0,8"/>
 
-                                    <TextBlock Text="关联实时数据" Style="{StaticResource MM.SectionTitle}" FontSize="11"/>
+                                    <TextBlock Text="关联实时数据" Style="{StaticResource SF.Style.SectionTitle}"/>
                                     <ItemsControl ItemsSource="{Binding Related}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid Margin="0 0 0 3">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="11"
-                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding Address}" FontSize="10"
-                                                               FontFamily="Consolas" Margin="0 0 10 0"
-                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding Value}" FontSize="11" FontFamily="Consolas"
-                                                                   FontWeight="SemiBold">
+                                                <Border Style="{StaticResource SF.Style.KvRow}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" Style="{StaticResource SF.Style.KvKey}"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Address}" Style="{StaticResource SF.Style.Mono}"
+                                                                   FontSize="11" Margin="0,0,12,0" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                        <TextBlock Grid.Column="2" FontFamily="{StaticResource SF.Font.Mono}" FontSize="12">
                                                             <TextBlock.Style>
                                                                 <Style TargetType="TextBlock">
                                                                     <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
                                                                     <Style.Triggers>
                                                                         <DataTrigger Binding="{Binding Abnormal}" Value="True">
-                                                                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Mes.AlarmFg}"/>
+                                                                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
                                                                         </DataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </TextBlock.Style>
+                                                            <Run Text="{Binding Value, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Unit, Mode=OneWay}"/>
                                                         </TextBlock>
-                                                        <TextBlock Text="{Binding Unit}" FontSize="10" Margin="3 0 0 0"
-                                                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                    </StackPanel>
-                                                </Grid>
+                                                    </Grid>
+                                                </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <TextBlock Text="处理建议" Style="{StaticResource MM.SectionTitle}"
-                                               FontSize="11" Margin="0 8 0 6"/>
+                                    <TextBlock Text="处理建议" Style="{StaticResource SF.Style.SectionTitle}" Margin="0,10,0,6"/>
                                     <ItemsControl ItemsSource="{Binding Advice}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding}" Style="{StaticResource MM.Hint}" Margin="0 0 0 3"/>
+                                                <TextBlock Text="{Binding}" Style="{StaticResource SF.Style.Hint}" Margin="0,0,0,3"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

@@ -482,8 +482,15 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
         /// <summary>正在运行的工站数。</summary>
         public int RunningCount => Lines.Sum(l => l.Stations.Count(s => s.State == MesState.Run));
 
-        /// <summary>连不上的工站数。</summary>
-        public int OfflineCount => Lines.Sum(l => l.Stations.Count(s => s.State == MesState.Offline));
+        /// <summary>离线数：离线工站 + 读值陈旧的离散设备。</summary>
+        /// <remarks>
+        /// 与 Web 端 MesSnapshot.OfflineCount 同一口径。两者合并统计是有意的：
+        /// 对操作员来说它们是同一件事——「这台的数据现在不可信」。
+        /// 此前这里只数工站，同一套现场网页上报 3、桌面端报 2，
+        /// 看的人会以为有一台只在一边掉线了。
+        /// </remarks>
+        public int OfflineCount =>
+            Lines.Sum(l => l.Stations.Count(s => s.State == MesState.Offline) + l.Solo.Count(d => d.Stale));
 
         /// <summary>未确认报警条数。</summary>
         public int ActiveAlarmCount => Alarms.Count(a => !a.Acked);

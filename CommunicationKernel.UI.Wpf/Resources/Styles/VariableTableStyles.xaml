@@ -42,32 +42,33 @@
         </Style.Triggers>
     </Style>
 
+    <!-- 类型徽标：对齐 Web 的 .type —— 描边式（透明底、1px 实体色边、ink 色等宽字）。
+         默认档就是「整数」那一档，与 Web 的 TypeClass 一致（_ => "int"）：
+         UInt16 / Int64 这些没单列的类型都归到蓝色，而不是落成一块无色的灰。 -->
     <Style x:Key="SF.Style.VarTypeBadgeBorder" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="3"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Var.Type.Int16.Border}"/>
         <Style.Triggers>
             <DataTrigger Binding="{Binding DataType}" Value="Bool">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.Bool.Bg}"/>
-            </DataTrigger>
-            <DataTrigger Binding="{Binding DataType}" Value="Int16">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.Int16.Bg}"/>
-            </DataTrigger>
-            <DataTrigger Binding="{Binding DataType}" Value="Int32">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.Int32.Bg}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Var.Type.Bool.Border}"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding DataType}" Value="Float">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.Float.Bg}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Var.Type.Float.Border}"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding DataType}" Value="Double">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.Double.Bg}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Var.Type.Float.Border}"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding DataType}" Value="String">
-                <Setter Property="Background" Value="{StaticResource SF.Brush.Var.Type.String.Bg}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Var.Type.String.Border}"/>
             </DataTrigger>
         </Style.Triggers>
     </Style>
 
     <Style x:Key="SF.Style.VarTypeBadgeText" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+        <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Var.Type.Int16.Fg}"/>
         <Style.Triggers>
             <DataTrigger Binding="{Binding DataType}" Value="Bool">
                 <Setter Property="Foreground" Value="{StaticResource SF.Brush.Var.Type.Bool.Fg}"/>

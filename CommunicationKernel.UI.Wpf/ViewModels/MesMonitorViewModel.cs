@@ -7,25 +7,32 @@
 //       MesControlService。
 //
 // 与 Web 端的关系：
-//   对应 CommunicationKernel.UI.WebMaster/Components/Pages/Index.razor。
-//   两端各一份实现，规则逐条一致。
+//   对应 CommunicationKernel.UI.WebMaster/Components/Pages/Index.razor，规则逐条一致：
+//     · 全部产线纵向排在一页里，不做产线切换——有两条线的现场，
+//       网页上一眼看全，桌面端要来回切，那就不是同一个产品了；
+//     · 顶部六格汇总，口径与 Web 的 MesSnapshot 相同；
+//     · 产线状态徽标按「报警 › 保持中的指令 › 读回来的状态」取；
+//     · 启停复位<b>不因点位未配、设备未连而置灰</b>，只在下发途中置灰。
+//       真正的关口在下发之前那一道（MesControlGuard），按钮的灰只是护栏——
+//       拿掉它不会让任何一帧写出去，却能把「为什么按不动」从一个要悬停才看得见
+//       的提示，变成按一下就出现在结果条上的一句话；
+//     · 启动与复位下发前要确认，<b>停止不确认</b>——挡住让设备动起来的那两个，
+//       绝不给「停」加一道门。
 //
 // 分工：
 //   本类<b>不算任何东西</b>。状态怎么判、报警成不成立、值陈不陈旧，全在
 //   MesDataSource 里；能不能按、按了写什么，全在 MesControlService 与
 //   MesControlGuard 里。这里只负责把结果搬到可绑定的对象上。
-//   把判断逻辑挪进 ViewModel 的后果是两套规则——监控页说这一站在跑，
-//   下发时关口说它离线。
 //
 // 关于刷新：
 //   每秒一份新快照。集合<b>就地更新</b>，不整体重建：
 //     · 重建会清掉列表选中项，正在看的那条报警详情会跳回列表；
 //     · 更要命的是参数输入框——用户打到一半，一秒后框被换掉，字丢了。
-//   参数的输入值是<b>用户的</b>，刷新永远不碰它；快照只更新旁边的回显。
+//   产线、报警、参数都按 Id 对齐；工站按下标对齐（第 N 站永远是第 N 站）。
 //
-// 关于定时器：
-//   定时器不在这里，在页面 code-behind 里。本类只提供 Refresh()。
-//   DispatcherTimer 需要 Dispatcher，放进来这个类就没法在测试里跑了。
+// 关于定时器与弹窗：
+//   都不在这里。定时器在页面里（DispatcherTimer 要 Dispatcher）；
+//   确认框由页面通过 <see cref="Confirm"/> 回调提供——ViewModel 弹窗就没法测了。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -41,12 +48,88 @@ using CommunicationKernel.UI.Wpf.Services.Mes;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels;
 
+/// <summary>产线状态徽标的几档，对应 Web 的 .state.run / .stop / .alarm / .off / .going / .halting / .mixed。</summary>
+public enum BadgeKind {
+    /// <summary>在跑，或启动已到位。</summary>
+    Run,
+
+    /// <summary>停着，或停止已到位。</summary>
+    Stop,
+
+    /// <summary>有工站报警。</summary>
+    Alarm,
+
+    /// <summary>离线。</summary>
+    Off,
+
+    /// <summary>发了启动、还有工站没到位。</summary>
+    Going,
+
+    /// <summary>发了停止、还有工站没到位。</summary>
+    Halting,
+
+    /// <summary>同一条线上启动与停止的保持并存。</summary>
+    Mixed,
+}
+
+/// <summary>「为什么按不动」那句话该链到哪一页。</summary>
+public enum WhyGoto {
+    /// <summary>不需要链。</summary>
+    None,
+
+    /// <summary>产线配置页：没配点位、变量被删。</summary>
+    Lines,
+
+    /// <summary>变量配置页：变量是只读的。</summary>
+    Variables,
+
+    /// <summary>设备管理页：设备没连上。</summary>
+    Devices,
+}
+
+/// <summary>
+/// 一次待确认的下发。
+/// </summary>
+/// <remarks>
+/// 把「对象」和「会写什么」「涉及哪几台」摊开——只问「确定吗」的话，
+/// 点错了产线也照样会按确定。
+/// </remarks>
+public sealed class CommandAsk {
+
+    /// <summary>动作。</summary>
+    public MesCommand Command { get; set; }
+
+    /// <summary>弹窗标题：「确认启动」或「确认复位」。</summary>
+    public string Title => Command == MesCommand.Start ? "确认启动" : "确认复位";
+
+    /// <summary>对象，形如「SMT-16线 · 整线」。</summary>
+    public string Target { get; set; } = "";
+
+    /// <summary>将执行什么，形如「向 3 个工站写 R100=1，脉冲 300ms」。</summary>
+    public string Detail { get; set; } = "";
+
+    /// <summary>
+    /// 整线下发时逐个列出会动的工站；单站时为空串。
+    /// </summary>
+    /// <remarks>
+    /// 只说「向 3 个工站下发」不够——现场要确认的是<b>哪三台</b>周围有没有人。
+    /// </remarks>
+    public string Stations { get; set; } = "";
+
+    /// <summary>
+    /// 弹窗里的警示句，写清楚会发生什么物理动作。
+    /// </summary>
+    /// <remarks>
+    /// 泛泛地问「确定吗」的话，人人都是直接点确定。
+    /// </remarks>
+    public IReadOnlyList<string> Warnings { get; set; } = new List<string>();
+}
+
 /// <summary>
 /// MES 监控页 ViewModel。
 /// </summary>
 /// <remarks>
-/// 单例：监控页是转场页，反复进出；每次新建一份会把产线选择和报警确认状态
-/// 一起丢掉。
+/// 单例：监控页是转场页，反复进出；每次新建一份会把报警确认状态一起丢掉。
 /// </remarks>
 public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
 
@@ -81,19 +164,19 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         _control = control;
         _log = log;
 
-        StartCommand = new RelayCommand(() => Send(-1, MesCommand.Start), () => LineControls.Start.Allowed);
-        StopCommand = new RelayCommand(() => Send(-1, MesCommand.Stop), () => LineControls.Stop.Allowed);
-        ResetCommand = new RelayCommand(() => Send(-1, MesCommand.Reset), () => LineControls.Reset.Allowed);
+        StartCommand = new RelayCommand<LineBlock>(l => Ask(l, -1, MesCommand.Start), _ => !Busy);
+        StopCommand = new RelayCommand<LineBlock>(l => Send(l?.Id, -1, MesCommand.Stop), _ => !Busy);
+        ResetCommand = new RelayCommand<LineBlock>(l => Ask(l, -1, MesCommand.Reset), _ => !Busy);
 
-        StationStartCommand = new RelayCommand<StationTile>(s => Send(s.Index, MesCommand.Start));
-        StationStopCommand = new RelayCommand<StationTile>(s => Send(s.Index, MesCommand.Stop));
-        StationResetCommand = new RelayCommand<StationTile>(s => Send(s.Index, MesCommand.Reset));
+        StationStartCommand = new RelayCommand<StationTile>(s => AskStation(s, MesCommand.Start), _ => !Busy);
+        StationStopCommand = new RelayCommand<StationTile>(s => Send(s?.LineId, s?.Index ?? -1, MesCommand.Stop), _ => !Busy);
+        StationResetCommand = new RelayCommand<StationTile>(s => AskStation(s, MesCommand.Reset), _ => !Busy);
 
         AckAlarmCommand = new RelayCommand<AlarmTile>(AckAlarm);
         AckAllCommand = new RelayCommand(AckAll, () => Alarms.Count > 0);
-        CancelHoldCommand = new RelayCommand(CancelHold, () => Holding);
+        CancelHoldCommand = new RelayCommand<LineBlock>(CancelHold);
 
-        WriteParamCommand = new RelayCommand<ParamTile>(WriteParam);
+        WriteParamCommand = new RelayCommand<ParamTile>(WriteParam, _ => !Busy);
 
         // 保持状态从后台线程发来。不订阅的话，「保持中」那条横幅要等下一次
         // 快照刷新才更新——而撤销保持是立刻生效的，中间那一秒界面在说假话
@@ -103,50 +186,52 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     }
 
     // =========================================================================
+    // 确认回调
+    // =========================================================================
+
+    /// <summary>
+    /// 启动 / 复位下发前的确认。返回 true 才下发。
+    /// </summary>
+    /// <remarks>
+    /// 由页面提供（弹一个确认框）。为 null 时直接下发——只有测试会这样用；
+    /// 页面构造时一定会挂上。
+    /// </remarks>
+    public Func<CommandAsk, bool> Confirm { get; set; }
+
+    // =========================================================================
+    // 汇总：.mes-sum
+    // =========================================================================
+
+    /// <summary>产线条数。</summary>
+    public int LineCount { get; private set; }
+
+    /// <summary>离散设备数。</summary>
+    public int SoloCount { get; private set; }
+
+    /// <summary>设备合计：工站 + 离散设备。</summary>
+    public int DeviceCount { get; private set; }
+
+    /// <summary>运行中的工站数。</summary>
+    public int RunningCount { get; private set; }
+
+    /// <summary>离线数：离线工站 + 读值陈旧的离散设备。</summary>
+    public int OfflineCount { get; private set; }
+
+    /// <summary>未确认的报警条数。</summary>
+    public int ActiveAlarmCount { get; private set; }
+
+    /// <summary>有未确认报警时「活动报警」那一格要变红。</summary>
+    public bool HasActiveAlarm => ActiveAlarmCount > 0;
+
+    // =========================================================================
     // 产线
     // =========================================================================
 
-    /// <summary>全部产线，顶部选择器绑定这里。</summary>
-    public ObservableCollection<LineTab> Lines { get; } = new ObservableCollection<LineTab>();
-
-    /// <summary>当前选中的产线 Id。</summary>
-    private string _lineId = "";
-
-    /// <summary>当前选中的产线 Id。</summary>
-    public string LineId {
-        get => _lineId;
-        set {
-            if (!SetProperty(ref _lineId, value ?? "")) return;
-            Refresh();
-        }
-    }
-
-    /// <summary>当前产线的快照；没有产线时为 null。</summary>
-    private MesLine _line;
-
-    /// <summary>产线名。</summary>
-    public string LineName => _line?.Name ?? "";
-
-    /// <summary>线主控描述。</summary>
-    public string ControllerText =>
-        _line == null || _line.Controller.Length == 0
-            ? "未选线主控 · 整线状态由工站推导"
-            : _line.Controller + " · " + _line.ControllerEndpoint;
-
-    /// <summary>整线状态的英文短标，形如 RUN / ALARM。</summary>
-    public string StateCode => _line == null ? "—" : MesDisplay.Code(_line.State);
-
-    /// <summary>整线状态的中文名。</summary>
-    public string StateText => _line == null ? "尚未配置产线" : MesDisplay.Text(_line.State);
-
-    /// <summary>整线状态，供界面按档位换色。</summary>
-    public MesState State => _line?.State ?? MesState.Offline;
-
-    /// <summary>班次指标。</summary>
-    public MesKpi Kpi => _line?.Kpi ?? new MesKpi();
+    /// <summary>全部产线，纵向排列。</summary>
+    public ObservableCollection<LineBlock> Lines { get; } = new ObservableCollection<LineBlock>();
 
     /// <summary>有没有产线可看。</summary>
-    public bool HasLine => _line != null;
+    public bool HasLine => Lines.Count > 0;
 
     /// <summary>没有产线时显示引导区。</summary>
     public Visibility EmptyVisibility => HasLine ? Visibility.Collapsed : Visibility.Visible;
@@ -154,30 +239,11 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <summary>有产线时才显示主体。</summary>
     public Visibility BodyVisibility => HasLine ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>产线选择器只在有两条以上时才有意义。</summary>
-    public Visibility LineTabsVisibility =>
-        Lines.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-
-    // =========================================================================
-    // 工站与独立设备
-    // =========================================================================
-
-    /// <summary>工艺流上的工站。</summary>
-    public ObservableCollection<StationTile> Stations { get; } =
-        new ObservableCollection<StationTile>();
-
-    /// <summary>不参与启停的独立设备。</summary>
-    public ObservableCollection<SoloTile> Solo { get; } = new ObservableCollection<SoloTile>();
-
-    /// <summary>没有独立设备时整块收起。</summary>
-    public Visibility SoloVisibility =>
-        Solo.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
     // =========================================================================
     // 报警
     // =========================================================================
 
-    /// <summary>当前活动报警。</summary>
+    /// <summary>当前活动报警（全部产线）。</summary>
     public ObservableCollection<AlarmTile> Alarms { get; } = new ObservableCollection<AlarmTile>();
 
     /// <summary>活动报警条数。</summary>
@@ -195,9 +261,8 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// 报警入口上的一句话；无报警时说无报警。
     /// </summary>
     /// <remarks>
-    /// 挑<b>最严重</b>的那条，不是最早的那条。
-    /// 报警按配置顺序产出，而配置顺序和轻重没有关系：一条预警配在前面时，
-    /// 后来发生的严重报警会被压在下面，入口上写的还是那条预警——
+    /// 挑<b>最严重</b>的那条，不是最早的那条。报警按配置顺序产出，而配置顺序
+    /// 和轻重没有关系：一条预警配在前面时，后来发生的严重报警会被压在下面——
     /// 而入口这一行往往是操作员唯一会看的地方。
     /// </remarks>
     public string AlarmHeadline {
@@ -229,32 +294,8 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         Detail != null ? Visibility.Visible : Visibility.Collapsed;
 
     // =========================================================================
-    // 控制
+    // 下发结果与在途
     // =========================================================================
-
-    /// <summary>整线三个按钮各自能不能按。</summary>
-    private MesControls _lineControls = new MesControls();
-
-    /// <summary>整线三个按钮各自能不能按。</summary>
-    public MesControls LineControls {
-        get => _lineControls;
-        private set {
-            _lineControls = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(StartReason));
-            OnPropertyChanged(nameof(StopReason));
-            OnPropertyChanged(nameof(ResetReason));
-        }
-    }
-
-    /// <summary>启动按钮按不了时的原因；能按时说会写什么。</summary>
-    public string StartReason => LineControls.Start.Reason;
-
-    /// <summary>停止按钮的提示。</summary>
-    public string StopReason => LineControls.Stop.Reason;
-
-    /// <summary>复位按钮的提示。</summary>
-    public string ResetReason => LineControls.Reset.Reason;
 
     /// <summary>最近一次下发的结果。</summary>
     private string _outcome = "";
@@ -268,10 +309,10 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         }
     }
 
-    /// <summary>最近一次下发的轻重，供界面换色。</summary>
+    /// <summary>最近一次下发的轻重。</summary>
     private MesOutcomeLevel _outcomeLevel;
 
-    /// <summary>最近一次下发的轻重。</summary>
+    /// <summary>最近一次下发的轻重，供界面换色。</summary>
     public MesOutcomeLevel OutcomeLevel {
         get => _outcomeLevel;
         private set => SetProperty(ref _outcomeLevel, value);
@@ -281,68 +322,23 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     public Visibility OutcomeVisibility =>
         Outcome.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    // =========================================================================
-    // 指令保持
-    // =========================================================================
-
-    /// <summary>这条线在不在保持中。</summary>
-    private bool _holding;
-
-    /// <summary>这条线在不在保持中。</summary>
-    public bool Holding {
-        get => _holding;
-        private set {
-            if (!SetProperty(ref _holding, value)) return;
-            OnPropertyChanged(nameof(HoldVisibility));
-            CancelHoldCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    /// <summary>保持横幅可见性。</summary>
-    public Visibility HoldVisibility => Holding ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>下发在途。</summary>
+    private bool _busy;
 
     /// <summary>
-    /// 保持横幅上的一句话。
+    /// 下发在途。
     /// </summary>
     /// <remarks>
-    /// 启动与停止的数字<b>分开报</b>，不合成一个「保持 N 站」：
-    /// 整线按了启动、又把其中一站单独按停之后，这条线上同时存在两种相反的
-    /// 意图，合成一个数字会让操作员以为整条线都在往同一个方向走。
+    /// 这是按钮唯一会置灰的情形。那不是「不能做」，是「正在做」——
+    /// 此时再按会让两帧写入挤在一起。
     /// </remarks>
-    private string _holdText = "";
-
-    /// <summary>保持横幅上的一句话。</summary>
-    public string HoldText {
-        get => _holdText;
-        private set => SetProperty(ref _holdText, value);
-    }
-
-    /// <summary>还没到位、正在继续下发的工站。</summary>
-    private string _holdPending = "";
-
-    /// <summary>还没到位、正在继续下发的工站。</summary>
-    public string HoldPending {
-        get => _holdPending;
+    public bool Busy {
+        get => _busy;
         private set {
-            if (!SetProperty(ref _holdPending, value)) return;
-            OnPropertyChanged(nameof(HoldPendingVisibility));
+            if (!SetProperty(ref _busy, value)) return;
+            RaiseCanExecuteChanged();
         }
     }
-
-    /// <summary>全部到位时不显示「未到位」那一行。</summary>
-    public Visibility HoldPendingVisibility =>
-        HoldPending.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    // =========================================================================
-    // 可下发参数
-    // =========================================================================
-
-    /// <summary>这条线登记的可下发参数。</summary>
-    public ObservableCollection<ParamTile> Params { get; } = new ObservableCollection<ParamTile>();
-
-    /// <summary>没有登记参数时整块收起。</summary>
-    public Visibility ParamsVisibility =>
-        Params.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     // =========================================================================
     // 刷新时刻
@@ -361,32 +357,32 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     // 命令
     // =========================================================================
 
-    /// <summary>整线启动。</summary>
-    public RelayCommand StartCommand { get; }
+    /// <summary>整线启动（先确认）。</summary>
+    public RelayCommand<LineBlock> StartCommand { get; }
 
-    /// <summary>整线停止。</summary>
-    public RelayCommand StopCommand { get; }
+    /// <summary>整线停止（不确认）。</summary>
+    public RelayCommand<LineBlock> StopCommand { get; }
 
-    /// <summary>整线复位。</summary>
-    public RelayCommand ResetCommand { get; }
+    /// <summary>整线复位（先确认）。</summary>
+    public RelayCommand<LineBlock> ResetCommand { get; }
 
-    /// <summary>单站启动。</summary>
+    /// <summary>单站启动（先确认）。</summary>
     public RelayCommand<StationTile> StationStartCommand { get; }
 
-    /// <summary>单站停止。</summary>
+    /// <summary>单站停止（不确认）。</summary>
     public RelayCommand<StationTile> StationStopCommand { get; }
 
-    /// <summary>单站复位。</summary>
+    /// <summary>单站复位（先确认）。</summary>
     public RelayCommand<StationTile> StationResetCommand { get; }
 
     /// <summary>确认一条报警。</summary>
     public RelayCommand<AlarmTile> AckAlarmCommand { get; }
 
-    /// <summary>确认这条线上全部报警。</summary>
+    /// <summary>确认全部报警。</summary>
     public RelayCommand AckAllCommand { get; }
 
-    /// <summary>撤销这条线上的指令保持。</summary>
-    public RelayCommand CancelHoldCommand { get; }
+    /// <summary>撤销某条线上的指令保持。</summary>
+    public RelayCommand<LineBlock> CancelHoldCommand { get; }
 
     /// <summary>把某个参数的值写到各工站。</summary>
     public RelayCommand<ParamTile> WriteParamCommand { get; }
@@ -398,134 +394,80 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <summary>
     /// 取一份新快照并摆到界面上。
     /// </summary>
-    /// <remarks>
-    /// 由页面的定时器每秒调一次。全部集合<b>就地更新</b>——见文件头。
-    /// </remarks>
+    /// <remarks>由页面的定时器每秒调一次。全部集合就地更新——见文件头。</remarks>
     public void Refresh() {
         MesSnapshot snap = _mes.Snapshot();
 
         SyncLines(snap);
-
-        _line = snap.Lines.FirstOrDefault(l => l.Id == _lineId)
-            ?? snap.Lines.FirstOrDefault();
-
-        // 选中的线被删了（或第一次进来还没选），补上当前这条的 Id。
-        // 直接写字段：走 setter 会再跑一次 Refresh，无谓地多算一份快照
-        if (_line != null && _line.Id != _lineId) {
-            _lineId = _line.Id;
-            OnPropertyChanged(nameof(LineId));
-        }
-
-        SyncStations();
-        SyncSolo();
-        SyncParams();
         SyncAlarms(snap);
-        SyncHold();
 
-        LineControls = _line?.Controls ?? new MesControls();
+        LineCount = snap.LineCount;
+        SoloCount = snap.SoloCount;
+        DeviceCount = snap.DeviceCount;
+        RunningCount = snap.RunningCount;
+        OfflineCount = snap.OfflineCount;
+        ActiveAlarmCount = snap.ActiveAlarmCount;
+
         UpdatedAt = DateTime.Now.ToString("HH:mm:ss");
 
-        OnPropertyChanged(nameof(LineName));
-        OnPropertyChanged(nameof(ControllerText));
-        OnPropertyChanged(nameof(StateCode));
-        OnPropertyChanged(nameof(StateText));
-        OnPropertyChanged(nameof(State));
-        OnPropertyChanged(nameof(Kpi));
+        OnPropertyChanged(nameof(LineCount));
+        OnPropertyChanged(nameof(SoloCount));
+        OnPropertyChanged(nameof(DeviceCount));
+        OnPropertyChanged(nameof(RunningCount));
+        OnPropertyChanged(nameof(OfflineCount));
+        OnPropertyChanged(nameof(ActiveAlarmCount));
+        OnPropertyChanged(nameof(HasActiveAlarm));
         OnPropertyChanged(nameof(HasLine));
         OnPropertyChanged(nameof(EmptyVisibility));
         OnPropertyChanged(nameof(BodyVisibility));
-        OnPropertyChanged(nameof(LineTabsVisibility));
-        OnPropertyChanged(nameof(SoloVisibility));
-        OnPropertyChanged(nameof(ParamsVisibility));
 
         RaiseCanExecuteChanged();
     }
 
-    /// <summary>同步产线选择器。</summary>
-    /// <param name="snap">当前快照。</param>
-    private void SyncLines(MesSnapshot snap) {
-        // 产线数量变化很少，整体重建代价可以忽略；
-        // 而它没有输入框也没有选中态（选中由 LineId 单独持有），重建无害
-        if (Lines.Count == snap.Lines.Count
-            && Lines.Select(t => t.Id).SequenceEqual(snap.Lines.Select(l => l.Id))) {
-
-            for (int i = 0; i < Lines.Count; i++)
-                Lines[i].Apply(snap.Lines[i], _lineId);
-
-            return;
-        }
-
-        Lines.Clear();
-        foreach (MesLine l in snap.Lines)
-            Lines.Add(new LineTab(l, _lineId));
-    }
-
-    /// <summary>同步工站卡片。</summary>
-    private void SyncStations() {
-        IReadOnlyList<MesStation> list = _line?.Stations ?? new List<MesStation>();
-
-        Resize(Stations, list.Count, () => new StationTile());
-
-        for (int i = 0; i < list.Count; i++)
-            Stations[i].Apply(list[i]);
-    }
-
-    /// <summary>同步独立设备。</summary>
-    private void SyncSolo() {
-        IReadOnlyList<MesSoloDevice> list = _line?.Solo ?? new List<MesSoloDevice>();
-
-        Resize(Solo, list.Count, () => new SoloTile());
-
-        for (int i = 0; i < list.Count; i++)
-            Solo[i].Apply(list[i]);
-    }
-
     /// <summary>
-    /// 同步参数行。
+    /// 同步产线块。
     /// </summary>
+    /// <param name="snap">当前快照。</param>
     /// <remarks>
-    /// 只更新回显，<b>不碰输入框</b>。用户打到一半、一秒后框里的字被换掉，
-    /// 是这一页最容易踩的坑——而且踩了之后很难查：它只在打字慢的时候出现。
+    /// 按 Id 对齐：配置页里删掉中间一条线之后，按下标对齐会把第 3 条线上
+    /// 正在输入的参数值挪到第 2 条线上。
     /// </remarks>
-    private void SyncParams() {
-        IReadOnlyList<MesParam> list = _line?.Params ?? new List<MesParam>();
-
-        // 参数<b>按 Id 对齐</b>而不是按下标：配置页里删掉中间一个参数之后，
-        // 按下标对齐会把第 3 个参数的输入值移花接木到第 2 个上
-        for (int i = Params.Count - 1; i >= 0; i--) {
-            if (!list.Any(p => p.Id == Params[i].Id))
-                Params.RemoveAt(i);
+    private void SyncLines(MesSnapshot snap) {
+        for (int i = Lines.Count - 1; i >= 0; i--) {
+            if (!snap.Lines.Any(l => l.Id == Lines[i].Id))
+                Lines.RemoveAt(i);
         }
 
-        for (int i = 0; i < list.Count; i++) {
-            MesParam p = list[i];
-            ParamTile tile = Params.FirstOrDefault(t => t.Id == p.Id);
+        for (int i = 0; i < snap.Lines.Count; i++) {
+            MesLine l = snap.Lines[i];
+            LineBlock block = Lines.FirstOrDefault(b => b.Id == l.Id);
 
-            if (tile == null) {
-                tile = new ParamTile();
-                Params.Add(tile);
+            if (block == null) {
+                block = new LineBlock();
+                Lines.Insert(Math.Min(i, Lines.Count), block);
             }
 
-            tile.Apply(p);
+            MesHold hold = _control.Holds.FirstOrDefault(h => h.LineId == l.Id);
+            int alarms = snap.Alarms.Count(a => a.LineId == l.Id && !a.Acked);
+
+            block.Apply(l, hold, alarms);
         }
     }
 
-    /// <summary>同步报警列表。</summary>
+    /// <summary>同步报警列表（全部产线）。</summary>
     /// <param name="snap">当前快照。</param>
+    /// <remarks>
+    /// 按 Id 对齐：报警按<b>配置顺序</b>产出，一条后来才成立的报警可能排到
+    /// 已有报警的前面。按下标对齐时，已有报警的对象会被就地改写成新报警的内容——
+    /// 人刚点开「飞达缺料」的详情，下一秒同一个面板变成「AOI NG」的内容。
+    /// </remarks>
     private void SyncAlarms(MesSnapshot snap) {
-        List<MesAlarm> mine = snap.Alarms
-            .Where(a => _line == null || a.LineId == _line.Id)
-            .ToList();
-
-        // 同样按 Id 对齐：报警是会消失的，按下标更新会让一条报警的详情
-        // 突然变成另一条的内容，而标题看起来没变
         for (int i = Alarms.Count - 1; i >= 0; i--) {
-            if (!mine.Any(a => a.Id == Alarms[i].Id))
+            if (!snap.Alarms.Any(a => a.Id == Alarms[i].Id))
                 Alarms.RemoveAt(i);
         }
 
-        for (int i = 0; i < mine.Count; i++) {
-            MesAlarm a = mine[i];
+        foreach (MesAlarm a in snap.Alarms) {
             AlarmTile tile = Alarms.FirstOrDefault(t => t.Id == a.Id);
 
             if (tile == null) {
@@ -536,9 +478,8 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             tile.Apply(a);
         }
 
-        // 正在看详情的那条报警清除了，把详情收起来。
-        // 不收的话，面板会一直停在一条已经不存在的报警上，
-        // 而「确认」按钮点下去什么也不会发生
+        // 正在看的那条报警清除了，把详情收起来。不收的话，面板会一直停在一条
+        // 已经不存在的报警上，而「确认」按钮点下去什么也不会发生
         if (Detail != null && !Alarms.Contains(Detail))
             Detail = null;
 
@@ -548,66 +489,147 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         OnPropertyChanged(nameof(HasAlarm));
     }
 
-    /// <summary>同步保持横幅。</summary>
-    private void SyncHold() {
-        MesHold h = _line == null
-            ? null
-            : _control.Holds.FirstOrDefault(x => x.LineId == _line.Id);
-
-        Holding = h != null;
-
-        if (h == null) {
-            HoldText = "";
-            HoldPending = "";
-            return;
-        }
-
-        List<string> parts = new List<string>();
-        if (h.StartHeld > 0) parts.Add("启动 " + h.StartHeld + " 站");
-        if (h.StopHeld > 0) parts.Add("停止 " + h.StopHeld + " 站");
-
-        HoldText = "指令保持中：" + string.Join(" · ", parts)
-            + "　已保持 " + h.Elapsed + "，第 " + h.Round + " 轮";
-
-        HoldPending = h.Pending.Count == 0
-            ? ""
-            : "未到位：" + string.Join("、", h.Pending);
-    }
-
-    /// <summary>
-    /// 把集合调整到指定长度，多退少补。
-    /// </summary>
-    /// <typeparam name="T">元素类型。</typeparam>
-    /// <param name="list">目标集合。</param>
-    /// <param name="count">目标长度。</param>
-    /// <param name="make">造一个新元素。</param>
-    /// <remarks>
-    /// 工站按下标对齐是对的——它们的顺序就是工艺顺序，第 N 站永远是第 N 站。
-    /// 报警和参数不行，那两个要按 Id 对齐，见各自的注释。
-    /// </remarks>
-    private static void Resize<T>(ObservableCollection<T> list, int count, Func<T> make) {
-        while (list.Count > count) list.RemoveAt(list.Count - 1);
-        while (list.Count < count) list.Add(make());
-    }
-
     // =========================================================================
     // 下发
     // =========================================================================
 
+    /// <summary>单站启动 / 复位：先确认。</summary>
+    /// <param name="s">工站卡片。</param>
+    /// <param name="command">动作。</param>
+    private void AskStation(StationTile s, MesCommand command) {
+        if (s == null) return;
+
+        LineBlock line = Lines.FirstOrDefault(l => l.Id == s.LineId);
+        Ask(line, s.Index, command);
+    }
+
+    /// <summary>
+    /// 启动 / 复位：摊开确认信息，确认后下发。
+    /// </summary>
+    /// <param name="line">产线块。</param>
+    /// <param name="stationIndex">工站序号；-1 表示整线。</param>
+    /// <param name="command">动作。</param>
+    /// <remarks>
+    /// 下发不了就不开确认框——那个框是用来问「真要让设备动吗」的，
+    /// 而这里根本动不了，直接把原因摆到结果条上。
+    /// <para>
+    /// 唯独<b>「没连上」要放行</b>：下发路径会先去连一次再写。这一层拦掉的话，
+    /// 「点启动先连接」就永远走不到——Web 端曾经犯过这个错：「停止」不过弹窗
+    /// 所以能连上，「启动」过弹窗反而被自己拦死。
+    /// </para>
+    /// </remarks>
+    private void Ask(LineBlock line, int stationIndex, MesCommand command) {
+        if (line == null || line.Source == null) return;
+
+        MesLine l = line.Source;
+        bool whole = stationIndex < 0;
+
+        if (!whole && stationIndex >= l.Stations.Count) return;
+
+        MesControlCheck check = whole
+            ? Pick(l.Controls, command)
+            : Pick(l.Stations[stationIndex].Controls, command);
+
+        if (!check.Allowed && check.Block != MesBlock.Offline) {
+            OutcomeLevel = MesOutcomeLevel.Error;
+            Outcome = check.Reason;
+            return;
+        }
+
+        CommandAsk ask = new CommandAsk {
+            Command = command,
+            Target = whole ? l.Name + " · 整线" : l.Name + " · " + l.Stations[stationIndex].Name,
+            Detail = check.Reason,
+            Stations = whole ? StationList(l, command) : "",
+            Warnings = WarningsFor(command),
+        };
+
+        if (Confirm != null && !Confirm(ask)) return;
+
+        Send(l.Id, stationIndex, command);
+    }
+
+    /// <summary>
+    /// 确认框里的警示句。
+    /// </summary>
+    /// <param name="command">动作。</param>
+    /// <returns>警示句列表。</returns>
+    /// <remarks>
+    /// 启动按下去之后不会停，这件事必须<b>按之前</b>就说清楚——一个按完还会
+    /// 自己继续发指令、而且没有期限的按钮，操作员有权在按下前知道它会一直发到什么时候。
+    /// </remarks>
+    public static IReadOnlyList<string> WarningsFor(MesCommand command) {
+        if (command == MesCommand.Start) {
+            return new List<string> {
+                "上面列出的设备会同时开始动作。确认现场无人在这些设备的行程内，防护门已关闭。",
+                "按下之后这个状态会一直保持住：每 5 秒核一次，工站掉出运行状态（掉线、断电重启、"
+                    + "被现场停掉）就重新下发，没有期限——断电检修的设备再上电时也会被自动启动。"
+                    + "报警的工站会退出保持，清除报警后要重新按一次；按「停止」「复位」或「撤销保持」可随时解除。",
+            };
+        }
+
+        return new List<string> {
+            "复位会清除已锁存的故障。故障原因若未排除，设备可能随即再次动作。",
+        };
+    }
+
+    /// <summary>
+    /// 整线下发时逐个列出会动的工站。
+    /// </summary>
+    /// <param name="line">产线快照。</param>
+    /// <param name="command">动作。</param>
+    /// <returns>形如「将动作：A、B  ·  先连接再动作：C  ·  跳过：D」。</returns>
+    /// <remarks>
+    /// 「没连上」不是跳过，是会先去连一次。列到跳过里，操作员会以为这几台
+    /// 不会动，而它们连上之后照样动——确认框问的正是「这些设备周围有没有人」，
+    /// 答错了就白问了。
+    /// </remarks>
+    public static string StationList(MesLine line, MesCommand command) {
+        List<string> go = new List<string>();
+        List<string> retry = new List<string>();
+        List<string> skip = new List<string>();
+
+        foreach (MesStation s in line.Stations) {
+            MesControlCheck c = Pick(s.Controls, command);
+
+            if (c.Allowed) go.Add(s.Name);
+            else if (c.Block == MesBlock.Offline) retry.Add(s.Name);
+            else skip.Add(s.Name);
+        }
+
+        List<string> parts = new List<string>();
+        if (go.Count > 0) parts.Add("将动作：" + string.Join("、", go));
+        if (retry.Count > 0) parts.Add("先连接再动作：" + string.Join("、", retry));
+        if (skip.Count > 0) parts.Add("跳过：" + string.Join("、", skip));
+
+        return parts.Count > 0 ? string.Join("  ·  ", parts) : "将动作：（无）";
+    }
+
+    /// <summary>取某个动作对应的那一项可用性。</summary>
+    /// <param name="c">三个按钮的可用性。</param>
+    /// <param name="command">动作。</param>
+    /// <returns>对应的那一项。</returns>
+    private static MesControlCheck Pick(MesControls c, MesCommand command) {
+        switch (command) {
+            case MesCommand.Start: return c.Start;
+            case MesCommand.Stop: return c.Stop;
+            default: return c.Reset;
+        }
+    }
+
     /// <summary>
     /// 下发一个动作。
     /// </summary>
+    /// <param name="lineId">产线 Id。</param>
     /// <param name="stationIndex">工站序号；-1 表示整线。</param>
     /// <param name="command">动作。</param>
     /// <remarks>
     /// 即发即忘：下发是异步的，界面不等它。等待会把界面卡住——
     /// 而整线下发要挨个连十台设备，最坏情况是十次超时叠加。
-    /// 结果由 <see cref="Outcome"/> 异步显示。
     /// </remarks>
-    private void Send(int stationIndex, MesCommand command) {
-        if (_line == null) return;
+    private void Send(string lineId, int stationIndex, MesCommand command) {
+        if (string.IsNullOrEmpty(lineId) || Busy) return;
 
-        string lineId = _line.Id;
         _ = SendAsync(lineId, stationIndex, command);
     }
 
@@ -616,23 +638,23 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <param name="stationIndex">工站序号；-1 表示整线。</param>
     /// <param name="command">动作。</param>
     private async Task SendAsync(string lineId, int stationIndex, MesCommand command) {
-        MesControlOutcome r;
+        Busy = true;
 
         try {
-            r = await _control.ExecuteAsync(lineId, stationIndex, command).ConfigureAwait(true);
+            MesControlOutcome r = await _control.ExecuteAsync(lineId, stationIndex, command).ConfigureAwait(true);
+
+            OutcomeLevel = r.Level;
+            Outcome = r.Message;
         } catch (Exception ex) {
             // 下发路径上的异常绝不能静默：操作员会以为指令发出去了。
-            // MesControlService 内部已经把可预期的失败包成 Outcome，
-            // 走到这里的是真正的意外
+            // MesControlService 内部已经把可预期的失败包成 Outcome，走到这里的是真正的意外
             _log?.Error(Cat, "下发时发生意外异常: " + ex.Message, ex);
 
             OutcomeLevel = MesOutcomeLevel.Error;
             Outcome = "下发失败：" + ex.Message;
-            return;
+        } finally {
+            Busy = false;
         }
-
-        OutcomeLevel = r.Level;
-        Outcome = r.Message;
 
         Refresh();
     }
@@ -646,19 +668,20 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         Refresh();
     }
 
-    /// <summary>确认这条线上全部报警。</summary>
+    /// <summary>确认全部报警。</summary>
     private void AckAll() {
-        if (_line == null) return;
+        foreach (AlarmTile a in Alarms.ToList())
+            _mes.Acknowledge(a.Id);
 
-        _mes.AcknowledgeLine(_line.Name);
         Refresh();
     }
 
-    /// <summary>撤销这条线上的指令保持。</summary>
-    private void CancelHold() {
-        if (_line == null) return;
+    /// <summary>撤销某条线上的指令保持。</summary>
+    /// <param name="line">产线块。</param>
+    private void CancelHold(LineBlock line) {
+        if (line == null) return;
 
-        _control.CancelHold(_line.Id);
+        _control.CancelHold(line.Id);
         Refresh();
     }
 
@@ -667,12 +690,11 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// </summary>
     /// <param name="p">参数行。</param>
     /// <remarks>
-    /// 写完<b>清空输入框</b>。不清的话，那个值会一直留在框里，
-    /// 看起来像「当前设定值」——而它其实只是上一次输入的残留，
-    /// 真正的设定值在旁边的回显里，两者随时可能不一致。
+    /// 写成功才<b>清空输入框</b>。不清的话那个值会一直留在框里，看起来像
+    /// 「当前设定值」——而它只是上一次输入的残留。失败时留着，人改一下就能重发。
     /// </remarks>
     private void WriteParam(ParamTile p) {
-        if (_line == null || p == null) return;
+        if (p == null || Busy) return;
 
         string value = (p.Input ?? "").Trim();
         if (value.Length == 0) {
@@ -681,33 +703,30 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             return;
         }
 
-        string lineId = _line.Id;
-        _ = WriteParamAsync(lineId, p, value);
+        _ = WriteParamAsync(p, value);
     }
 
     /// <summary>真正的参数下发。</summary>
-    /// <param name="lineId">产线 Id。</param>
     /// <param name="p">参数行。</param>
     /// <param name="value">要写的值。</param>
-    private async Task WriteParamAsync(string lineId, ParamTile p, string value) {
-        MesControlOutcome r;
+    private async Task WriteParamAsync(ParamTile p, string value) {
+        Busy = true;
 
         try {
-            r = await _control.WriteParamAsync(lineId, p.Id, value).ConfigureAwait(true);
+            MesControlOutcome r = await _control.WriteParamAsync(p.LineId, p.Id, value).ConfigureAwait(true);
+
+            OutcomeLevel = r.Level;
+            Outcome = r.Message;
+
+            if (r.Success) p.Input = "";
         } catch (Exception ex) {
             _log?.Error(Cat, "参数下发时发生意外异常: " + ex.Message, ex);
 
             OutcomeLevel = MesOutcomeLevel.Error;
             Outcome = "参数下发失败：" + ex.Message;
-            return;
+        } finally {
+            Busy = false;
         }
-
-        OutcomeLevel = r.Level;
-        Outcome = r.Message;
-
-        // 只有真的写进去了才清空。失败时留着，人改一下就能重发，
-        // 不必对着回显把那个值重新敲一遍
-        if (r.Success) p.Input = "";
 
         Refresh();
     }
@@ -717,16 +736,17 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         StartCommand.RaiseCanExecuteChanged();
         StopCommand.RaiseCanExecuteChanged();
         ResetCommand.RaiseCanExecuteChanged();
+        StationStartCommand.RaiseCanExecuteChanged();
+        StationStopCommand.RaiseCanExecuteChanged();
+        StationResetCommand.RaiseCanExecuteChanged();
         AckAllCommand.RaiseCanExecuteChanged();
-        CancelHoldCommand.RaiseCanExecuteChanged();
+        WriteParamCommand.RaiseCanExecuteChanged();
     }
 
     /// <summary>
     /// 保持状态变了。
     /// </summary>
-    /// <remarks>
-    /// <b>来自后台线程</b>（保持循环），必须切回 UI 线程再动集合与属性。
-    /// </remarks>
+    /// <remarks><b>来自后台线程</b>（保持循环），必须切回 UI 线程。</remarks>
     private void OnHoldChanged() {
         Application app = Application.Current;
 
@@ -734,17 +754,12 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         if (app == null) return;
 
         if (app.Dispatcher.CheckAccess())
-            SyncHold();
+            Refresh();
         else
-            app.Dispatcher.BeginInvoke(new Action(SyncHold));
+            app.Dispatcher.BeginInvoke(new Action(Refresh));
     }
 
     /// <summary>退订保持事件。</summary>
-    /// <remarks>
-    /// 本类是单例，理论上活到进程结束。但不退订的话，测试里建出来的实例会
-    /// 一直挂在控制服务的事件上，下一个用例按下启动时上一个用例的 ViewModel
-    /// 还会跟着动。
-    /// </remarks>
     public void Dispose() {
         if (_disposed) return;
         _disposed = true;
@@ -753,222 +768,437 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     }
 }
 
-/// <summary>产线选择器上的一项。</summary>
-public sealed class LineTab : ViewModelBase {
-
-    /// <param name="l">产线快照。</param>
-    /// <param name="selectedId">当前选中的产线 Id。</param>
-    public LineTab(MesLine l, string selectedId) => Apply(l, selectedId);
+/// <summary>一条产线：.line。</summary>
+public sealed class LineBlock : ViewModelBase {
 
     /// <summary>产线 Id。</summary>
     public string Id { get; private set; } = "";
 
-    /// <summary>产线名。</summary>
-    private string _name = "";
+    /// <summary>最近一次的快照，确认框要从这里取工站清单。</summary>
+    public MesLine Source { get; private set; }
 
     /// <summary>产线名。</summary>
-    public string Name {
-        get => _name;
-        private set => SetProperty(ref _name, value);
-    }
+    public string Name { get; private set; } = "";
 
-    /// <summary>产线状态，供界面按档位换色。</summary>
-    private MesState _state;
+    /// <summary>线主控一句话；没选线主控时说由工站推导。</summary>
+    public string ControllerText { get; private set; } = "";
 
-    /// <summary>产线状态。</summary>
-    public MesState State {
-        get => _state;
-        private set => SetProperty(ref _state, value);
-    }
+    /// <summary>形如「3 站 · 0 在线」。</summary>
+    public string StationSummary { get; private set; } = "";
 
-    /// <summary>是否为当前选中的那条。</summary>
-    private bool _isSelected;
+    /// <summary>状态徽标文字。</summary>
+    public string BadgeText { get; private set; } = "";
 
-    /// <summary>是否为当前选中的那条。</summary>
-    public bool IsSelected {
-        get => _isSelected;
-        private set => SetProperty(ref _isSelected, value);
-    }
+    /// <summary>状态徽标档位。</summary>
+    public BadgeKind Badge { get; private set; }
 
-    /// <summary>用新快照刷新这一项。</summary>
+    /// <summary>状态徽标的悬停说明。</summary>
+    public string BadgeWhy { get; private set; } = "";
+
+    /// <summary>启动是否点亮（保持中）。</summary>
+    public bool StartLit { get; private set; }
+
+    /// <summary>停止是否点亮（保持中）。</summary>
+    public bool StopLit { get; private set; }
+
+    /// <summary>启动按钮提示。</summary>
+    public string StartReason { get; private set; } = "";
+
+    /// <summary>停止按钮提示。</summary>
+    public string StopReason { get; private set; } = "";
+
+    /// <summary>复位按钮提示。</summary>
+    public string ResetReason { get; private set; } = "";
+
+    /// <summary>
+    /// 三个都下发不了时摆在按钮旁边的那句话；能下发时为空串。
+    /// </summary>
+    /// <remarks>
+    /// 按下去也会说同一件事，但那要按一下才知道——而这一句在按之前就看得见。
+    /// </remarks>
+    public string WhyText { get; private set; } = "";
+
+    /// <summary>那句话该链到哪一页。</summary>
+    public WhyGoto WhyGoto { get; private set; }
+
+    /// <summary>那句话的可见性。</summary>
+    public Visibility WhyVisibility => WhyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>这条线上的未确认报警数。</summary>
+    public int AlarmCount { get; private set; }
+
+    /// <summary>有未确认报警时整块描红边。</summary>
+    public bool HasAlarm => AlarmCount > 0;
+
+    /// <summary>班次指标。</summary>
+    public MesKpi Kpi { get; private set; } = new MesKpi();
+
+    /// <summary>形如「工艺流 · 3 站」。</summary>
+    public string FlowTitle { get; private set; } = "";
+
+    /// <summary>工站卡片。</summary>
+    public ObservableCollection<StationTile> Stations { get; } = new ObservableCollection<StationTile>();
+
+    /// <summary>可下发参数。</summary>
+    public ObservableCollection<ParamTile> Params { get; } = new ObservableCollection<ParamTile>();
+
+    /// <summary>没有参数时不占位置。</summary>
+    public Visibility ParamsVisibility => Params.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>离散设备。</summary>
+    public ObservableCollection<SoloTile> Solo { get; } = new ObservableCollection<SoloTile>();
+
+    /// <summary>离散设备数。</summary>
+    public int SoloCount => Solo.Count;
+
+    /// <summary>这条线在不在保持中。</summary>
+    public bool Holding { get; private set; }
+
+    /// <summary>保持横幅可见性。</summary>
+    public Visibility HoldVisibility => Holding ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 保持横幅上的一句话。
+    /// </summary>
+    /// <remarks>
+    /// 启动与停止的数字<b>分开报</b>：整线按了启动、又把其中一站单独按停之后，
+    /// 这条线上同时存在两种相反的意图，合成一个数字会让操作员以为整条线
+    /// 都在往同一个方向走。
+    /// </remarks>
+    public string HoldText { get; private set; } = "";
+
+    /// <summary>还没到位、正在继续下发的工站。</summary>
+    public string HoldPending { get; private set; } = "";
+
+    /// <summary>全部到位时不显示「未到位」那一行。</summary>
+    public Visibility HoldPendingVisibility =>
+        HoldPending.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>用新快照刷新这一条线。</summary>
     /// <param name="l">产线快照。</param>
-    /// <param name="selectedId">当前选中的产线 Id。</param>
-    public void Apply(MesLine l, string selectedId) {
+    /// <param name="hold">这条线上的保持；没有时为 null。</param>
+    /// <param name="alarmCount">这条线上的未确认报警数。</param>
+    public void Apply(MesLine l, MesHold hold, int alarmCount) {
         Id = l.Id;
+        Source = l;
         Name = l.Name;
-        State = l.State;
-        IsSelected = l.Id == selectedId;
+        ControllerText = l.Controller.Length == 0
+            ? "未选线主控 · 整线状态由工站推导"
+            : "线主控 " + l.Controller + " · " + l.ControllerEndpoint;
+        StationSummary = l.Stations.Count + " 站 · " + l.OnlineCount + " 在线";
+        FlowTitle = "工艺流 · " + l.Stations.Count + " 站";
+        AlarmCount = alarmCount;
+        Kpi = l.Kpi;
+
+        ApplyBadge(l, hold);
+
+        StartLit = hold != null && hold.StartHeld > 0;
+        StopLit = hold != null && hold.StopHeld > 0;
+        StartReason = l.Controls.Start.Reason;
+        StopReason = l.Controls.Stop.Reason;
+        ResetReason = l.Controls.Reset.Reason;
+
+        ApplyWhy(l);
+        ApplyHold(hold);
+
+        SyncStations(l, hold);
+        SyncParams(l);
+        SyncSolo(l);
+
+        // 属性多，统一通知一遍即可：这个对象每秒刷一次，逐个比较的收益不大
+        OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>
+    /// 状态徽标：报警 › 保持中的指令 › 读回来的状态。
+    /// </summary>
+    /// <param name="l">产线快照。</param>
+    /// <param name="hold">保持；可为 null。</param>
+    /// <remarks>
+    /// 报警排第一是因为它要人到现场；保持排在读数之前，是因为
+    /// 「发了启动但还没跑起来」和「本来就没发过」必须分得开。
+    /// </remarks>
+    private void ApplyBadge(MesLine l, MesHold hold) {
+        string[] bad = l.Stations.Where(s => s.State == MesState.Alarm).Select(s => s.Name).ToArray();
+
+        if (bad.Length > 0) {
+            Badge = BadgeKind.Alarm;
+            BadgeText = "报警";
+            BadgeWhy = "工站报警：" + string.Join("、", bad)
+                + "。报警的工站已退出启动保持——清除报警后要重新按一次「启动」。";
+            return;
+        }
+
+        if (hold == null || (hold.StartHeld == 0 && hold.StopHeld == 0)) {
+            Badge = FromState(l.State);
+            BadgeText = MesDisplay.Code(l.State);
+            BadgeWhy = "这条线现在没有保持中的指令，徽标显示的是状态点位读回来的状态。"
+                + "按「启动」或「停止」之后，MES 会一直把这条线维持在那个状态上。";
+            return;
+        }
+
+        bool pending = hold.Pending.Count > 0;
+
+        if (hold.StartHeld > 0 && hold.StopHeld > 0) {
+            Badge = BadgeKind.Mixed;
+            BadgeText = "启停并存";
+        } else if (hold.StartHeld > 0) {
+            Badge = pending ? BadgeKind.Going : BadgeKind.Run;
+            BadgeText = pending ? "启动中" : "已启动";
+        } else {
+            Badge = pending ? BadgeKind.Halting : BadgeKind.Stop;
+            BadgeText = pending ? "停止中" : "已停止";
+        }
+
+        BadgeWhy = "保持中：" + HoldWhat(hold) + "；已保持 " + hold.Elapsed + "，已重发 " + hold.Round + " 轮。"
+            + (pending ? "未到位：" + string.Join("、", hold.Pending) : "全部已到位。");
+    }
+
+    /// <summary>读回来的状态对应哪一档徽标。</summary>
+    /// <param name="s">状态。</param>
+    /// <returns>徽标档位。</returns>
+    private static BadgeKind FromState(MesState s) {
+        switch (s) {
+            case MesState.Run: return BadgeKind.Run;
+            case MesState.Stop: return BadgeKind.Stop;
+            case MesState.Alarm: return BadgeKind.Alarm;
+            default: return BadgeKind.Off;
+        }
+    }
+
+    /// <summary>
+    /// 三个按钮都下发不了时的那句话。
+    /// </summary>
+    /// <param name="l">产线快照。</param>
+    /// <remarks>
+    /// 按<b>原因分类</b>数，不能按「不能按」数。Web 端曾经把所有不能下发的站
+    /// 一律算成没配点位，于是一条点位早就配全、只是设备没连上的产线，
+    /// 被提示成「3 站未配启停点位」——人跑去配置页翻了半天，那里什么都不缺。
+    /// </remarks>
+    private void ApplyWhy(MesLine l) {
+        WhyText = "";
+        WhyGoto = WhyGoto.None;
+
+        if (!l.Controls.None) return;
+
+        if (l.Stations.Count == 0) {
+            WhyText = "还没有工站，去添加 ›";
+            WhyGoto = WhyGoto.Lines;
+            return;
+        }
+
+        int n = Count(l, MesBlock.Unbound);
+        if (n > 0) { WhyText = n + " 站未配启动点位，去配置 ›"; WhyGoto = WhyGoto.Lines; return; }
+
+        n = Count(l, MesBlock.VariableGone);
+        if (n > 0) { WhyText = n + " 站的启动变量已被删除，去重选 ›"; WhyGoto = WhyGoto.Lines; return; }
+
+        n = Count(l, MesBlock.ReadOnly);
+        if (n > 0) { WhyText = n + " 站的启动变量是只读的，去改方向 ›"; WhyGoto = WhyGoto.Variables; return; }
+
+        n = Count(l, MesBlock.Offline);
+        if (n > 0) { WhyText = n + " 站未连接，去连接设备 ›"; WhyGoto = WhyGoto.Devices; return; }
+
+        WhyText = "暂时不能下发";
+    }
+
+    /// <summary>这条线上有几站卡在同一类原因上。</summary>
+    /// <param name="l">产线快照。</param>
+    /// <param name="block">原因。</param>
+    /// <returns>站数。</returns>
+    private static int Count(MesLine l, MesBlock block) =>
+        l.Stations.Count(s => s.Controls.Start.Block == block);
+
+    /// <summary>同步保持横幅。</summary>
+    /// <param name="h">保持；可为 null。</param>
+    private void ApplyHold(MesHold h) {
+        Holding = h != null && (h.StartHeld > 0 || h.StopHeld > 0);
+
+        if (!Holding) {
+            HoldText = "";
+            HoldPending = "";
+            return;
+        }
+
+        HoldText = "指令保持中：" + HoldWhat(h) + "　已保持 " + h.Elapsed + "，第 " + h.Round + " 轮";
+        HoldPending = h.Pending.Count == 0 ? "" : "未到位：" + string.Join("、", h.Pending);
+    }
+
+    /// <summary>形如「启动 4 站 · 停止 1 站」。</summary>
+    /// <param name="h">保持。</param>
+    /// <returns>一句话。</returns>
+    private static string HoldWhat(MesHold h) {
+        List<string> parts = new List<string>();
+        if (h.StartHeld > 0) parts.Add("启动 " + h.StartHeld + " 站");
+        if (h.StopHeld > 0) parts.Add("停止 " + h.StopHeld + " 站");
+        return parts.Count > 0 ? string.Join(" · ", parts) : "（无工站）";
+    }
+
+    /// <summary>同步工站卡片：按下标对齐，第 N 站永远是第 N 站。</summary>
+    /// <param name="l">产线快照。</param>
+    /// <param name="hold">保持；可为 null。</param>
+    private void SyncStations(MesLine l, MesHold hold) {
+        while (Stations.Count > l.Stations.Count) Stations.RemoveAt(Stations.Count - 1);
+        while (Stations.Count < l.Stations.Count) Stations.Add(new StationTile());
+
+        for (int i = 0; i < l.Stations.Count; i++) {
+            MesCommand held = MesCommand.Reset;
+            bool isHeld = hold != null && hold.Stations.TryGetValue(l.Stations[i].Index, out held);
+
+            // 连接线：前一站离线或本站离线时画灰，本站报警画红，否则绿
+            MesState prev = i > 0 ? l.Stations[i - 1].State : MesState.Run;
+
+            Stations[i].Apply(l.Id, l.Stations[i], isHeld ? held : (MesCommand?)null, i > 0, prev);
+        }
+    }
+
+    /// <summary>
+    /// 同步参数行：按 Id 对齐，只更新回显，<b>不碰输入框</b>。
+    /// </summary>
+    /// <param name="l">产线快照。</param>
+    private void SyncParams(MesLine l) {
+        for (int i = Params.Count - 1; i >= 0; i--) {
+            if (!l.Params.Any(p => p.Id == Params[i].Id))
+                Params.RemoveAt(i);
+        }
+
+        foreach (MesParam p in l.Params) {
+            ParamTile tile = Params.FirstOrDefault(t => t.Id == p.Id);
+
+            if (tile == null) {
+                tile = new ParamTile();
+                Params.Add(tile);
+            }
+
+            tile.Apply(l.Id, p);
+        }
+    }
+
+    /// <summary>同步离散设备。</summary>
+    /// <param name="l">产线快照。</param>
+    private void SyncSolo(MesLine l) {
+        while (Solo.Count > l.Solo.Count) Solo.RemoveAt(Solo.Count - 1);
+        while (Solo.Count < l.Solo.Count) Solo.Add(new SoloTile());
+
+        for (int i = 0; i < l.Solo.Count; i++)
+            Solo[i].Apply(l.Solo[i]);
     }
 }
 
-/// <summary>工艺流上的一张工站卡片。</summary>
+/// <summary>工艺流上的一张工站卡片：.st。</summary>
 public sealed class StationTile : ViewModelBase {
 
+    /// <summary>所属产线 Id，单站下发时要带上。</summary>
+    public string LineId { get; private set; } = "";
+
     /// <summary>工站序号，下发时按它定位。</summary>
-    private int _index;
-
-    /// <summary>工站序号。</summary>
-    public int Index {
-        get => _index;
-        private set => SetProperty(ref _index, value);
-    }
-
-    /// <summary>工位号，从 1 开始，即工艺顺序。</summary>
-    public string Seq => (Index + 1).ToString();
+    public int Index { get; private set; }
 
     /// <summary>设备名。</summary>
-    private string _name = "";
+    public string Name { get; private set; } = "";
 
-    /// <summary>设备名。</summary>
-    public string Name {
-        get => _name;
-        private set => SetProperty(ref _name, value);
-    }
-
-    /// <summary>型号与连接。</summary>
-    private string _model = "";
-
-    /// <summary>型号与连接。</summary>
-    public string Model {
-        get => _model;
-        private set => SetProperty(ref _model, value);
-    }
+    /// <summary>协议 / 型号。</summary>
+    public string Model { get; private set; } = "";
 
     /// <summary>状态。</summary>
-    private MesState _state;
-
-    /// <summary>状态。</summary>
-    public MesState State {
-        get => _state;
-        private set {
-            if (!SetProperty(ref _state, value)) return;
-            OnPropertyChanged(nameof(StateCode));
-        }
-    }
+    public MesState State { get; private set; }
 
     /// <summary>状态的英文短标。</summary>
     public string StateCode => MesDisplay.Code(State);
 
-    /// <summary>状态下方那行补充说明。</summary>
-    private string _subText = "";
-
-    /// <summary>状态下方那行补充说明。</summary>
-    public string SubText {
-        get => _subText;
-        private set => SetProperty(ref _subText, value);
-    }
-
-    /// <summary>该站活动报警数。</summary>
-    private int _alarmCount;
+    /// <summary>
+    /// 状态下方那行补充说明；空时给一条短横。
+    /// </summary>
+    /// <remarks>
+    /// 这一行始终占位：空着时不留高度的话，同一排卡片会高低不齐，
+    /// 工艺流看起来像断了。
+    /// </remarks>
+    public string SubText { get; private set; } = "—";
 
     /// <summary>该站活动报警数。</summary>
-    public int AlarmCount {
-        get => _alarmCount;
-        private set {
-            if (!SetProperty(ref _alarmCount, value)) return;
-            OnPropertyChanged(nameof(AlarmVisibility));
-        }
-    }
+    public int AlarmCount { get; private set; }
 
-    /// <summary>没有报警时不显示那个角标。</summary>
-    public Visibility AlarmVisibility =>
-        AlarmCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>没有报警时不显示角标。</summary>
+    public Visibility AlarmVisibility => AlarmCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>这一站三个按钮各自能不能按。</summary>
-    private MesControls _controls = new MesControls();
+    /// <summary>
+    /// 这一站自己保持着启动。
+    /// </summary>
+    /// <remarks>
+    /// 看的是<b>这一站</b>的保持，不跟着整线画：整条线保持着启动、其中一站被
+    /// 单独按停，是现场常态（那一站有人在处理料）。跟着整线画的话，这张卡片会
+    /// 亮着「启」，而它实际上正被保持在停止上。
+    /// </remarks>
+    public bool StartLit { get; private set; }
 
-    /// <summary>这一站三个按钮各自能不能按。</summary>
-    public MesControls Controls {
-        get => _controls;
-        private set {
-            _controls = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(CanStart));
-            OnPropertyChanged(nameof(CanStop));
-            OnPropertyChanged(nameof(CanReset));
-            OnPropertyChanged(nameof(StartReason));
-            OnPropertyChanged(nameof(StopReason));
-            OnPropertyChanged(nameof(ResetReason));
-        }
-    }
+    /// <summary>这一站自己保持着停止。</summary>
+    public bool StopLit { get; private set; }
 
-    /// <summary>启动能不能按。</summary>
-    public bool CanStart => Controls.Start.Allowed;
+    /// <summary>启动按钮提示。</summary>
+    public string StartReason { get; private set; } = "";
 
-    /// <summary>停止能不能按。</summary>
-    public bool CanStop => Controls.Stop.Allowed;
+    /// <summary>停止按钮提示。</summary>
+    public string StopReason { get; private set; } = "";
 
-    /// <summary>复位能不能按。</summary>
-    public bool CanReset => Controls.Reset.Allowed;
+    /// <summary>复位按钮提示。</summary>
+    public string ResetReason { get; private set; } = "";
 
-    /// <summary>启动按钮的提示。</summary>
-    public string StartReason => Controls.Start.Reason;
+    /// <summary>左边要不要画连接线（第一站不画）。</summary>
+    public Visibility ConnectorVisibility { get; private set; } = Visibility.Collapsed;
 
-    /// <summary>停止按钮的提示。</summary>
-    public string StopReason => Controls.Stop.Reason;
-
-    /// <summary>复位按钮的提示。</summary>
-    public string ResetReason => Controls.Reset.Reason;
+    /// <summary>连接线的状态：离线灰、报警红、否则绿。</summary>
+    public MesState ConnectorState { get; private set; }
 
     /// <summary>用新快照刷新这张卡片。</summary>
+    /// <param name="lineId">所属产线 Id。</param>
     /// <param name="s">工站快照。</param>
-    public void Apply(MesStation s) {
+    /// <param name="held">这一站保持着的指令；没有时为 null。</param>
+    /// <param name="hasPrev">左边有没有前一站。</param>
+    /// <param name="prev">前一站的状态。</param>
+    public void Apply(string lineId, MesStation s, MesCommand? held, bool hasPrev, MesState prev) {
+        LineId = lineId;
         Index = s.Index;
         Name = s.Name;
         Model = s.Model;
         State = s.State;
-        SubText = s.SubText;
+        SubText = s.SubText.Length > 0 ? s.SubText : "—";
         AlarmCount = s.AlarmCount;
-        Controls = s.Controls;
+        StartLit = held == MesCommand.Start;
+        StopLit = held == MesCommand.Stop;
+        StartReason = s.Controls.Start.Reason;
+        StopReason = s.Controls.Stop.Reason;
+        ResetReason = s.Controls.Reset.Reason;
 
-        OnPropertyChanged(nameof(Seq));
+        ConnectorVisibility = hasPrev ? Visibility.Visible : Visibility.Collapsed;
+        ConnectorState =
+            s.State == MesState.Alarm ? MesState.Alarm
+            : s.State == MesState.Offline || prev == MesState.Offline ? MesState.Offline
+            : MesState.Run;
+
+        OnPropertyChanged(string.Empty);
     }
 }
 
-/// <summary>不参与启停的独立设备。</summary>
+/// <summary>不参与启停的离散设备。</summary>
 public sealed class SoloTile : ViewModelBase {
 
     /// <summary>设备名。</summary>
-    private string _name = "";
-
-    /// <summary>设备名。</summary>
-    public string Name {
-        get => _name;
-        private set => SetProperty(ref _name, value);
-    }
+    public string Name { get; private set; } = "";
 
     /// <summary>型号与连接。</summary>
-    private string _meta = "";
-
-    /// <summary>型号与连接。</summary>
-    public string Meta {
-        get => _meta;
-        private set => SetProperty(ref _meta, value);
-    }
+    public string Meta { get; private set; } = "";
 
     /// <summary>采集周期与上次读取时刻。</summary>
-    private string _pollText = "";
-
-    /// <summary>采集周期与上次读取时刻。</summary>
-    public string PollText {
-        get => _pollText;
-        private set => SetProperty(ref _pollText, value);
-    }
+    public string PollText { get; private set; } = "";
 
     /// <summary>值是不是陈旧的。</summary>
-    private bool _stale;
-
-    /// <summary>值是不是陈旧的。</summary>
-    public bool Stale {
-        get => _stale;
-        private set => SetProperty(ref _stale, value);
-    }
+    public bool Stale { get; private set; }
 
     /// <summary>该设备的实时值。</summary>
     public ObservableCollection<MesValue> Values { get; } = new ObservableCollection<MesValue>();
 
     /// <summary>用新快照刷新。</summary>
-    /// <param name="d">独立设备快照。</param>
+    /// <param name="d">离散设备快照。</param>
     public void Apply(MesSoloDevice d) {
         Name = d.Name;
         Meta = d.Meta;
@@ -979,6 +1209,8 @@ public sealed class SoloTile : ViewModelBase {
         Values.Clear();
         foreach (MesValue v in d.Values)
             Values.Add(v);
+
+        OnPropertyChanged(string.Empty);
     }
 }
 
@@ -989,90 +1221,37 @@ public sealed class AlarmTile : ViewModelBase {
     public string Id { get; private set; } = "";
 
     /// <summary>标题。</summary>
-    private string _title = "";
-
-    /// <summary>标题。</summary>
-    public string Title {
-        get => _title;
-        private set => SetProperty(ref _title, value);
-    }
+    public string Title { get; private set; } = "";
 
     /// <summary>严重度。</summary>
-    private MesSeverity _severity;
-
-    /// <summary>严重度。</summary>
-    public MesSeverity Severity {
-        get => _severity;
-        private set {
-            if (!SetProperty(ref _severity, value)) return;
-            OnPropertyChanged(nameof(SeverityText));
-        }
-    }
+    public MesSeverity Severity { get; private set; }
 
     /// <summary>严重度的中文名。</summary>
     public string SeverityText => MesDisplay.SeverityText(Severity);
 
-    /// <summary>出处，形如「第 3 站 贴片机」。</summary>
-    private string _where = "";
-
-    /// <summary>出处。</summary>
-    public string Where {
-        get => _where;
-        private set => SetProperty(ref _where, value);
-    }
+    /// <summary>出处，形如「SMT-16线 · 第 3 站 贴片机」。</summary>
+    public string Where { get; private set; } = "";
 
     /// <summary>发生时刻与已持续时长。</summary>
-    private string _when = "";
-
-    /// <summary>发生时刻与已持续时长。</summary>
-    public string When {
-        get => _when;
-        private set => SetProperty(ref _when, value);
-    }
+    public string When { get; private set; } = "";
 
     /// <summary>报警代码。</summary>
-    private string _code = "";
-
-    /// <summary>报警代码。</summary>
-    public string Code {
-        get => _code;
-        private set => SetProperty(ref _code, value);
-    }
+    public string Code { get; private set; } = "";
 
     /// <summary>报警描述。</summary>
-    private string _description = "";
-
-    /// <summary>报警描述。</summary>
-    public string Description {
-        get => _description;
-        private set => SetProperty(ref _description, value);
-    }
+    public string Description { get; private set; } = "";
 
     /// <summary>有没有人确认过。</summary>
-    private bool _acked;
-
-    /// <summary>有没有人确认过。</summary>
-    public bool Acked {
-        get => _acked;
-        private set {
-            if (!SetProperty(ref _acked, value)) return;
-            OnPropertyChanged(nameof(AckText));
-        }
-    }
+    public bool Acked { get; private set; }
 
     /// <summary>确认状态的一句话。</summary>
     public string AckText => Acked ? "已确认" : "待确认";
 
     /// <summary>关联实时值。</summary>
-    public ObservableCollection<MesRelatedValue> Related { get; } =
-        new ObservableCollection<MesRelatedValue>();
+    public ObservableCollection<MesRelatedValue> Related { get; } = new ObservableCollection<MesRelatedValue>();
 
     /// <summary>处理建议。</summary>
     public ObservableCollection<string> Advice { get; } = new ObservableCollection<string>();
-
-    /// <summary>时间线。</summary>
-    public ObservableCollection<MesTimelineItem> Timeline { get; } =
-        new ObservableCollection<MesTimelineItem>();
 
     /// <summary>用新快照刷新这一条。</summary>
     /// <param name="a">报警快照。</param>
@@ -1085,50 +1264,35 @@ public sealed class AlarmTile : ViewModelBase {
         Acked = a.Acked;
 
         Where = a.StationIndex >= 0
-            ? "第 " + (a.StationIndex + 1) + " 站 " + a.StationName
+            ? a.LineName + " · 第 " + (a.StationIndex + 1) + " 站 " + a.StationName
             : a.LineName;
 
         When = a.RaisedAt + " · 已持续 " + a.DurationText;
 
-        Replace(Related, a.Related);
-        Replace(Advice, a.Advice);
-        Replace(Timeline, a.Timeline);
-    }
+        Related.Clear();
+        foreach (MesRelatedValue r in a.Related) Related.Add(r);
 
-    /// <summary>整体换掉一个纯展示集合。</summary>
-    /// <typeparam name="T">元素类型。</typeparam>
-    /// <param name="into">目标集合。</param>
-    /// <param name="from">新内容。</param>
-    private static void Replace<T>(ObservableCollection<T> into, IReadOnlyList<T> from) {
-        into.Clear();
-        foreach (T x in from)
-            into.Add(x);
+        Advice.Clear();
+        foreach (string s in a.Advice) Advice.Add(s);
+
+        OnPropertyChanged(string.Empty);
     }
 }
 
-/// <summary>可下发参数的一行。</summary>
+/// <summary>可下发参数的一行：.line-params .pm。</summary>
 public sealed class ParamTile : ViewModelBase {
+
+    /// <summary>所属产线 Id，下发时要带上。</summary>
+    public string LineId { get; private set; } = "";
 
     /// <summary>参数 Id。</summary>
     public string Id { get; private set; } = "";
 
     /// <summary>参数名。</summary>
-    private string _name = "";
-
-    /// <summary>参数名。</summary>
-    public string Name {
-        get => _name;
-        private set => SetProperty(ref _name, value);
-    }
+    public string Name { get; private set; } = "";
 
     /// <summary>单位。</summary>
-    private string _unit = "";
-
-    /// <summary>单位。</summary>
-    public string Unit {
-        get => _unit;
-        private set => SetProperty(ref _unit, value);
-    }
+    public string Unit { get; private set; } = "";
 
     /// <summary>
     /// 输入框里的值。
@@ -1146,47 +1310,19 @@ public sealed class ParamTile : ViewModelBase {
     }
 
     /// <summary>
-    /// 各工站当前的回显值。
+    /// 各工站读回来的当前值。
     /// </summary>
     /// <remarks>
-    /// 各站不一致时由 <see cref="Mixed"/> 标出来，而不是随便挑一个显示。
-    /// 挑一个的话，某一站没跟上会被完全掩盖。
+    /// 是<b>读回来的</b>，不是上次发的：下发成功只说明那一帧写进去了，
+    /// PLC 采纳没有、有没有被人在 HMI 上改回去，只有读回来才知道。
     /// </remarks>
-    private string _valueText = "—";
-
-    /// <summary>各工站当前的回显值。</summary>
-    public string ValueText {
-        get => _valueText;
-        private set => SetProperty(ref _valueText, value);
-    }
+    public string ValueText { get; private set; } = "—";
 
     /// <summary>各工站的值不一致。</summary>
-    private bool _mixed;
-
-    /// <summary>各工站的值不一致。</summary>
-    public bool Mixed {
-        get => _mixed;
-        private set {
-            if (!SetProperty(ref _mixed, value)) return;
-            OnPropertyChanged(nameof(MixedVisibility));
-        }
-    }
-
-    /// <summary>不一致时才显示那个提醒。</summary>
-    public Visibility MixedVisibility => Mixed ? Visibility.Visible : Visibility.Collapsed;
+    public bool Mixed { get; private set; }
 
     /// <summary>指定了这个参数的工站数。</summary>
-    private int _boundCount;
-
-    /// <summary>指定了这个参数的工站数。</summary>
-    public int BoundCount {
-        get => _boundCount;
-        private set {
-            if (!SetProperty(ref _boundCount, value)) return;
-            OnPropertyChanged(nameof(CanWrite));
-            OnPropertyChanged(nameof(WriteHint));
-        }
-    }
+    public int BoundCount { get; private set; }
 
     /// <summary>一个工站都没指定时不能下发。</summary>
     public bool CanWrite => BoundCount > 0;
@@ -1194,17 +1330,36 @@ public sealed class ParamTile : ViewModelBase {
     /// <summary>下发按钮旁边的提示。</summary>
     public string WriteHint =>
         BoundCount > 0
-            ? "写入 " + BoundCount + " 个工站"
+            ? "写到这条线上 " + BoundCount + " 个指定了变量的工站"
             : "还没有工站指定这个参数，去产线配置页指定";
 
+    /// <summary>回显的悬停说明：各站不一致时说是哪几站。</summary>
+    public string ValueWhy { get; private set; } = "";
+
     /// <summary>用新快照刷新这一行。</summary>
+    /// <param name="lineId">所属产线 Id。</param>
     /// <param name="p">参数快照。</param>
-    public void Apply(MesParam p) {
+    public void Apply(string lineId, MesParam p) {
+        LineId = lineId;
         Id = p.Id;
         Name = p.Name;
         Unit = p.Unit;
         ValueText = p.ValueText;
         Mixed = p.Mixed;
         BoundCount = p.BoundCount;
+        ValueWhy = p.Mixed
+            ? "各工站读回来的值不一致：" + string.Join("，", p.Stations.Where(s => s.Bound).Select(s => s.Name + " " + s.ValueText))
+            : "各工站读回来的当前值";
+
+        // Input 不在这里——见 Input 的注释
+        OnPropertyChanged(nameof(LineId));
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(Unit));
+        OnPropertyChanged(nameof(ValueText));
+        OnPropertyChanged(nameof(Mixed));
+        OnPropertyChanged(nameof(BoundCount));
+        OnPropertyChanged(nameof(CanWrite));
+        OnPropertyChanged(nameof(WriteHint));
+        OnPropertyChanged(nameof(ValueWhy));
     }
 }

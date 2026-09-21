@@ -50,6 +50,26 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         // ============================================================================
 
         /// <summary>
+        /// 某个页面在侧栏上叫什么。
+        /// </summary>
+        /// <param name="pageType">页面 Type。</param>
+        /// <returns>导航项文字；没有对应项时为 null。</returns>
+        /// <remarks>
+        /// 标题栏显示当前页名时取这里，而不是另写一张对照表——
+        /// 两处各写一份的话，改了菜单名标题栏还是旧的。
+        /// </remarks>
+        public string LabelOf (Type pageType) {
+            if (pageType == null) return null;
+
+            foreach (RadioButton rb in navItems.Children.OfType<RadioButton>()) {
+                if (ReferenceEquals(rb.Tag, pageType))
+                    return rb.Content as string;
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// 选中对应某个页面类型的导航项。
         /// </summary>
         /// <param name="pageType">目标页面 Type。</param>

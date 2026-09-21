@@ -20,14 +20,6 @@
     <sys:Double x:Key="SF.ControlsSize.MainWindowsWidth">1280</sys:Double>
     <sys:Double x:Key="SF.ControlsSize.MainWindowsHeight">900</sys:Double>
 
-    <!-- ==================== 导航 / 侧栏 ==================== -->
-    <sys:Double x:Key="SF.Size.Nav.Expanded">120</sys:Double>
-    <sys:Double x:Key="SF.Size.Nav.Collapsed">40</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.NavBarExpanded">120</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.NavBarCollapsed">40</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.SidebarExpanded">120</sys:Double>
-    <sys:Double x:Key="SF.ControlsSize.SidebarCollapsed">40</sys:Double>
-
     <!-- ==================== 通用按钮 ==================== -->
     <sys:Double x:Key="SF.Size.Button.Width">80</sys:Double>
     <sys:Double x:Key="SF.Size.Button.Height">32</sys:Double>

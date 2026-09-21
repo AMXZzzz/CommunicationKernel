@@ -49,18 +49,27 @@ public partial class MainWindow : Window {
     /// <summary>Hosting.App 会话状态源，顶栏指示灯的唯一数据来源。</summary>
     private readonly HostingSessionService _session;
 
+    /// <summary>应用配置，只用来解析标题栏上显示的宿主地址。</summary>
+    private readonly Microsoft.Extensions.Configuration.IConfiguration _config;
+
     // ============================================================================
     // 构造函数
     // ============================================================================
 
     /// <param name="services">从 App DI 容器注入，用于按 Type 解析 Page 实例。</param>
     /// <param name="session">会话状态服务，提供在线状态与版本信息。</param>
-    public MainWindow(IServiceProvider services, HostingSessionService session) {
+    /// <param name="config">应用配置，用于显示宿主地址。</param>
+    public MainWindow(
+        IServiceProvider services,
+        HostingSessionService session,
+        Microsoft.Extensions.Configuration.IConfiguration config) {
         // DI 容器必填，导航目标页均从中解析
         _services = services ?? throw new ArgumentNullException(nameof(services));
 
         // 会话服务必填：顶栏状态灯没有它就没有数据来源
         _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        _config = config;
 
         InitializeComponent();
 
@@ -109,9 +118,9 @@ public partial class MainWindow : Window {
     /// <see cref="UpdateConnectionStatus"/> 内部已经用 InvokeAsync 包好了。
     /// </remarks>
     private void OnSessionChanged() {
-        // 在线时把版本与路由数一并显示，离线时留空由下游填默认文案
+        // 在线时把版本交给状态栏右侧，离线时留空由下游填默认文案
         string info = _session.Online
-            ? string.Format("v{0}  路由: {1}", _session.HostVersion, _session.RouteCount)
+            ? "Host " + _session.HostVersion
             : string.Empty;
 
         UpdateConnectionStatus(_session.Online, info);
@@ -137,8 +146,13 @@ public partial class MainWindow : Window {
             // 从 DI 容器解析页面（支持构造注入）
             object resolved = _services.GetRequiredService(pageType);
             Page page = resolved as Page;
-            if (page != null)
+            if (page != null) {
                 MainFrame.Navigate(page);
+
+                // 标题栏跟着显示当前页名，取的是侧栏上那一项的文字——
+                // 两处各写一份的话，改了菜单名标题栏还是旧的
+                txtPage.Text = navSidebar?.LabelOf(pageType) ?? "";
+            }
         } catch (Exception ex) {
             // 导航失败显示错误对话框，不崩溃整个应用
             MessageBox.Show("打开页面失败:\n" + ex.Message, "导航错误",
@@ -188,19 +202,45 @@ public partial class MainWindow : Window {
     public void UpdateConnectionStatus(bool connected, string info = "") {
         // 必须在 UI 线程执行，允许从后台健康轮询调用
         Dispatcher.InvokeAsync(() => {
-            if (connected) {
-                // 在线：绿色指示灯
-                statusIndicator.Fill = new SolidColorBrush(Color.FromRgb(0x4E, 0xC9, 0xB0));
-                txtStatus.Text = "Hosting.App 在线";
-                txtCurrentDevice.Text = string.IsNullOrEmpty(info) ? "Hosting.App 在线" : info;
-            } else {
-                // 离线：灰色指示灯
-                statusIndicator.Fill = (Brush)FindResource("SF.Brush.Text.Secondary");
-                txtStatus.Text = "未连接";
-                txtCurrentDevice.Text = "Hosting.App 离线";
-            }
+            // 指示灯颜色一律取主题画刷。此前在线色写死成 #4EC9B0，
+            // 换主题之后这盏灯还是旧的青绿色，和页面上别处的「在线」对不上
+            statusIndicator.Fill = (Brush)FindResource(
+                connected ? "SF.Brush.Status.Success" : "SF.Brush.Text.Dim");
+
+            txtStatus.Text = connected ? "Host 已连接" : "Host 未连接";
+            txtAddr.Text = HostEndpoint();
+
+            // 状态栏：与 Web 的 .statusbar 同一句式
+            txtReady.Text = connected
+                ? "就绪 · " + _session.RouteCount + " 条路由"
+                : "引擎未连接 · 读写会一直失败";
+            txtCurrentDevice.Text = string.IsNullOrEmpty(info) ? "Host 离线" : info;
         });
     }
+
+    /// <summary>
+    /// 标题栏上显示的宿主地址，形如 <c>127.0.0.1:5000</c>。
+    /// </summary>
+    /// <returns>去掉协议头的「主机:端口」；地址写坏时原样返回。</returns>
+    /// <remarks>
+    /// 与 App 启动时取地址走同一个函数（<see cref="WpfAppSettings.ReadAddress"/>），
+    /// 标题栏上看到的就是界面实际在连的那个——两处各读各的话，
+    /// 操作员在设置里改了地址、没重启，标题栏会先显示新地址，而连接还在旧的上面。
+    /// </remarks>
+    private string HostEndpoint() {
+        if (_hostEndpoint != null) return _hostEndpoint;
+
+        string address = WpfAppSettings.ReadAddress(_config);
+
+        _hostEndpoint = Uri.TryCreate(address, UriKind.Absolute, out Uri uri)
+            ? uri.Host + ":" + uri.Port
+            : address;
+
+        return _hostEndpoint;
+    }
+
+    /// <summary>缓存的宿主地址；进程内不会变，改地址要重启才生效。</summary>
+    private string _hostEndpoint;
 
     // ============================================================================
     // 无边框窗口控制

@@ -154,7 +154,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 
         /// <summary>写入按钮：清掉该行的 dirty 标记后把文本交给页面解析下发。</summary>
         private void BtnWrite_Click (object sender, RoutedEventArgs e) {
-            string id = (sender as FrameworkElement)?.Tag as string;
+            // 从行对象取 Id，不从 Tag 取：写入框的 Tag 现在是占位提示
+            // （输入框样式把 Tag 显示成 placeholder），再往里塞 Id 的话，
+            // 空框里会显示出一串变量 Id
+            string id = ((sender as FrameworkElement)?.DataContext as Row)?.Id
+                ?? (sender as FrameworkElement)?.Tag as string;
             // 没有变量 Id 就无法下发写入
             if (string.IsNullOrEmpty(id)) return;
             // 按 Id 找到行，清 dirty 后把写入值交给页面

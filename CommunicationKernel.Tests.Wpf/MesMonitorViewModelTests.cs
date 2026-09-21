@@ -3,18 +3,21 @@
 // -----------------------------------------------------------------------------
 // 文件: MesMonitorViewModelTests.cs
 // 层级: 测试 — WPF 端
-// 作用: 钉住监控页每秒刷新时「不该被刷掉的东西」。
+// 作用: 钉住监控页的两类规则：
+//         · 每秒刷新时「不该被刷掉的东西」；
+//         · 与 Web 端对齐的控制规则——什么时候问、什么时候不问、按钮什么时候灰。
 //
 // 为什么值得测:
-//   这一页每秒重取一次快照。刷新写得粗一点，功能看上去全都正常，
-//   只有在人正好在操作时才出问题——而那恰恰是唯一要紧的时刻：
+//   刷新写得粗一点，功能看上去全都正常，只有在人正好在操作时才出问题：
 //     · 参数输入框被刷新覆盖：打字打到一半字没了，且只在打字慢时出现；
-//     · 报警按下标对齐：一条报警清除之后，剩下那条的详情变成别人的内容，
-//       而标题看起来没变，人照着错的详情去处理；
-//     · 参数按下标对齐：配置页删掉中间一个参数，第 3 个参数的输入值
-//       会被移花接木到第 2 个上，然后写进 PLC。
+//     · 报警按下标对齐：一条报警插到前面，正在看的详情变成别人的内容；
+//     · 产线按下标对齐：删掉中间一条线，第 3 条线上的输入值挪到第 2 条上。
 //
-//   这些都不会抛异常，也不会在日志里留下任何痕迹。
+//   控制规则写反了则是安全问题：
+//     · 按钮因为「点位没配」而置灰——WPF 默认不给禁用控件弹提示，
+//       操作员连为什么按不动都看不到，只会反复点；
+//     · 启动不确认——点一下整条线就动了；
+//     · 停止也要确认——紧急时多一道门。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -38,18 +41,12 @@ public class MesMonitorViewModelTests
     /// <summary>一份可以随意摆布的快照。</summary>
     private sealed class FakeSource : IMesDataSource
     {
-        /// <summary>下一次 Snapshot() 要返回的内容。</summary>
         public MesSnapshot Next { get; set; } = new MesSnapshot();
-
-        /// <summary>被确认过的报警 Id。</summary>
         public List<string> Acked { get; } = new();
-
-        /// <summary>被整线确认过的产线名。</summary>
-        public List<string> AckedLines { get; } = new();
 
         public MesSnapshot Snapshot() => Next;
         public void Acknowledge(string alarmId) => Acked.Add(alarmId);
-        public void AcknowledgeLine(string lineName) => AckedLines.Add(lineName);
+        public void AcknowledgeLine(string lineName) { }
     }
 
     /// <summary>一个只记账、不真下发的控制服务。</summary>
@@ -58,13 +55,10 @@ public class MesMonitorViewModelTests
         /// <summary>按先后顺序记下的下发，形如「line1/-1/Start」。</summary>
         public List<string> Sent { get; } = new();
 
-        /// <summary>按先后顺序记下的参数下发，形如「p1=280」。</summary>
+        /// <summary>按先后顺序记下的参数下发，形如「line1/p1=280」。</summary>
         public List<string> Params { get; } = new();
 
-        /// <summary>参数下发是否一律失败，用来验失败路径。</summary>
         public bool FailParams { get; set; }
-
-        /// <summary>当前保持；由用例直接摆布。</summary>
         public List<MesHold> HoldList { get; } = new();
 
         public event Action Changed { add { } remove { } }
@@ -73,16 +67,12 @@ public class MesMonitorViewModelTests
         public Task<MesControlOutcome> ExecuteAsync(string lineId, int stationIndex, MesCommand command)
         {
             Sent.Add(lineId + "/" + stationIndex + "/" + command);
-
-            return Task.FromResult(new MesControlOutcome {
-                Level = MesOutcomeLevel.Ok,
-                Message = "已下发",
-            });
+            return Task.FromResult(new MesControlOutcome { Level = MesOutcomeLevel.Ok, Message = "已下发" });
         }
 
         public Task<MesControlOutcome> WriteParamAsync(string lineId, string paramId, string value)
         {
-            Params.Add(paramId + "=" + value);
+            Params.Add(lineId + "/" + paramId + "=" + value);
 
             return Task.FromResult(FailParams
                 ? new MesControlOutcome { Level = MesOutcomeLevel.Error, Message = "写入失败" }
@@ -96,10 +86,14 @@ public class MesMonitorViewModelTests
     // 造数据
     // =========================================================================
 
-    /// <summary>造一条带 n 个工站的线。</summary>
-    /// <param name="id">产线 Id。</param>
-    /// <param name="stations">工站数。</param>
-    /// <returns>产线快照。</returns>
+    /// <summary>一个放行的关口结果。</summary>
+    private static MesControlCheck Ok(string why = "写 R100=1") => new MesControlCheck { Allowed = true, Reason = why };
+
+    /// <summary>一个拦下的关口结果。</summary>
+    private static MesControlCheck No(MesBlock block, string why) =>
+        new MesControlCheck { Allowed = false, Block = block, Reason = why };
+
+    /// <summary>造一条带 n 个工站的线，全部放行。</summary>
     private static MesLine Line(string id, int stations)
     {
         List<MesStation> list = new();
@@ -111,11 +105,7 @@ public class MesMonitorViewModelTests
                 Name = "工站" + (i + 1),
                 State = MesState.Run,
                 Online = true,
-                Controls = new MesControls {
-                    Start = new MesControlCheck { Allowed = true, Reason = "写 DT100" },
-                    Stop = new MesControlCheck { Allowed = true, Reason = "写 DT101" },
-                    Reset = new MesControlCheck { Allowed = true, Reason = "写 DT102" },
-                },
+                Controls = new MesControls { Start = Ok(), Stop = Ok(), Reset = Ok() },
             });
         }
 
@@ -125,18 +115,14 @@ public class MesMonitorViewModelTests
             State = MesState.Run,
             Stations = list,
             Controls = new MesControls {
-                Start = new MesControlCheck { Allowed = true, Reason = "向 " + stations + " 个工站下发" },
-                Stop = new MesControlCheck { Allowed = true, Reason = "向 " + stations + " 个工站下发" },
-                Reset = new MesControlCheck { Allowed = true, Reason = "向 " + stations + " 个工站下发" },
+                Start = Ok("向 " + stations + " 个工站下发"),
+                Stop = Ok("向 " + stations + " 个工站下发"),
+                Reset = Ok("向 " + stations + " 个工站下发"),
             },
         };
     }
 
     /// <summary>造一条报警。</summary>
-    /// <param name="id">报警 Id。</param>
-    /// <param name="lineId">所属产线。</param>
-    /// <param name="title">标题。</param>
-    /// <returns>报警快照。</returns>
     private static MesAlarm Alarm(string id, string lineId, string title) => new MesAlarm {
         Id = id,
         LineId = lineId,
@@ -150,10 +136,6 @@ public class MesMonitorViewModelTests
     };
 
     /// <summary>造一个参数。</summary>
-    /// <param name="id">参数 Id。</param>
-    /// <param name="name">参数名。</param>
-    /// <param name="bound">指定了它的工站数。</param>
-    /// <returns>参数快照。</returns>
     private static MesParam Param(string id, string name, int bound = 2) => new MesParam {
         Id = id,
         Name = name,
@@ -169,14 +151,23 @@ public class MesMonitorViewModelTests
         public FakeControl Ctl { get; } = new();
         public MesMonitorViewModel Vm { get; }
 
+        /// <summary>被问过的确认，按先后顺序。</summary>
+        public List<CommandAsk> Asked { get; } = new();
+
+        /// <summary>确认框的回答。</summary>
+        public bool Answer { get; set; } = true;
+
         public Rig(MesSnapshot first = null)
         {
             Src.Next = first ?? new MesSnapshot { Lines = new[] { Line("line1", 3) } };
             Vm = new MesMonitorViewModel(Src, Ctl);
+            Vm.Confirm = ask => { Asked.Add(ask); return Answer; };
         }
 
+        /// <summary>第一条线。</summary>
+        public LineBlock L0 => Vm.Lines[0];
+
         /// <summary>换一份快照并刷新。</summary>
-        /// <param name="snap">新快照。</param>
         public void Push(MesSnapshot snap)
         {
             Src.Next = snap;
@@ -187,13 +178,10 @@ public class MesMonitorViewModelTests
     }
 
     // =========================================================================
-    // 空状态
+    // 版式：全部产线纵向排列
     // =========================================================================
 
     /// <summary>一条产线都没有时显示引导，而不是画一条空线。</summary>
-    /// <remarks>
-    /// 上一版这里摆着一整条虚构的 SMT 线，屏幕上没有任何线索表明它是假的。
-    /// </remarks>
     [TestMethod]
     public void WithNoLines_ShowsTheEmptyState()
     {
@@ -201,21 +189,54 @@ public class MesMonitorViewModelTests
 
         Assert.IsFalse(r.Vm.HasLine);
         Assert.AreEqual(System.Windows.Visibility.Visible, r.Vm.EmptyVisibility);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.BodyVisibility);
-        Assert.IsEmpty(r.Vm.Stations);
+        Assert.IsEmpty(r.Vm.Lines);
     }
 
-    /// <summary>只有一条线时不显示产线选择器。</summary>
+    /// <summary>
+    /// 全部产线同时出现在页面上，不做切换。
+    /// </summary>
+    /// <remarks>
+    /// 有两条线的现场，网页上一眼看全，桌面端要来回切——那就不是同一个产品了。
+    /// </remarks>
     [TestMethod]
-    public void WithASingleLine_TheLineTabsAreHidden()
+    public void EveryLineIsShownAtOnce()
     {
-        using Rig r = new();
+        using Rig r = new(new MesSnapshot { Lines = new[] { Line("line1", 2), Line("line2", 3) } });
 
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.LineTabsVisibility);
+        Assert.HasCount(2, r.Vm.Lines);
+        Assert.HasCount(2, r.Vm.Lines[0].Stations);
+        Assert.HasCount(3, r.Vm.Lines[1].Stations);
+    }
 
-        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 1), Line("line2", 1) } });
+    /// <summary>
+    /// 汇总六格与 Web 同一口径：离线包含读值陈旧的离散设备。
+    /// </summary>
+    /// <remarks>
+    /// 此前 WPF 只数离线工站，同一套现场网页上报 3、桌面端报 2，
+    /// 看的人会以为有一台只在一边掉线了。
+    /// </remarks>
+    [TestMethod]
+    public void SummaryMatchesTheWebDefinition()
+    {
+        MesLine l = Line("line1", 3);
+        l.Stations[0].State = MesState.Offline;
+        l.Solo = new[] {
+            new MesSoloDevice { Name = "伺服", Stale = true },
+            new MesSoloDevice { Name = "变频器", Stale = false },
+        };
 
-        Assert.AreEqual(System.Windows.Visibility.Visible, r.Vm.LineTabsVisibility);
+        using Rig r = new(new MesSnapshot {
+            Lines = new[] { l },
+            Alarms = new[] { Alarm("a1", "line1", "AOI NG") },
+        });
+
+        Assert.AreEqual(1, r.Vm.LineCount);
+        Assert.AreEqual(2, r.Vm.SoloCount);
+        Assert.AreEqual(5, r.Vm.DeviceCount, "设备合计 = 工站 + 离散设备");
+        Assert.AreEqual(2, r.Vm.RunningCount);
+        Assert.AreEqual(2, r.Vm.OfflineCount, "离线工站 1 + 陈旧的离散设备 1");
+        Assert.AreEqual(1, r.Vm.ActiveAlarmCount);
+        Assert.IsTrue(r.Vm.HasActiveAlarm);
     }
 
     // =========================================================================
@@ -226,8 +247,8 @@ public class MesMonitorViewModelTests
     /// 刷新<b>不碰</b>参数输入框。
     /// </summary>
     /// <remarks>
-    /// 这一页每秒刷一次。输入值是用户的状态，被刷掉的表现是
-    /// 「打字打到一半字没了」——而且只在打字慢的时候出现，非常难查。
+    /// 输入值是用户的状态，被刷掉的表现是「打字打到一半字没了」——
+    /// 而且只在打字慢的时候出现，非常难查。
     /// </remarks>
     [TestMethod]
     public void Refreshing_DoesNotTouchWhatTheOperatorIsTyping()
@@ -237,14 +258,13 @@ public class MesMonitorViewModelTests
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
 
-        ParamTile tile = r.Vm.Params[0];
+        ParamTile tile = r.L0.Params[0];
         tile.Input = "28";
 
-        // 十次刷新，模拟人打字打了十秒
         for (int i = 0; i < 10; i++) r.Vm.Refresh();
 
         Assert.AreEqual("28", tile.Input, "输入框被刷新覆盖了");
-        Assert.AreSame(tile, r.Vm.Params[0], "参数行被整体重建，输入框会跟着换掉");
+        Assert.AreSame(tile, r.L0.Params[0], "参数行被整体重建，输入框会跟着换掉");
     }
 
     /// <summary>刷新只更新回显，回显与输入是两回事。</summary>
@@ -255,7 +275,7 @@ public class MesMonitorViewModelTests
         l.Params = new[] { Param("p1", "轨道宽度") };
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
-        r.Vm.Params[0].Input = "300";
+        r.L0.Params[0].Input = "300";
 
         MesLine l2 = Line("line1", 2);
         MesParam p2 = Param("p1", "轨道宽度");
@@ -263,8 +283,8 @@ public class MesMonitorViewModelTests
         l2.Params = new[] { p2 };
         r.Push(new MesSnapshot { Lines = new[] { l2 } });
 
-        Assert.AreEqual("268.4", r.Vm.Params[0].ValueText, "回显没跟着刷新走");
-        Assert.AreEqual("300", r.Vm.Params[0].Input, "输入被回显覆盖了");
+        Assert.AreEqual("268.4", r.L0.Params[0].ValueText, "回显没跟着刷新走");
+        Assert.AreEqual("300", r.L0.Params[0].Input, "输入被回显覆盖了");
     }
 
     /// <summary>
@@ -282,61 +302,52 @@ public class MesMonitorViewModelTests
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
 
-        r.Vm.Params.First(t => t.Id == "p3").Input = "180";
+        r.L0.Params.First(t => t.Id == "p3").Input = "180";
 
-        // 删掉中间那个
         MesLine l2 = Line("line1", 1);
         l2.Params = new[] { Param("p1", "宽度"), Param("p3", "温度") };
         r.Push(new MesSnapshot { Lines = new[] { l2 } });
 
-        Assert.HasCount(2, r.Vm.Params);
-
-        ParamTile p3 = r.Vm.Params.First(t => t.Id == "p3");
-        Assert.AreEqual("180", p3.Input, "输入值被挪到了别的参数上");
-
-        ParamTile p1 = r.Vm.Params.First(t => t.Id == "p1");
-        Assert.IsEmpty(p1.Input, "别的参数上凭空多出一个输入值");
+        Assert.HasCount(2, r.L0.Params);
+        Assert.AreEqual("180", r.L0.Params.First(t => t.Id == "p3").Input, "输入值被挪到了别的参数上");
+        Assert.IsEmpty(r.L0.Params.First(t => t.Id == "p1").Input, "别的参数上凭空多出一个输入值");
     }
 
     /// <summary>
-    /// 报警按 Id 对齐，不按下标。
+    /// 产线按 Id 对齐，不按下标。
     /// </summary>
     /// <remarks>
-    /// 按下标的话，一条报警清除之后，剩下那条的详情会变成别人的内容，
-    /// 而标题看起来没变——人照着错的详情去处理。
+    /// 删掉中间一条线之后，按下标对齐会把第 3 条线上正在输入的参数值挪到第 2 条线上。
     /// </remarks>
     [TestMethod]
-    public void AlarmsAreMatchedById_NotByPosition()
+    public void LinesAreMatchedById_NotByPosition()
     {
-        using Rig r = new(new MesSnapshot {
-            Lines = new[] { Line("line1", 2) },
-            Alarms = new[] { Alarm("a1", "line1", "AOI NG"), Alarm("a2", "line1", "飞达缺料") },
-        });
+        MesLine a = Line("lineA", 1);
+        MesLine b = Line("lineB", 1);
+        MesLine c = Line("lineC", 1);
+        c.Params = new[] { Param("p1", "宽度") };
 
-        AlarmTile second = r.Vm.Alarms.First(a => a.Id == "a2");
+        using Rig r = new(new MesSnapshot { Lines = new[] { a, b, c } });
 
-        // 第一条清除了
-        r.Push(new MesSnapshot {
-            Lines = new[] { Line("line1", 2) },
-            Alarms = new[] { Alarm("a2", "line1", "飞达缺料") },
-        });
+        LineBlock third = r.Vm.Lines.Single(x => x.Id == "lineC");
+        third.Params[0].Input = "280";
 
-        Assert.HasCount(1, r.Vm.Alarms);
-        Assert.AreSame(second, r.Vm.Alarms[0], "剩下那条报警被换成了另一个对象");
-        Assert.AreEqual("飞达缺料", r.Vm.Alarms[0].Title);
+        // 删掉中间那条
+        MesLine c2 = Line("lineC", 1);
+        c2.Params = new[] { Param("p1", "宽度") };
+        r.Push(new MesSnapshot { Lines = new[] { Line("lineA", 1), c2 } });
+
+        Assert.HasCount(2, r.Vm.Lines);
+        Assert.AreSame(third, r.Vm.Lines.Single(x => x.Id == "lineC"), "产线块被换成了另一个对象");
+        Assert.AreEqual("280", third.Params[0].Input);
     }
 
     /// <summary>
-    /// 一条新报警插到前面时，正在看的那条详情不能被顶包。
+    /// 报警按 Id 对齐：一条新报警插到前面时，正在看的详情不能被顶包。
     /// </summary>
     /// <remarks>
-    /// 报警按<b>配置顺序</b>产出，不是按发生时间——同一个工站上配在前面的规则
-    /// 后来才成立时，新报警就会出现在已有报警的<b>前面</b>。
-    /// <para>
-    /// 按下标对齐时，那条已有报警的对象会被就地改写成新报警的内容。
-    /// 人刚点开「飞达缺料」的详情，下一秒同一个面板上变成了「AOI NG」的内容，
-    /// 而他并不知道自己看的已经不是刚才那条了——照着这份详情去处理的是另一台设备。
-    /// </para>
+    /// 报警按<b>配置顺序</b>产出，后来才成立的规则会排到已有报警的前面。
+    /// 按下标对齐时，人刚点开「飞达缺料」的详情，下一秒同一个面板变成「AOI NG」的内容。
     /// </remarks>
     [TestMethod]
     public void ANewAlarmJumpingAhead_DoesNotHijackTheOneBeingViewed()
@@ -349,25 +360,32 @@ public class MesMonitorViewModelTests
         AlarmTile watching = r.Vm.Alarms.Single();
         r.Vm.Detail = watching;
 
-        // a1 后来才成立，而它配在 a2 前面，于是排到了前面
         r.Push(new MesSnapshot {
             Lines = new[] { Line("line1", 2) },
             Alarms = new[] { Alarm("a1", "line1", "AOI NG"), Alarm("a2", "line1", "飞达缺料") },
         });
 
         Assert.HasCount(2, r.Vm.Alarms);
-        Assert.AreSame(watching, r.Vm.Detail, "正在看的详情被换成了另一个对象");
-        Assert.AreEqual("a2", r.Vm.Detail.Id, "详情的 Id 变了");
+        Assert.AreSame(watching, r.Vm.Detail);
         Assert.AreEqual("飞达缺料", r.Vm.Detail.Title, "详情的内容被新报警顶包了");
     }
 
-    /// <summary>
-    /// 报警入口说的是最严重的那条，不是最早的那条。
-    /// </summary>
-    /// <remarks>
-    /// 一条预警配在前面时，后来发生的严重报警会被压在下面——
-    /// 而入口这一行往往是操作员唯一会看的地方。
-    /// </remarks>
+    /// <summary>正在看的那条报警清除之后，详情要收起来。</summary>
+    [TestMethod]
+    public void ClearingTheAlarmBeingViewed_ClosesTheDetail()
+    {
+        using Rig r = new(new MesSnapshot {
+            Lines = new[] { Line("line1", 1) },
+            Alarms = new[] { Alarm("a1", "line1", "AOI NG") },
+        });
+
+        r.Vm.Detail = r.Vm.Alarms[0];
+        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 1) } });
+
+        Assert.IsNull(r.Vm.Detail, "详情还停在一条已经清除的报警上");
+    }
+
+    /// <summary>报警入口说的是最严重的那条，不是最早的那条。</summary>
     [TestMethod]
     public void TheAlarmHeadline_ShowsTheMostSevereOne()
     {
@@ -380,170 +398,331 @@ public class MesMonitorViewModelTests
         });
 
         Assert.AreEqual("AOI NG报警", r.Vm.AlarmHeadline);
-        StringAssert.Contains(r.Vm.AlarmSummary, "严重 1");
-        StringAssert.Contains(r.Vm.AlarmSummary, "预警 1");
     }
 
-    /// <summary>工站按下标对齐——第 N 站永远是第 N 站，那就是工艺顺序。</summary>
+    /// <summary>工站按下标对齐——第 N 站永远是第 N 站，卡片对象不随刷新重建。</summary>
     [TestMethod]
     public void StationsKeepTheirTilesAcrossRefreshes()
     {
         using Rig r = new();
 
-        StationTile first = r.Vm.Stations[0];
+        StationTile first = r.L0.Stations[0];
         r.Vm.Refresh();
 
-        Assert.AreSame(first, r.Vm.Stations[0], "工站卡片被整体重建");
-        Assert.HasCount(3, r.Vm.Stations);
+        Assert.AreSame(first, r.L0.Stations[0]);
+        Assert.AreEqual("line1", first.LineId, "工站卡片不知道自己属于哪条线，单站下发会发错线");
     }
 
-    /// <summary>工站变多变少时集合跟着增减。</summary>
-    [TestMethod]
-    public void StationCountFollowsTheSnapshot()
-    {
-        using Rig r = new();
-        Assert.HasCount(3, r.Vm.Stations);
-
-        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 5) } });
-        Assert.HasCount(5, r.Vm.Stations);
-
-        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 1) } });
-        Assert.HasCount(1, r.Vm.Stations);
-    }
+    // =========================================================================
+    // 按钮什么时候灰
+    // =========================================================================
 
     /// <summary>
-    /// 正在看的那条报警清除之后，详情要收起来。
+    /// 关口说「不能按」时按钮<b>不置灰</b>，原因照样看得见。
     /// </summary>
     /// <remarks>
-    /// 不收的话，面板会一直停在一条已经不存在的报警上，
-    /// 而「确认」按钮点下去什么也不会发生。
+    /// 真正的关口在下发之前那一道，按钮的灰只是护栏——拿掉它不会让任何一帧写出去，
+    /// 却能把「为什么按不动」从一个要悬停才看得见的提示，变成按一下就出现的一句话。
+    /// 何况 WPF 默认不给禁用控件弹提示：灰着的按钮连原因都看不到。
     /// </remarks>
     [TestMethod]
-    public void ClearingTheAlarmBeingViewed_ClosesTheDetail()
-    {
-        using Rig r = new(new MesSnapshot {
-            Lines = new[] { Line("line1", 1) },
-            Alarms = new[] { Alarm("a1", "line1", "AOI NG") },
-        });
-
-        r.Vm.Detail = r.Vm.Alarms[0];
-        Assert.IsNotNull(r.Vm.Detail);
-
-        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 1) } });
-
-        Assert.IsNull(r.Vm.Detail, "详情还停在一条已经清除的报警上");
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.DetailVisibility);
-    }
-
-    /// <summary>只显示当前产线的报警。</summary>
-    [TestMethod]
-    public void OnlyTheSelectedLinesAlarmsAreListed()
-    {
-        using Rig r = new(new MesSnapshot {
-            Lines = new[] { Line("line1", 1), Line("line2", 1) },
-            Alarms = new[] { Alarm("a1", "line1", "甲线报警"), Alarm("a2", "line2", "乙线报警") },
-        });
-
-        Assert.HasCount(1, r.Vm.Alarms);
-        Assert.AreEqual("a1", r.Vm.Alarms[0].Id);
-
-        r.Vm.LineId = "line2";
-
-        Assert.HasCount(1, r.Vm.Alarms);
-        Assert.AreEqual("a2", r.Vm.Alarms[0].Id);
-    }
-
-    /// <summary>选中的产线被删之后，落到还在的那一条上，而不是空白。</summary>
-    [TestMethod]
-    public void RemovingTheSelectedLine_FallsBackToAnExistingOne()
-    {
-        using Rig r = new(new MesSnapshot { Lines = new[] { Line("line1", 1), Line("line2", 1) } });
-        r.Vm.LineId = "line2";
-
-        r.Push(new MesSnapshot { Lines = new[] { Line("line1", 1) } });
-
-        Assert.AreEqual("line1", r.Vm.LineId);
-        Assert.IsTrue(r.Vm.HasLine);
-    }
-
-    // =========================================================================
-    // 下发
-    // =========================================================================
-
-    /// <summary>整线下发带的是 -1，单站带的是该站序号。</summary>
-    [TestMethod]
-    public async Task LineAndStationCommandsCarryTheRightTarget()
-    {
-        using Rig r = new();
-
-        r.Vm.StartCommand.Execute(null);
-        r.Vm.StationStopCommand.Execute(r.Vm.Stations[2]);
-
-        await Task.Yield();
-
-        Assert.Contains("line1/-1/Start", r.Ctl.Sent);
-        Assert.Contains("line1/2/Stop", r.Ctl.Sent);
-    }
-
-    /// <summary>关口说不能按时，按钮就不该能按。</summary>
-    /// <remarks>
-    /// 灰不灰由 MesControlGuard 说了算，本类不自己判——
-    /// 自己判就是两套规则，监控页说能按，下发时关口说不行。
-    /// </remarks>
-    [TestMethod]
-    public void BlockedControls_DisableTheButtons()
+    public void ABlockedLine_KeepsItsButtonsEnabled()
     {
         MesLine l = Line("line1", 2);
-        l.Controls.Start = new MesControlCheck { Allowed = false, Reason = "3 站未配启停点位", Block = MesBlock.Unbound };
+        l.Controls.Start = No(MesBlock.Unbound, "2 站未配启动点位");
+        l.Controls.Stop = No(MesBlock.Unbound, "2 站未配停止点位");
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
 
-        Assert.IsFalse(r.Vm.StartCommand.CanExecute(null));
-        Assert.IsTrue(r.Vm.StopCommand.CanExecute(null));
-        StringAssert.Contains(r.Vm.StartReason, "未配启停点位");
+        Assert.IsTrue(r.Vm.StartCommand.CanExecute(r.L0), "关口不放行就把启动置灰了");
+        Assert.IsTrue(r.Vm.StopCommand.CanExecute(r.L0), "停止被置灰——停止任何时候都必须按得动");
+        StringAssert.Contains(r.L0.StartReason, "未配启动点位");
     }
 
-    /// <summary>参数下发把值交给控制服务，成功后清空输入框。</summary>
+    /// <summary>
+    /// 拦下的原因在按下时摆到结果条上，且一帧也不下发。
+    /// </summary>
+    [TestMethod]
+    public void PressingABlockedStart_ExplainsWhyAndSendsNothing()
+    {
+        MesLine l = Line("line1", 2);
+        l.Controls.Start = No(MesBlock.Unbound, "2 站未配启动点位");
+
+        using Rig r = new(new MesSnapshot { Lines = new[] { l } });
+
+        r.Vm.StartCommand.Execute(r.L0);
+
+        Assert.IsEmpty(r.Ctl.Sent, "关口不放行还是发出去了");
+        Assert.IsEmpty(r.Asked, "根本动不了，却还弹确认框问「真要让设备动吗」");
+        StringAssert.Contains(r.Vm.Outcome, "未配启动点位");
+        Assert.AreEqual(MesOutcomeLevel.Error, r.Vm.OutcomeLevel);
+    }
+
+    // =========================================================================
+    // 什么时候问
+    // =========================================================================
+
+    /// <summary>启动要确认；确认之后才下发。</summary>
+    [TestMethod]
+    public void Start_AsksFirst_ThenSends()
+    {
+        using Rig r = new();
+
+        r.Vm.StartCommand.Execute(r.L0);
+
+        Assert.HasCount(1, r.Asked);
+        Assert.AreEqual(MesCommand.Start, r.Asked[0].Command);
+        Assert.Contains("line1/-1/Start", r.Ctl.Sent);
+    }
+
+    /// <summary>确认框里点了取消，一帧也不发。</summary>
+    [TestMethod]
+    public void DecliningTheConfirmation_SendsNothing()
+    {
+        using Rig r = new();
+        r.Answer = false;
+
+        r.Vm.StartCommand.Execute(r.L0);
+        r.Vm.ResetCommand.Execute(r.L0);
+
+        Assert.HasCount(2, r.Asked);
+        Assert.IsEmpty(r.Ctl.Sent, "点了取消还是发出去了");
+    }
+
+    /// <summary>
+    /// 停止<b>不确认</b>，直接下发。
+    /// </summary>
     /// <remarks>
-    /// 不清的话那个值会一直留在框里，看起来像「当前设定值」——
-    /// 而它其实只是上一次输入的残留。
+    /// 挡住让设备动起来的那两个，绝不给「停」加一道门——
+    /// 要停的时候往往是来不及看弹窗的时候。
     /// </remarks>
     [TestMethod]
-    public async Task WritingAParam_SendsItAndClearsTheInput()
+    public void Stop_NeverAsks()
+    {
+        using Rig r = new();
+
+        r.Vm.StopCommand.Execute(r.L0);
+        r.Vm.StationStopCommand.Execute(r.L0.Stations[1]);
+
+        Assert.IsEmpty(r.Asked, "停止弹了确认框");
+        Assert.Contains("line1/-1/Stop", r.Ctl.Sent);
+        Assert.Contains("line1/1/Stop", r.Ctl.Sent);
+    }
+
+    /// <summary>
+    /// 「没连上」不拦，照样问——下发路径会先去连一次再写。
+    /// </summary>
+    /// <remarks>
+    /// Web 端曾经在这里犯过错：「停止」不过弹窗所以能连上，「启动」过弹窗
+    /// 反而被自己拦死，「点启动先连接」永远走不到。
+    /// </remarks>
+    [TestMethod]
+    public void AnOfflineLine_StillAsksAndSends()
+    {
+        MesLine l = Line("line1", 2);
+        l.Controls.Start = No(MesBlock.Offline, "2 站未连接");
+
+        using Rig r = new(new MesSnapshot { Lines = new[] { l } });
+
+        r.Vm.StartCommand.Execute(r.L0);
+
+        Assert.HasCount(1, r.Asked, "离线被当成拦截，确认框没弹");
+        Assert.Contains("line1/-1/Start", r.Ctl.Sent);
+    }
+
+    /// <summary>
+    /// 确认框逐个列出会动的工站，且离线的列为「先连接再动作」而不是「跳过」。
+    /// </summary>
+    /// <remarks>
+    /// 列到跳过里，操作员会以为这几台不会动，而它们连上之后照样动——
+    /// 确认框问的正是「这些设备周围有没有人」，答错了就白问了。
+    /// </remarks>
+    [TestMethod]
+    public void TheConfirmation_ListsWhoWillMove()
+    {
+        MesLine l = Line("line1", 3);
+        l.Stations[1].Controls.Start = No(MesBlock.Offline, "未连接");
+        l.Stations[2].Controls.Start = No(MesBlock.Unbound, "未配点位");
+
+        using Rig r = new(new MesSnapshot { Lines = new[] { l } });
+
+        r.Vm.StartCommand.Execute(r.L0);
+
+        CommandAsk ask = r.Asked.Single();
+        StringAssert.Contains(ask.Stations, "将动作：工站1");
+        StringAssert.Contains(ask.Stations, "先连接再动作：工站2");
+        StringAssert.Contains(ask.Stations, "跳过：工站3");
+        StringAssert.Contains(ask.Target, "整线");
+    }
+
+    /// <summary>启动的确认框必须说清楚「按下之后会一直保持」。</summary>
+    /// <remarks>
+    /// 一个按完还会自己继续发指令、而且没有期限的按钮，操作员有权在按下前知道。
+    /// </remarks>
+    [TestMethod]
+    public void TheStartConfirmation_WarnsAboutTheHold()
+    {
+        IReadOnlyList<string> w = MesMonitorViewModel.WarningsFor(MesCommand.Start);
+
+        Assert.IsTrue(w.Any(s => s.Contains("行程")), "没提醒确认现场无人");
+        Assert.IsTrue(w.Any(s => s.Contains("一直保持")), "没说清启动会一直保持");
+    }
+
+    /// <summary>单站启动也要确认，且下发时带上这一站的序号与所属产线。</summary>
+    [TestMethod]
+    public void StationStart_AsksAndCarriesTheRightTarget()
+    {
+        using Rig r = new(new MesSnapshot { Lines = new[] { Line("line1", 1), Line("line2", 3) } });
+
+        r.Vm.StationStartCommand.Execute(r.Vm.Lines[1].Stations[2]);
+
+        Assert.HasCount(1, r.Asked);
+        StringAssert.Contains(r.Asked[0].Target, "工站3");
+        Assert.IsEmpty(r.Asked[0].Stations, "单站下发不该列整线清单");
+        Assert.Contains("line2/2/Start", r.Ctl.Sent, "单站下发发到了别的线或别的站");
+    }
+
+    // =========================================================================
+    // 状态徽标
+    // =========================================================================
+
+    /// <summary>
+    /// 徽标优先级：报警 › 保持 › 读回来的状态。
+    /// </summary>
+    /// <remarks>
+    /// 报警排第一是因为它要人到现场，而且报警的工站已经退出了启动保持。
+    /// </remarks>
+    [TestMethod]
+    public void AnAlarmingStation_OverridesTheBadge()
+    {
+        MesLine l = Line("line1", 2);
+        l.Stations[1].State = MesState.Alarm;
+
+        using Rig r = new(new MesSnapshot { Lines = new[] { l } });
+        r.Ctl.HoldList.Add(new MesHold { LineId = "line1", StartHeld = 2, Elapsed = "00:00:10" });
+        r.Vm.Refresh();
+
+        Assert.AreEqual(BadgeKind.Alarm, r.L0.Badge, "保持压过了报警");
+        StringAssert.Contains(r.L0.BadgeWhy, "工站2");
+    }
+
+    /// <summary>发了启动、还有工站没到位时说「启动中」，全部到位说「已启动」。</summary>
+    /// <remarks>
+    /// 「发了启动但还没跑起来」和「本来就没发过」必须分得开。
+    /// </remarks>
+    [TestMethod]
+    public void AStartHold_ShowsGoingUntilSettled()
+    {
+        using Rig r = new();
+
+        r.Ctl.HoldList.Add(new MesHold {
+            LineId = "line1", StartHeld = 3, Elapsed = "00:00:05", Pending = new[] { "工站2→启动" },
+        });
+        r.Vm.Refresh();
+
+        Assert.AreEqual(BadgeKind.Going, r.L0.Badge);
+        Assert.AreEqual("启动中", r.L0.BadgeText);
+
+        r.Ctl.HoldList[0].Pending = new List<string>();
+        r.Vm.Refresh();
+
+        Assert.AreEqual(BadgeKind.Run, r.L0.Badge);
+        Assert.AreEqual("已启动", r.L0.BadgeText);
+        Assert.IsTrue(r.L0.StartLit, "保持着启动，启动按钮却没点亮");
+        Assert.IsFalse(r.L0.StopLit);
+    }
+
+    /// <summary>启停并存时给中性档，逼人去看清是哪一站。</summary>
+    [TestMethod]
+    public void MixedHolds_ShowAsMixed()
+    {
+        using Rig r = new();
+
+        r.Ctl.HoldList.Add(new MesHold {
+            LineId = "line1", StartHeld = 2, StopHeld = 1, Elapsed = "00:00:05",
+            Stations = new Dictionary<int, MesCommand> { [0] = MesCommand.Start, [1] = MesCommand.Stop },
+        });
+        r.Vm.Refresh();
+
+        Assert.AreEqual(BadgeKind.Mixed, r.L0.Badge);
+        Assert.IsTrue(r.L0.Stations[0].StartLit);
+        Assert.IsTrue(r.L0.Stations[1].StopLit, "单独按停的那一站没亮「停」");
+        Assert.IsFalse(r.L0.Stations[1].StartLit, "单独按停的那一站跟着整线亮了「启」");
+    }
+
+    // =========================================================================
+    // 为什么按不动
+    // =========================================================================
+
+    /// <summary>
+    /// 原因按类别说，而且指向该去的那一页。
+    /// </summary>
+    /// <remarks>
+    /// Web 端曾经把所有不能下发的站一律说成「未配点位」，于是一条点位早就配全、
+    /// 只是设备没连上的产线，人跑去配置页翻了半天，那里什么都不缺。
+    /// </remarks>
+    [TestMethod]
+    public void TheWhyLine_NamesTheRealCauseAndWhereToFixIt()
+    {
+        MesLine l = Line("line1", 2);
+        l.Controls = new MesControls {
+            Start = No(MesBlock.Offline, "x"),
+            Stop = No(MesBlock.Offline, "x"),
+            Reset = No(MesBlock.Offline, "x"),
+        };
+        foreach (MesStation s in l.Stations)
+            s.Controls.Start = No(MesBlock.Offline, "未连接");
+
+        using Rig r = new(new MesSnapshot { Lines = new[] { l } });
+
+        StringAssert.Contains(r.L0.WhyText, "未连接");
+        Assert.AreEqual(WhyGoto.Devices, r.L0.WhyGoto, "设备没连上却指向了产线配置页");
+    }
+
+    /// <summary>能下发的线不显示那句话。</summary>
+    [TestMethod]
+    public void AHealthyLine_HasNoWhyLine()
+    {
+        using Rig r = new();
+
+        Assert.IsEmpty(r.L0.WhyText);
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.L0.WhyVisibility);
+    }
+
+    // =========================================================================
+    // 参数下发
+    // =========================================================================
+
+    /// <summary>参数下发把值和所属产线交给控制服务，成功后清空输入框。</summary>
+    [TestMethod]
+    public void WritingAParam_SendsItAndClearsTheInput()
     {
         MesLine l = Line("line1", 2);
         l.Params = new[] { Param("p1", "轨道宽度") };
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
-        r.Vm.Params[0].Input = " 280.5 ";
+        r.L0.Params[0].Input = " 280.5 ";
 
-        r.Vm.WriteParamCommand.Execute(r.Vm.Params[0]);
-        await Task.Yield();
+        r.Vm.WriteParamCommand.Execute(r.L0.Params[0]);
 
-        Assert.Contains("p1=280.5", r.Ctl.Params, "值没有去掉首尾空格就发出去了");
-        Assert.IsEmpty(r.Vm.Params[0].Input);
+        Assert.Contains("line1/p1=280.5", r.Ctl.Params);
+        Assert.IsEmpty(r.L0.Params[0].Input);
     }
 
-    /// <summary>
-    /// 参数下发失败时<b>留着</b>输入值。
-    /// </summary>
-    /// <remarks>
-    /// 清掉的话，人要对着回显把那个值重新敲一遍才能重试。
-    /// </remarks>
+    /// <summary>失败时<b>留着</b>输入值，改一下就能重发。</summary>
     [TestMethod]
-    public async Task AFailedParamWrite_KeepsTheValueForRetry()
+    public void AFailedParamWrite_KeepsTheValueForRetry()
     {
         MesLine l = Line("line1", 2);
         l.Params = new[] { Param("p1", "轨道宽度") };
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
         r.Ctl.FailParams = true;
-        r.Vm.Params[0].Input = "280.5";
+        r.L0.Params[0].Input = "280.5";
 
-        r.Vm.WriteParamCommand.Execute(r.Vm.Params[0]);
-        await Task.Yield();
+        r.Vm.WriteParamCommand.Execute(r.L0.Params[0]);
 
-        Assert.AreEqual("280.5", r.Vm.Params[0].Input, "失败之后把人刚填的值清掉了");
+        Assert.AreEqual("280.5", r.L0.Params[0].Input);
         Assert.AreEqual(MesOutcomeLevel.Error, r.Vm.OutcomeLevel);
     }
 
@@ -556,9 +735,9 @@ public class MesMonitorViewModelTests
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
 
-        r.Vm.WriteParamCommand.Execute(r.Vm.Params[0]);
+        r.Vm.WriteParamCommand.Execute(r.L0.Params[0]);
 
-        Assert.IsEmpty(r.Ctl.Params, "空值也发出去了");
+        Assert.IsEmpty(r.Ctl.Params);
         StringAssert.Contains(r.Vm.Outcome, "轨道宽度");
     }
 
@@ -571,8 +750,8 @@ public class MesMonitorViewModelTests
 
         using Rig r = new(new MesSnapshot { Lines = new[] { l } });
 
-        Assert.IsFalse(r.Vm.Params[0].CanWrite);
-        StringAssert.Contains(r.Vm.Params[0].WriteHint, "产线配置");
+        Assert.IsFalse(r.L0.Params[0].CanWrite);
+        StringAssert.Contains(r.L0.Params[0].WriteHint, "产线配置");
     }
 
     // =========================================================================
@@ -593,6 +772,21 @@ public class MesMonitorViewModelTests
         Assert.Contains("a1", r.Src.Acked);
     }
 
+    /// <summary>「全部确认」覆盖所有产线的报警。</summary>
+    [TestMethod]
+    public void AckAll_CoversEveryLine()
+    {
+        using Rig r = new(new MesSnapshot {
+            Lines = new[] { Line("line1", 1), Line("line2", 1) },
+            Alarms = new[] { Alarm("a1", "line1", "甲"), Alarm("a2", "line2", "乙") },
+        });
+
+        r.Vm.AckAllCommand.Execute(null);
+
+        Assert.Contains("a1", r.Src.Acked);
+        Assert.Contains("a2", r.Src.Acked);
+    }
+
     /// <summary>没有报警时「全部确认」不该能按。</summary>
     [TestMethod]
     public void WithNoAlarms_AckAllIsDisabled()
@@ -606,64 +800,32 @@ public class MesMonitorViewModelTests
     // 指令保持
     // =========================================================================
 
-    /// <summary>
-    /// 保持横幅把启动与停止<b>分开报</b>。
-    /// </summary>
-    /// <remarks>
-    /// 合成一个「保持 N 站」会让操作员以为整条线都在往同一个方向走，
-    /// 而整线按了启动、又把其中一站单独按停之后，这条线上同时存在两种
-    /// 相反的意图。
-    /// </remarks>
+    /// <summary>保持横幅把启动与停止<b>分开报</b>。</summary>
     [TestMethod]
     public void TheHoldBanner_ReportsStartAndStopSeparately()
     {
         using Rig r = new();
 
         r.Ctl.HoldList.Add(new MesHold {
-            LineId = "line1",
-            LineName = "LINE1",
-            StartHeld = 4,
-            StopHeld = 1,
-            Round = 7,
-            Elapsed = "00:00:35",
+            LineId = "line1", StartHeld = 4, StopHeld = 1, Round = 7, Elapsed = "00:00:35",
             Pending = new[] { "工站3→启动" },
         });
-
         r.Vm.Refresh();
 
-        Assert.IsTrue(r.Vm.Holding);
-        StringAssert.Contains(r.Vm.HoldText, "启动 4 站");
-        StringAssert.Contains(r.Vm.HoldText, "停止 1 站");
-        StringAssert.Contains(r.Vm.HoldPending, "工站3→启动");
+        Assert.IsTrue(r.L0.Holding);
+        StringAssert.Contains(r.L0.HoldText, "启动 4 站");
+        StringAssert.Contains(r.L0.HoldText, "停止 1 站");
+        StringAssert.Contains(r.L0.HoldPending, "工站3→启动");
     }
 
-    /// <summary>没有保持时横幅收起，撤销按钮也不能按。</summary>
+    /// <summary>没有保持时横幅收起。</summary>
     [TestMethod]
     public void WithNoHold_TheBannerIsHidden()
     {
         using Rig r = new();
 
-        Assert.IsFalse(r.Vm.Holding);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.HoldVisibility);
-        Assert.IsFalse(r.Vm.CancelHoldCommand.CanExecute(null));
-    }
-
-    /// <summary>全部到位时不显示「未到位」那一行。</summary>
-    [TestMethod]
-    public void WhenEverythingHasSettled_ThePendingLineIsHidden()
-    {
-        using Rig r = new();
-
-        r.Ctl.HoldList.Add(new MesHold {
-            LineId = "line1", LineName = "LINE1",
-            StartHeld = 3, Round = 20, Elapsed = "00:01:40",
-            Pending = new List<string>(),
-        });
-
-        r.Vm.Refresh();
-
-        Assert.IsEmpty(r.Vm.HoldPending);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.HoldPendingVisibility);
+        Assert.IsFalse(r.L0.Holding);
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.L0.HoldVisibility);
     }
 
     /// <summary>撤销保持之后横幅消失。</summary>
@@ -672,27 +834,25 @@ public class MesMonitorViewModelTests
     {
         using Rig r = new();
 
-        r.Ctl.HoldList.Add(new MesHold { LineId = "line1", LineName = "LINE1", StartHeld = 2, Elapsed = "00:00:10" });
+        r.Ctl.HoldList.Add(new MesHold { LineId = "line1", StartHeld = 2, Elapsed = "00:00:10" });
         r.Vm.Refresh();
-        Assert.IsTrue(r.Vm.Holding);
+        Assert.IsTrue(r.L0.Holding);
 
-        r.Vm.CancelHoldCommand.Execute(null);
+        r.Vm.CancelHoldCommand.Execute(r.L0);
 
-        Assert.IsFalse(r.Vm.Holding);
+        Assert.IsFalse(r.L0.Holding);
     }
 
-    /// <summary>别的产线在保持时，本线的横幅不该亮。</summary>
+    /// <summary>一条线的保持只出现在那一条线上。</summary>
     [TestMethod]
-    public void AnotherLinesHold_DoesNotShowOnThisLine()
+    public void AHold_ShowsOnlyOnItsOwnLine()
     {
         using Rig r = new(new MesSnapshot { Lines = new[] { Line("line1", 1), Line("line2", 1) } });
 
-        r.Ctl.HoldList.Add(new MesHold { LineId = "line2", LineName = "LINE2", StartHeld = 1, Elapsed = "00:00:05" });
+        r.Ctl.HoldList.Add(new MesHold { LineId = "line2", StartHeld = 1, Elapsed = "00:00:05" });
         r.Vm.Refresh();
 
-        Assert.IsFalse(r.Vm.Holding, "显示的是另一条产线的保持");
-
-        r.Vm.LineId = "line2";
-        Assert.IsTrue(r.Vm.Holding);
+        Assert.IsFalse(r.Vm.Lines[0].Holding, "显示的是另一条产线的保持");
+        Assert.IsTrue(r.Vm.Lines[1].Holding);
     }
 }

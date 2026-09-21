@@ -195,7 +195,7 @@
                                                  Width="90" Height="26"
                                                  Visibility="{Binding WriteEditorVisibility}"
                                                  Style="{StaticResource SF.Style.DialogTextBox}"
-                                                 Tag="{Binding Id}"
+                                                 Tag="新值"
                                                  PreviewKeyDown="WriteTextBox_PreviewKeyDown"/>
                                         <Button Content="写入"
                                                 Margin="6,0,0,0"

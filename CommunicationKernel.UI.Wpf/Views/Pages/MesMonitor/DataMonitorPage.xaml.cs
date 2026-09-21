@@ -22,6 +22,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
 
@@ -73,6 +74,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
             // 挂上 DataContext，驱动全部绑定
             DataContext = _vm;
 
+            // 启动 / 复位下发前的确认框由页面提供：ViewModel 自己弹窗就没法测了。
+            // 停止不经过这里——挡住让设备动起来的那两个，绝不给「停」加一道门
+            _vm.Confirm = ask => CommandConfirmDialog.Confirm(Window.GetWindow(this), ask);
+
             // 定时器只建一次，随页面进出起停
             _timer = new DispatcherTimer { Interval = Interval };
             _timer.Tick += (_, __) => _vm.Refresh();
@@ -113,12 +118,24 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
         // 交互
         // ---------------------------------------------------------------------
 
-        /// <summary>切换产线。</summary>
-        /// <param name="sender">被选中的那个产线标签。</param>
+        /// <summary>
+        /// 「3 站未连接，去连接设备 ›」这类提示被点了：去对应的那一页。
+        /// </summary>
+        /// <param name="sender">被点的提示。</param>
         /// <param name="e">事件参数。</param>
-        private void LineTab_Checked (object sender, RoutedEventArgs e) {
-            if (sender is RadioButton rb && rb.Tag is string id)
-                _vm.LineId = id;
+        /// <remarks>
+        /// 三类原因三个去处：没配点位去产线配置，只读去变量配置，没连上去设备管理。
+        /// 一律指向产线配置的话，后两种点进去会发现那一页什么都不缺。
+        /// </remarks>
+        private void Why_Click (object sender, RoutedEventArgs e) {
+            if (!(sender is FrameworkElement fe) || !(fe.DataContext is LineBlock line)) return;
+            if (!(Application.Current?.MainWindow is MainWindow mw)) return;
+
+            switch (line.WhyGoto) {
+                case WhyGoto.Variables: mw.GoTo(typeof(Variable.VariableConfigPage)); break;
+                case WhyGoto.Devices: mw.GoTo(typeof(Device.DevicePage)); break;
+                case WhyGoto.Lines: mw.GoTo(typeof(Line.LineConfigPage)); break;
+            }
         }
 
         /// <summary>打开报警弹窗。</summary>

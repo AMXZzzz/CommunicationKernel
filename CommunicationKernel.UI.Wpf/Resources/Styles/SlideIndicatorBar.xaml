@@ -1,70 +1,53 @@
 ﻿<!--
     文件: Resources/Styles/SlideIndicatorBar.xaml
     层级: UI 层 — WPF 主题
-    作用: 侧边栏导航 RadioButton；选中指示条动画依赖 Animations.xaml。
+    作用: 侧边栏导航 RadioButton 与筛选 Tab。
 -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!--
-      侧边栏导航 RadioButton
-      选中指示条动画依赖 Animations.xaml：
-      SF.Anim.NavIndicatorExpand / SF.Anim.NavIndicatorCollapse
-      （App 中需先合并 Animations，再合并本文件）
-    -->
+    <!-- 对齐 Web 的 .nav-item：
+           13px、未选中为次要文字色、上下内边距 10、左侧 3px 透明边；
+           悬停 surface2 + 正文色；选中深蓝底 #132433 + 白字 + 左边变强调色。
+         选中指示是一整条贴边的 3px 竖线，不是居中的一小段——
+         后者在 40px 高的项里只占一半，扫一眼容易看成装饰。 -->
     <Style x:Key="SF.Style.NavRadioButtonStyle" TargetType="RadioButton">
-        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Height" Value="40"/>
-        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Padding" Value="16,0"/>
+        <Setter Property="Padding" Value="13,10,16,10"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="RootBorder"
                             Background="{TemplateBinding Background}"
+                            BorderBrush="Transparent"
+                            BorderThickness="3,0,0,0"
                             Padding="{TemplateBinding Padding}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="4"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <!-- 左侧指示条：默认高度 0、透明 -->
-                            <Border x:Name="Indicator"
-                                    Grid.Column="0"
-                                    Width="3"
-                                    Height="0"
-                                    CornerRadius="1.5"
-                                    Background="{StaticResource SF.Brush.Accent.Default}"
-                                    VerticalAlignment="Center"
-                                    Opacity="0"/>
-                            <ContentPresenter Grid.Column="1"
-                                              VerticalAlignment="Center"
-                                              HorizontalAlignment="Left"
-                                              Margin="12,0,0,0"/>
-                        </Grid>
+                        <ContentPresenter VerticalAlignment="Center"
+                                          HorizontalAlignment="Left"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="RootBorder" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                                    Value="{StaticResource SF.Brush.Bg.Card}"/>
+                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background"
+                                    Value="{StaticResource SF.Brush.Bg.Card}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="RootBorder" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Hover}"/>
-                            <Trigger.EnterActions>
-                                <BeginStoryboard
-                                    Storyboard="{StaticResource SF.Anim.NavIndicatorExpand}"/>
-                            </Trigger.EnterActions>
-                            <Trigger.ExitActions>
-                                <BeginStoryboard
-                                    Storyboard="{StaticResource SF.Anim.NavIndicatorCollapse}"/>
-                            </Trigger.ExitActions>
+                                    Value="{StaticResource SF.Brush.Bg.NavActive}"/>
+                            <Setter TargetName="RootBorder" Property="BorderBrush"
+                                    Value="{StaticResource SF.Brush.Accent.Default}"/>
+                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45"/>

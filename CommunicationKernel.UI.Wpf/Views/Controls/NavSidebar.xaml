@@ -1,7 +1,18 @@
-﻿<!--
+<!--
   文件: NavSidebar.xaml
   层级: UI 层 — WPF Views
-  作用: 左侧导航栏：展开/折叠动画 + 七个页面 RadioButton。
+  作用: 左侧导航栏：「导航」小标题 + 七个页面 RadioButton。
+
+  与 Web 端的关系：
+    对齐 WebMaster 的 .sidebar / .menu-header / .nav-item：
+      宽 168、底色 sidebar、右侧 1px 分隔线；
+      导航项 13px、未选中为次要文字色，选中是深蓝底 + 白字 + 左侧 3px 强调色条。
+    顺序与叫法也与 Web 一致（此前 WPF 把设备管理排在变量配置后面、
+    把「通讯日志」叫作「日志记录」——同一套系统两个入口叫法不同，
+    现场交代「去通讯日志看一下」时，用桌面端的人找不到这个词）。
+
+    去掉了原来的「☰ 菜单」折叠开关：Web 在桌面宽度下侧栏是常驻的，
+    而且七个中文导航项折叠成 40px 宽之后只剩一排看不懂的色条。
 -->
 <UserControl x:Class="CommunicationKernel.UI.Wpf.Views.Controls.NavSidebar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -14,91 +25,28 @@
              xmlns:settings="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Settings"
              xmlns:template="clr-namespace:CommunicationKernel.UI.Wpf.Views.Pages.Template">
 
-    <Border x:Name="SidebarBorder"
-            ClipToBounds="True"
-            Background="{StaticResource SF.Brush.Bg.Surface}"
+    <Border Width="168"
+            Background="{StaticResource SF.Brush.Bg.Sidebar}"
             BorderBrush="{StaticResource SF.Brush.Border.Default}"
-            BorderThickness="0,0,1,0">
-        <Border.Style>
-            <Style TargetType="Border">
-                <!-- 默认展开；不要再在 Border 上写 Width= 属性 -->
-                <Setter Property="Width"
-                        Value="{StaticResource SF.ControlsSize.SidebarExpanded}"/>
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsChecked, ElementName=btnToggleSidebar}"
-                                 Value="True">
-                        <DataTrigger.EnterActions>
-                            <BeginStoryboard>
-                                <Storyboard>
-                                    <DoubleAnimation Storyboard.TargetProperty="Width"
-                                                     To="{StaticResource SF.ControlsSize.SidebarCollapsed}"
-                                                     Duration="0:0:0.22">
-                                        <DoubleAnimation.EasingFunction>
-                                            <QuadraticEase EasingMode="EaseInOut"/>
-                                        </DoubleAnimation.EasingFunction>
-                                    </DoubleAnimation>
-                                </Storyboard>
-                            </BeginStoryboard>
-                        </DataTrigger.EnterActions>
-                        <DataTrigger.ExitActions>
-                            <BeginStoryboard>
-                                <Storyboard>
-                                    <DoubleAnimation Storyboard.TargetProperty="Width"
-                                                     To="{StaticResource SF.ControlsSize.SidebarExpanded}"
-                                                     Duration="0:0:0.22">
-                                        <DoubleAnimation.EasingFunction>
-                                            <QuadraticEase EasingMode="EaseInOut"/>
-                                        </DoubleAnimation.EasingFunction>
-                                    </DoubleAnimation>
-                                </Storyboard>
-                            </BeginStoryboard>
-                        </DataTrigger.ExitActions>
-                    </DataTrigger>
-                </Style.Triggers>
-            </Style>
-        </Border.Style>
-
-        <DockPanel>
-            <!-- 展开/折叠开关 -->
-            <ToggleButton x:Name="btnToggleSidebar"
-                          DockPanel.Dock="Top"
-                          Content="☰  菜单"
-                          Height="42"
-                          Background="Transparent"
-                          Foreground="{StaticResource SF.Brush.Text.Primary}"
-                          BorderThickness="0"
-                          HorizontalContentAlignment="Left"
-                          VerticalContentAlignment="Center"
-                          Padding="12,0"
-                          Cursor="Hand"
-                          FontSize="14"
-                          FocusVisualStyle="{x:Null}"/>
+            BorderThickness="0,0,1,0"
+            Padding="0,10,0,0">
+        <StackPanel>
+            <!-- .menu-header -->
+            <TextBlock Text="导航"
+                       FontSize="11"
+                       Margin="16,4,16,10"
+                       Foreground="{StaticResource SF.Brush.Text.Dim}"/>
 
             <!-- 导航项：Tag 为对应 Page 类型 -->
-            <StackPanel x:Name="navItems" Margin="0,8,0,0">
-                <RadioButton Content="MES监控"
+            <StackPanel x:Name="navItems">
+                <RadioButton Content="MES 监控"
                              Tag="{x:Type monitor:DataMonitorPage}"
                              GroupName="Nav"
                              IsChecked="True"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>
-                <!-- 摆在 MES 监控下面：产线配好之后监控页才有东西可看，
-                     而不是反过来。顺序按现场的操作次序排——
-                     设备管理 → 变量配置 → 产线配置 → MES 监控 是一条链，
-                     菜单从上到下正好是它的倒序，最常用的在最上面。 -->
                 <RadioButton Content="产线配置"
                              Tag="{x:Type line:LineConfigPage}"
-                             GroupName="Nav"
-                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
-                             Checked="Nav_Checked"/>
-                <RadioButton Content="变量配置"
-                             Tag="{x:Type variable:VariableConfigPage}"
-                             GroupName="Nav"
-                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
-                             Checked="Nav_Checked"/>
-                <!-- 紧跟变量配置：模板产出的就是变量，两页配合着用 -->
-                <RadioButton Content="寄存器模板"
-                             Tag="{x:Type template:TemplatePage}"
                              GroupName="Nav"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>
@@ -107,7 +55,17 @@
                              GroupName="Nav"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>
-                <RadioButton Content="日志记录"
+                <RadioButton Content="变量配置"
+                             Tag="{x:Type variable:VariableConfigPage}"
+                             GroupName="Nav"
+                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
+                             Checked="Nav_Checked"/>
+                <RadioButton Content="寄存器模板"
+                             Tag="{x:Type template:TemplatePage}"
+                             GroupName="Nav"
+                             Style="{StaticResource SF.Style.NavRadioButtonStyle}"
+                             Checked="Nav_Checked"/>
+                <RadioButton Content="通讯日志"
                              Tag="{x:Type log:LogPage}"
                              GroupName="Nav"
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
@@ -118,6 +76,6 @@
                              Style="{StaticResource SF.Style.NavRadioButtonStyle}"
                              Checked="Nav_Checked"/>
             </StackPanel>
-        </DockPanel>
+        </StackPanel>
     </Border>
 </UserControl>

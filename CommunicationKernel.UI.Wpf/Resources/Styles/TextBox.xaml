@@ -10,39 +10,57 @@
       弹窗 / 表单用输入框
       颜色、尺寸均来自 Colors.xaml / Sizes.xaml，本文件不写字面量色值。
     -->
+    <!-- 对齐 Web 的 input：#121212 底、1px 边、圆角 6、左右内边距 10、13px；
+         聚焦时只把边框换成强调色。此前悬停也会变边框和底色——
+         一整页输入框随鼠标扫过一路闪蓝，分不清哪个才是正在编辑的那个。
+
+         占位提示走 Tag：Text 为空时显示 Tag 里的字（对应 Web 的 placeholder）。 -->
     <Style x:Key="SF.Style.DialogTextBox" TargetType="TextBox">
-        <Setter Property="Height" Value="36"/>
-        <Setter Property="Padding" Value="2,0"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontFamily" Value="{StaticResource SF.Font.Ui}"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
         <Setter Property="CaretBrush" Value="{StaticResource SF.Brush.Text.Primary}"/>
+        <Setter Property="SelectionBrush" Value="{StaticResource SF.Brush.Accent.Default}"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
                     <Border x:Name="Bd"
-                            Background="{StaticResource SF.Brush.Bg.App}"
+                            Background="#FF121212"
                             BorderBrush="{StaticResource SF.Brush.Border.Default}"
                             BorderThickness="1"
-                            CornerRadius="2"
+                            CornerRadius="6"
                             SnapsToDevicePixels="True">
-                        <ScrollViewer x:Name="PART_ContentHost"
-                                      Margin="{TemplateBinding Padding}"
-                                      VerticalAlignment="Center"/>
+                        <Grid>
+                            <TextBlock x:Name="Placeholder"
+                                       Text="{TemplateBinding Tag}"
+                                       Margin="{TemplateBinding Padding}"
+                                       Padding="2,0,0,0"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                       Foreground="{StaticResource SF.Brush.Text.Dim}"
+                                       IsHitTestVisible="False"
+                                       Visibility="Collapsed"/>
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Center"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush"
-                                    Value="{StaticResource SF.Brush.Accent.Default}"/>
-                            <Setter TargetName="Bd" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/>
                         </Trigger>
-                        <Trigger Property="IsMouseOver" Value="True">
+                        <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush"
                                     Value="{StaticResource SF.Brush.Accent.Default}"/>
-                            <Setter TargetName="Bd" Property="Background"
-                                    Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                        </Trigger>
+                        <Trigger Property="IsReadOnly" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#FF171717"/>
+                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>

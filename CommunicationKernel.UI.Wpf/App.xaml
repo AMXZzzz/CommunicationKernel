@@ -16,10 +16,10 @@
                 <ResourceDictionary Source="Resources/Colors.xaml"/>
                 <!-- 尺寸令牌（SF.Size.* / SF.ControlsSize.*） -->
                 <ResourceDictionary Source="Resources/Sizes.xaml"/>
-                <!-- 动画 -->
-                <ResourceDictionary Source="Resources/Animations.xaml"/>
                 <!-- 控件样式 -->
                 <ResourceDictionary Source="Resources/Styles/Buttons.xaml"/>
+                <!-- 版式部件：工具条、卡片、胶囊、指示灯……各页共用，对齐 Web 的 base.css -->
+                <ResourceDictionary Source="Resources/Styles/Layout.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/CheckBox.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/ComboBox.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/DataGrid.xaml"/>
