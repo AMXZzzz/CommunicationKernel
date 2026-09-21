@@ -1,115 +1,274 @@
-﻿<!--
-  文件: LogPage.xaml
-  层级: UI 层 — WPF Views
-  作用: 通讯日志页：顶栏清空按钮 + 虚拟化日志列表。
+<!--
+    文件: Views/Pages/Log/LogPage.xaml
+    层级: UI 层 — 通讯日志页
+    作用: 显示应用日志；按级别 / 分类 / 关键字筛选，暂停、毫秒、导出、复制、清空。
+
+    版式对齐 Web 端 Components/Pages/LogPage.razor：
+      工具条（导出文本 / 复制 / 清空）→ 一块面板：
+        筛选行（级别分段带计数、分类下拉、搜索框；右侧 自动滚动 / 毫秒 / 暂停）
+        → 日期行 → 列表（时刻 / 级别 / 分类 / 正文，等宽）
+        → 底部（显示 N · 缓冲 N / 2000 + 占用条；右侧跟随状态）
 -->
 <Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Log.LogPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
       Title="通讯日志"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
       Background="{StaticResource SF.Brush.Bg.App}">
 
-    <Grid Margin="16">
+    <Page.Resources>
+        <!-- 级别分段：.lvl-seg —— 一排相连的小格，选中那格亮底 -->
+        <Style x:Key="LG.Seg" TargetType="RadioButton">
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <!-- RadioButton 的默认样式自带系统前景（黑），不会继承 Page 的前景，必须显式给 -->
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bd" Padding="9,5" Background="Transparent"
+                                BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,0,1,0">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.Pressed}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 右侧三个开关：.btn-sm.toggle —— ○ 关 / ● 开，开时绿边 -->
+        <Style x:Key="LG.Toggle" TargetType="ToggleButton">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="0,0,0,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="bd" Padding="10,0" BorderThickness="1"
+                                BorderBrush="{StaticResource SF.Brush.Border.Default}" Background="Transparent">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="dot" Text="○ " VerticalAlignment="Center"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="dot" Property="Text" Value="● "/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
+                                <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 级别短标：INF 蓝 / WRN 琥珀 / ERR 红 / DBG 灰，与 Web 一致 -->
+        <Style x:Key="LG.Level" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Accent.Default}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="WARN">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="ERROR">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="DEBUG">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Page.Resources>
+
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- 顶栏 -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="通讯日志"
-                       FontSize="16"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center"
-                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-            <Button DockPanel.Dock="Right"
-                    Content="清空"
-                    Style="{StaticResource SF.Style.DarkButton}"
-                    Click="BtnClear_Click"/>
-        </DockPanel>
+        <!-- ============= 工具条 ============= -->
+        <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
+            <DockPanel VerticalAlignment="Center" LastChildFill="False">
+                <controls:PageTitle DockPanel.Dock="Left" Text="通讯日志"/>
+                <!-- 按钮组放右边。注意 LastChildFill="False"：此前没写这一条，
+                     DockPanel 会让最后一个子元素撑满剩余空间，「清空」于是横贯了整条工具栏 -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="导出文本" Style="{StaticResource SF.Style.DarkButton}" Click="Export_Click"/>
+                    <Button Content="复制" Style="{StaticResource SF.Style.DarkButton}" Click="Copy_Click"/>
+                    <Button Content="清空" Style="{StaticResource SF.Style.DangerButton}" Margin="0" Click="BtnClear_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
-        <!-- 列表 -->
-        <Border Grid.Row="1"
-                Background="{StaticResource SF.Brush.Bg.Surface}"
-                BorderBrush="{StaticResource SF.Brush.Border.Default}"
-                BorderThickness="1"
-                CornerRadius="8">
-            <ListBox x:Name="listLog"
-                     Background="Transparent"
-                     BorderThickness="0"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     VirtualizingStackPanel.IsVirtualizing="True">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Padding" Value="0"/>
-                        <Setter Property="Margin" Value="0"/>
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="10,5">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="92"/>
-                                <ColumnDefinition Width="56"/>
-                                <ColumnDefinition Width="72"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+        <!-- ============= 面板 ============= -->
+        <Border Grid.Row="1" Style="{StaticResource SF.Style.Panel}"
+                Margin="{StaticResource SF.Thickness.PageBody}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                            <TextBlock Text="{Binding TimeText}"
-                                       FontFamily="Consolas"
-                                       FontSize="12"
-                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                <!-- 筛选行 -->
+                <Border Grid.Row="0" Padding="12,12,12,10"
+                        BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,0,0,1">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- 级别分段，每格带计数 -->
+                            <Border BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="1"
+                                    CornerRadius="6" Margin="0,0,10,0" ClipToBounds="True">
+                                <StackPanel x:Name="levelSeg" Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource LG.Seg}" GroupName="lvl" Tag="ALL" Checked="Level_Checked">
+                                        <TextBlock><Run Text="ALL " FontWeight="Bold"/><Run Text="{Binding AllCount, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/></TextBlock>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource LG.Seg}" GroupName="lvl" Tag="INFO" Checked="Level_Checked">
+                                        <TextBlock><Run Text="INF " FontWeight="Bold" Foreground="{StaticResource SF.Brush.Accent.Default}"/><Run Text="{Binding InfoCount, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/></TextBlock>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource LG.Seg}" GroupName="lvl" Tag="WARN" Checked="Level_Checked">
+                                        <TextBlock><Run Text="WRN " FontWeight="Bold" Foreground="{StaticResource SF.Brush.Status.WarningInk}"/><Run Text="{Binding WarnCount, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/></TextBlock>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource LG.Seg}" GroupName="lvl" Tag="ERROR" Checked="Level_Checked">
+                                        <TextBlock><Run Text="ERR " FontWeight="Bold" Foreground="{StaticResource SF.Brush.Status.ErrorInk}"/><Run Text="{Binding ErrorCount, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/></TextBlock>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource LG.Seg}" GroupName="lvl" Tag="DEBUG" Checked="Level_Checked">
+                                        <TextBlock><Run Text="DBG " FontWeight="Bold" Foreground="{StaticResource SF.Brush.Text.Dim}"/><Run Text="{Binding DebugCount, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/></TextBlock>
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
 
-                            <!-- 级别：按 Level 着色 -->
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding LevelText}"
-                                       FontSize="12"
-                                       FontWeight="SemiBold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground"
-                                                Value="{StaticResource SF.Brush.Text.Primary}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Level}" Value="Info">
-                                                <Setter Property="Foreground"
-                                                        Value="{StaticResource SF.Brush.Status.Success}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Level}" Value="Warn">
-                                                <Setter Property="Foreground"
-                                                        Value="{StaticResource SF.Brush.Status.Warning}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Level}" Value="Error">
-                                                <Setter Property="Foreground"
-                                                        Value="{StaticResource SF.Brush.Status.Error}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Level}" Value="Debug">
-                                                <Setter Property="Foreground"
-                                                        Value="{StaticResource SF.Brush.Text.Secondary}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                            <ComboBox Width="160" Height="30" Margin="0,0,10,0"
+                                      Style="{StaticResource SF.Style.ComboBox}"
+                                      ItemsSource="{Binding Categories}"
+                                      SelectedItem="{Binding FilterCategory, Mode=TwoWay}"/>
 
-                            <TextBlock Grid.Column="2"
-                                       Text="{Binding Source}"
-                                       FontSize="12"
-                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                            <TextBox Width="200" Height="30"
+                                     Style="{StaticResource SF.Style.DialogTextBox}"
+                                     Tag="搜索正文 / 分类"
+                                     Text="{Binding FilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                        </StackPanel>
 
-                            <TextBlock Grid.Column="3"
-                                       Text="{Binding Message}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <ToggleButton Content="自动滚动" Style="{StaticResource LG.Toggle}"
+                                          IsChecked="{Binding AutoScroll, Mode=TwoWay}"/>
+                            <ToggleButton Content="毫秒" Style="{StaticResource LG.Toggle}" Margin="-1,0,0,0"
+                                          IsChecked="{Binding ShowMillis, Mode=TwoWay}"/>
+                            <ToggleButton Content="暂停" Style="{StaticResource LG.Toggle}" Margin="-1,0,0,0"
+                                          ToolTip="只停显示，不停接收：恢复后中间那一段照样能看到"
+                                          IsChecked="{Binding Paused, Mode=TwoWay}"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 日期行 -->
+                <Border Grid.Row="1" Background="{StaticResource SF.Brush.Bg.Card}" Padding="12,5"
+                        BorderBrush="{StaticResource SF.Brush.Border.Soft}" BorderThickness="0,0,0,1">
+                    <TextBlock Text="{Binding DateText}" FontSize="11" FontFamily="{StaticResource SF.Font.Mono}"
+                               Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                </Border>
+
+                <!-- 列表 -->
+                <ListBox Grid.Row="2" x:Name="listLog"
+                         Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingStackPanel.IsVirtualizing="True"
+                         VirtualizingStackPanel.VirtualizationMode="Recycling">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="bd" Background="Transparent"
+                                                BorderBrush="{StaticResource SF.Brush.Border.Soft}" BorderThickness="0,0,0,1">
+                                            <ContentPresenter/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.NavActive}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="12,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="124"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Column="0" Text="{Binding Time}"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding LevelShort}" Style="{StaticResource LG.Level}"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Category}"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                                           TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
+                                           ToolTip="{Binding Category}"
+                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                <TextBlock Grid.Column="3" Text="{Binding Message}"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- 底部：缓冲占用 + 跟随状态 -->
+                <Border Grid.Row="3" Padding="12,8"
+                        BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,1,0,0">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding BufferText}" FontSize="12"
+                                       Foreground="{StaticResource SF.Brush.Text.Secondary}" Margin="0,0,12,0"/>
+                            <ProgressBar Width="160" Height="4" Minimum="0" Maximum="1"
+                                         Value="{Binding BufferRatio, Mode=OneWay}" VerticalAlignment="Center"
+                                         Background="{StaticResource SF.Brush.Bg.Hover}" BorderThickness="0"
+                                         Foreground="{StaticResource SF.Brush.Accent.Default}"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{StaticResource SF.Brush.Status.Success}"
+                                     VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{Binding FollowText}" FontSize="12"
+                                       Foreground="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
         </Border>
     </Grid>
 </Page>

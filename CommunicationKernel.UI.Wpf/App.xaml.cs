@@ -107,9 +107,13 @@ public partial class App : Application {
         //
         //     地址指向别的机器、或本机已有引擎在跑时，这里什么也不起，
         //     界面照常连过去——详见 EmbeddedEngineHost.StartAsync。
+        string hostAddress = WpfAppSettings.ReadAddress(_host.Services.GetRequiredService<IConfiguration>());
         _engine = await EmbeddedEngineHost.StartAsync(
-            WpfAppSettings.ReadAddress(_host.Services.GetRequiredService<IConfiguration>()),
-            _host.Services.GetRequiredService<IAppLogger>()).ConfigureAwait(true);
+            hostAddress, _host.Services.GetRequiredService<IAppLogger>()).ConfigureAwait(true);
+
+        // 启动结果交给容器里的 EngineStatus，设置页据此说明「引擎从哪来、这次连的是哪」
+        _host.Services.GetRequiredService<EngineStatus>()
+            .Set(_engine.Mode, _engine.Note, _engine.Protocols, hostAddress);
 
         // 3. 预加载设备列表：后台 QueryRoutes，完成后刷新 DevicePage。
         //
@@ -366,11 +370,16 @@ public partial class App : Application {
                 sp.GetRequiredService<IMesControlService>(),
                 sp.GetRequiredService<IAppLogger>()));
 
-        // 地址配置、连接测试、设置持久化
+        // 本次启动时引擎的来源与在连的地址；App 启动引擎后填写
+        services.AddSingleton<EngineStatus>();
+
+        // 引擎状态、地址配置、连接测试、设置持久化
         // 不注入 HostingClient：测试连接要验的是输入框里的新地址，
-        // 由 ViewModel 现场建临时客户端，见 SettingsViewModel.ExecuteTestAsync。
+        // 由 ViewModel 现场建临时客户端，见 SettingsViewModel.TestAsync。
         services.AddSingleton<SettingsViewModel>(sp =>
-            new SettingsViewModel(sp.GetRequiredService<IConfiguration>()));
+            new SettingsViewModel(
+                sp.GetRequiredService<HostingSessionService>(),
+                sp.GetRequiredService<EngineStatus>()));
 
         // =====================================================================
         // 页面（Transient：每次导航新建，避免 Frame 缓存）

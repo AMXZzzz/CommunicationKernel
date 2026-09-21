@@ -37,9 +37,12 @@ internal static class WpfPaths
     /// <summary>本端产线编排：一条线由哪些工站组成、每个点位落在哪条变量上。</summary>
     public static string LinesFile => Path.Combine(Root, "lines.json");
 
-    /// <summary>本端协议清单离线缓存。</summary>
     /// <summary>寄存器模板库。</summary>
     public static string TemplatesFile => Path.Combine(Root, "templates.json");
 
+    /// <summary>本端协议清单离线缓存。</summary>
     public static string ProtocolsCacheFile => Path.Combine(Root, "protocols.cache.json");
+
+    /// <summary>协议插件目录：exe 旁的 <c>plugins</c>。只读取，不在这里创建。</summary>
+    public static string PluginsDir => Path.Combine(AppContext.BaseDirectory, "plugins");
 }

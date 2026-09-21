@@ -61,6 +61,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 地址校验、路径这类 internal 工具类要能被单测直接钉住，
+         不为了测试把它们改成 public 暴露给别的程序集。 -->
+    <InternalsVisibleTo Include="CommunicationKernel.Tests.Wpf" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 内嵌 Kestrel + gRPC 服务端，但不走 Web SDK（那会让 VS 配出控制台）。 -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Grpc.AspNetCore" />

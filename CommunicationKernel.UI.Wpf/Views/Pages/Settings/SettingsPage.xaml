@@ -1,153 +1,471 @@
 <!--
-  文件: SettingsPage.xaml
-  层级: UI 层 — WPF Views
-  作用: 系统设置页：本地/远端模式与 Hosting.App 地址配置。
+    文件: Views/Pages/Settings/SettingsPage.xaml
+    层级: UI 层 — 系统设置页
+    作用: 通讯引擎状态、引擎地址（校验 / 测试 / 保存）、关于。
+
+    版式对齐 Web 端 Components/Pages/SettingsPage.razor：
+      工具条（标题 + 落盘说明 + 右侧 Engine 版本）
+      → 左栏「设置项」（每项右侧一颗状态胶囊）| 右侧一次只显示一节
+      每节 = 节头（标题 · 说明 · 胶囊）+ 节体（四格状态条 / 表单行 / 说明条 / 操作）
 -->
 <Page x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Settings.SettingsPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
+      Title="系统设置"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
-      Background="{StaticResource SF.Brush.Bg.App}"
-      Title="系统设置">
+      Background="{StaticResource SF.Brush.Bg.App}">
 
     <Page.Resources>
-        <!-- BooleanToVisibilityConverter：供 IsRemoteMode → pnlRemote.Visibility 使用 -->
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- 状态胶囊：.pill —— on 绿边绿字 / warn 琥珀 / off 灰；空串整颗不显示 -->
+        <Style x:Key="ST.Pill" TargetType="Border">
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="7,1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextElement.FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="TextElement.FontSize" Value="11"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PillKind}" Value="on">
+                    <Setter Property="BorderBrush" Value="#8022C55E"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding PillKind}" Value="warn">
+                    <Setter Property="BorderBrush" Value="#80F59E0B"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Pill}" Value="">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 节头：.sec-hd —— surface3 底、下边线 -->
+        <Style x:Key="ST.SecHead" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Hover}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="18,12"/>
+            <Setter Property="CornerRadius" Value="10,10,0,0"/>
+        </Style>
+        <Style x:Key="ST.SecTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+        </Style>
+        <Style x:Key="ST.SecDesc" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+
+        <!-- 四格状态条：.sec-body .kv-strip —— 自带一圈边框，格子 bg 底 -->
+        <Style x:Key="ST.KvCell" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,0"/>
+            <Setter Property="Padding" Value="14,10"/>
+        </Style>
+        <Style x:Key="ST.KvKey" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+        </Style>
+        <Style x:Key="ST.KvVal" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource SF.Font.Mono}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+
+        <!-- 表单行的标签列 -->
+        <Style x:Key="ST.RowLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <!-- 结果文字：Tag = info / ok / err -->
+        <Style x:Key="ST.Msg" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="ok">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="err">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 琥珀说明条：.notice.warn -->
+        <Style x:Key="ST.NoticeWarn" TargetType="Border" BasedOn="{StaticResource SF.Style.Notice}">
+            <Setter Property="Background" Value="#1AF59E0B"/>
+            <Setter Property="BorderBrush" Value="#73F59E0B"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+        </Style>
+        <Style x:Key="ST.NoticeInfo" TargetType="Border" BasedOn="{StaticResource SF.Style.Notice}">
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        </Style>
     </Page.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="32,24" MaxWidth="560">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-            <!-- 页面标题 -->
-            <TextBlock Text="系统设置"
-                       FontSize="20" FontWeight="SemiBold"
-                       Foreground="{StaticResource SF.Brush.Text.Primary}"
-                       Margin="0,0,0,24"/>
-
-            <!-- ─── 连接模式 ─── -->
-            <Border Background="{StaticResource SF.Brush.Bg.Card}"
-                    CornerRadius="8" Padding="20" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Text="连接模式"
-                               FontSize="14" FontWeight="SemiBold"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"
-                               Margin="0,0,0,12"/>
-
-                    <!-- 本地模式：默认选中（IsRemoteMode 初始值 false），选中时 pnlRemote 折叠 -->
-                    <RadioButton x:Name="rdoLocal"
-                                 Content="本地模式（本机插件直连 PLC；可与 Hosting.App 同时运行）"
-                                 GroupName="mode"
-                                 IsChecked="True"
-                                 Checked="RdoLocal_Checked"
-                                 Foreground="{StaticResource SF.Brush.Text.Primary}"
-                                 Margin="0,0,0,8"/>
-
-                    <!-- 远端模式：选中时 IsRemoteMode=true，pnlRemote 展开 -->
-                    <RadioButton x:Name="rdoRemote"
-                                 Content="远端优先（Host 可达走 gRPC；不可达自动回退本地）"
-                                 GroupName="mode"
-                                 Checked="RdoRemote_Checked"
-                                 Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-
-                    <!-- 远端配置面板：绑定 IsRemoteMode，自动显示/隐藏 -->
-                    <StackPanel x:Name="pnlRemote"
-                                Margin="20,16,0,0"
-                                Visibility="{Binding IsRemoteMode, Converter={StaticResource BoolToVis}}">
-
-                        <TextBlock Text="Hosting.App 地址"
-                                   FontSize="12"
-                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                   Margin="0,0,0,6"/>
-
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- 地址输入框：双向绑定 HostAddress -->
-                            <TextBox x:Name="txtAddress"
-                                     Grid.Column="0"
-                                     Text="{Binding HostAddress, UpdateSourceTrigger=PropertyChanged}"
-                                     FontSize="13"
-                                     Padding="10,8"
-                                     Margin="0,0,8,0"/>
-
-                            <!-- 测试按钮：绑定命令，测试中禁用 -->
-                            <Button x:Name="btnTest"
-                                    Grid.Column="1"
-                                    Content="测试连接"
-                                    Command="{Binding TestConnectionCommand}"
-                                    IsEnabled="{Binding IsNotTesting}"
-                                    Padding="16,8"/>
-                        </Grid>
-
-                        <!-- 测试结果显示：绑定 TestResultText -->
-                        <TextBlock x:Name="lblTestResult"
-                                   Text="{Binding TestResultText}"
-                                   FontSize="12"
-                                   Margin="0,8,0,0"
-                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                   TextWrapping="Wrap"/>
-
-                        <!-- 模式说明 -->
-                        <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                CornerRadius="6" Padding="12" Margin="0,12,0,0">
-                            <StackPanel>
-                                <TextBlock FontSize="11"
-                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                           TextWrapping="Wrap">
-                                    <Run FontWeight="SemiBold">远端模式</Run>
-                                    <Run>：Hosting.App 运行在靠近 PLC 的机器上，本客户端通过 gRPC 远程操作。</Run>
-                                </TextBlock>
-                                <TextBlock Text="适用于跨平台场景（Web / Mac / Android）—— 业务升级只需更新 Hosting.App 进程。"
-                                           FontSize="11"
-                                           Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- ─── 保存区域 ─── -->
-            <Grid>
+        <!-- ============= 工具条 ============= -->
+        <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
+            <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-
-                <!-- 保存确认文字：SaveConfirmText 非空时可见，空字符串时折叠 -->
-                <TextBlock x:Name="lblRestart"
-                           Grid.Column="0"
-                           Text="{Binding SaveConfirmText}"
-                           FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <!-- 默认可见；SaveConfirmText 为空字符串时折叠 -->
-                            <Setter Property="Visibility" Value="Visible"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding SaveConfirmText}" Value="">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
+                <controls:PageTitle Grid.Column="0" Text="系统设置"/>
+                <!-- 规则放页头而不是埋进某一节：「改完要不要重启」先讲清楚 -->
+                <TextBlock Grid.Column="1" Style="{StaticResource SF.Style.ToolbarHint}" Margin="14,0,14,0">
+                    <Run Text="配置落盘于"/>
+                    <Run Text="config/*.json" FontFamily="{StaticResource SF.Font.Mono}"/><Run Text="；地址改完要重启本程序才生效"/>
                 </TextBlock>
-
-                <!-- 保存按钮：绑定 SaveCommand -->
-                <Button x:Name="btnSave"
-                        Grid.Column="1"
-                        Content="保存设置（重启生效）"
-                        Command="{Binding SaveCommand}"
-                        Padding="16,8"/>
+                <TextBlock Grid.Column="2" Text="{Binding EngineBadge}" VerticalAlignment="Center"
+                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
             </Grid>
+        </Border>
 
-        </StackPanel>
-    </ScrollViewer>
+        <!-- ============= 主体：左栏 | 内容 ============= -->
+        <Grid Grid.Row="1" Margin="{StaticResource SF.Thickness.PageBody}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左栏：既是导航也是总览，每项右侧直接写出该节此刻的状态 -->
+            <Border Grid.Column="0" Style="{StaticResource SF.Style.Panel}" Background="{StaticResource SF.Brush.Bg.Card}"
+                    VerticalAlignment="Top">
+                <StackPanel>
+                    <Border BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="0,0,0,1" Padding="16,12">
+                        <TextBlock Text="设置项" Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    </Border>
+                    <ListBox Style="{StaticResource SF.Style.List}"
+                             ItemsSource="{Binding Sections}"
+                             SelectedItem="{Binding Selected, Mode=TwoWay}">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource SF.Style.ListItem}">
+                                <Setter Property="Padding" Value="14,11"/>
+                                <!-- 读屏与 UI 自动化按节名找项；不给的话项名是类型名 SettingsSection -->
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Sub}" FontSize="12" Margin="0,1,0,0"
+                                                   Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Style="{StaticResource ST.Pill}" Margin="10,0,0,0">
+                                        <TextBlock Text="{Binding Pill}"/>
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+
+            <!-- 右侧：一次只显示一节 -->
+            <Border Grid.Column="2" Style="{StaticResource SF.Style.Panel}" Background="{StaticResource SF.Brush.Bg.Card}"
+                    VerticalAlignment="Top">
+                <Grid>
+
+                    <!-- ===================== 通讯引擎 ===================== -->
+                    <StackPanel Visibility="{Binding ShowEngine, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource ST.SecHead}">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Right" Style="{StaticResource ST.Pill}" DataContext="{Binding Sections[0]}">
+                                    <TextBlock Text="{Binding Pill}"/>
+                                </Border>
+                                <TextBlock DockPanel.Dock="Left" Text="通讯引擎" Style="{StaticResource ST.SecTitle}"/>
+                                <TextBlock Text="{Binding ModeText, StringFormat='Hosting.App · {0}'}" Style="{StaticResource ST.SecDesc}"/>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel Margin="18,16">
+                            <!-- 四格状态条 -->
+                            <Border BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="1"
+                                    CornerRadius="4" ClipToBounds="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="状态" Style="{StaticResource ST.KvKey}"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,7,0">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Fill" Value="#FF4A4D53"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Online}" Value="True">
+                                                                    <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Success}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                                <TextBlock Text="{Binding StatusText}" FontWeight="Medium"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="版本" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="{Binding VersionText}" Style="{StaticResource ST.KvVal}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="路由" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="{Binding RouteCount}" Style="{StaticResource ST.KvVal}"
+                                                       FontSize="20" FontWeight="SemiBold" Margin="0,0,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="3" Style="{StaticResource ST.KvCell}" BorderThickness="0">
+                                        <StackPanel>
+                                            <TextBlock Text="gRPC" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="{Binding ConnectedText}" Style="{StaticResource ST.KvVal}"
+                                                       ToolTip="{Binding ConnectedText}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <!-- 来源说明：起失败时用琥珀条，其余用普通说明条 -->
+                            <Border Margin="0,14,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource ST.NoticeInfo}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ModeIsProblem}" Value="True">
+                                                <Setter Property="Background" Value="#1AF59E0B"/>
+                                                <Setter Property="BorderBrush" Value="#73F59E0B"/>
+                                                <Setter Property="TextElement.Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock TextWrapping="Wrap" LineHeight="20">
+                                    <Run Text="{Binding ModeText, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="：" /><Run Text="{Binding ModeNote, Mode=OneWay}"/>
+                                </TextBlock>
+                            </Border>
+
+                            <!-- 协议 -->
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="已加载协议" Style="{StaticResource ST.RowLabel}" VerticalAlignment="Top"/>
+                                <TextBlock Grid.Column="1" Text="{Binding ProtocolsText}" TextWrapping="Wrap"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"/>
+                            </Grid>
+
+                            <!-- 操作 -->
+                            <DockPanel Margin="0,16,0,0" LastChildFill="False">
+                                <Button DockPanel.Dock="Right" Content="查看路由 →" Margin="0"
+                                        Style="{StaticResource SF.Style.DarkButton}" Click="GoDevices_Click"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- ===================== 引擎地址 ===================== -->
+                    <StackPanel Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource ST.SecHead}">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Right" Style="{StaticResource ST.Pill}" DataContext="{Binding Sections[1]}">
+                                    <TextBlock Text="{Binding Pill}"/>
+                                </Border>
+                                <TextBlock DockPanel.Dock="Left" Text="引擎地址" Style="{StaticResource ST.SecTitle}"/>
+                                <TextBlock Text="config/settings.json" Style="{StaticResource ST.SecDesc}"
+                                           FontFamily="{StaticResource SF.Font.Mono}"/>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel Margin="18,16">
+                            <!-- 已保存未重启：放最上面，免得人以为保存了就已经在连新地址 -->
+                            <Border Style="{StaticResource ST.NoticeWarn}" Margin="0,0,0,14"
+                                    Visibility="{Binding PendingRestart, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding PendingText}" TextWrapping="Wrap"/>
+                            </Border>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="引擎地址" Style="{StaticResource ST.RowLabel}"/>
+                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal">
+                                    <TextBox Width="300" Style="{StaticResource SF.Style.DialogTextBox}"
+                                             FontFamily="{StaticResource SF.Font.Mono}"
+                                             Tag="http://localhost:5000"
+                                             Text="{Binding HostAddress, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <Button Content="测试连接" Margin="8,0,8,0" Style="{StaticResource SF.Style.DarkButton}"
+                                            Command="{Binding TestCommand}"/>
+                                    <Button Content="恢复默认" Margin="0" Style="{StaticResource SF.Style.DarkButton}"
+                                            ToolTip="填回 http://localhost:5000（本程序自带引擎），不会自动保存"
+                                            Command="{Binding ResetCommand}"/>
+                                </StackPanel>
+
+                                <!-- 这个地址保存后会发生什么；写错时就是错在哪 -->
+                                <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Text="{Binding AddressHint}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource ST.Msg}">
+                                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Dim}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding AddressValid}" Value="False">
+                                                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+
+                                <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"
+                                           Style="{StaticResource ST.Msg}"
+                                           Text="{Binding TestText}" Tag="{Binding TestLevel}"/>
+                            </Grid>
+
+                            <Border Style="{StaticResource ST.NoticeInfo}" Margin="0,16,0,0">
+                                <TextBlock TextWrapping="Wrap" LineHeight="20">
+                                    <Run Text="填本机地址（localhost / 127.0.0.1）时，本程序自己带起通讯引擎，"/><Run Text="不需要" FontWeight="SemiBold"/><Run Text="另外启动 Hosting.App；引擎只监听本机回环，不对局域网开放。"/>
+                                    <LineBreak/>
+                                    <Run Text="填另一台机器的地址时，本程序只做界面，读写都经那台机器上的引擎。"/>
+                                </TextBlock>
+                            </Border>
+
+                            <DockPanel Margin="0,16,0,0">
+                                <Button DockPanel.Dock="Right" Content="保存" Margin="12,0,0,0"
+                                        Style="{StaticResource SF.Style.PrimaryButton}"
+                                        Command="{Binding SaveCommand}"/>
+                                <TextBlock Style="{StaticResource ST.Msg}" Text="{Binding SaveText}" Tag="{Binding SaveLevel}"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- ===================== 关于 ===================== -->
+                    <StackPanel Visibility="{Binding ShowAbout, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource ST.SecHead}">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Text="关于" Style="{StaticResource ST.SecTitle}"/>
+                                <TextBlock Text="CommunicationKernel 桌面上位机" Style="{StaticResource ST.SecDesc}"/>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel Margin="18,16">
+                            <Border BorderBrush="{StaticResource SF.Brush.Border.Default}" BorderThickness="1"
+                                    CornerRadius="4" ClipToBounds="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="界面" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="WPF 桌面端" Style="{StaticResource ST.KvVal}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="引擎" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource ST.KvVal}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Style="{StaticResource ST.KvCell}">
+                                        <StackPanel>
+                                            <TextBlock Text="调用" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="gRPC" Style="{StaticResource ST.KvVal}" ToolTip="经 Hosting.Sdk 的 gRPC 客户端调用引擎，同进程也不直接调"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="3" Style="{StaticResource ST.KvCell}" BorderThickness="0">
+                                        <StackPanel>
+                                            <TextBlock Text="版本" Style="{StaticResource ST.KvKey}"/>
+                                            <TextBlock Text="{Binding VersionText}" Style="{StaticResource ST.KvVal}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <!-- 两个目录：备份这两个即可迁移整套配置 -->
+                            <Grid Margin="0,16,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="8"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="配置目录" Style="{StaticResource ST.RowLabel}"/>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ConfigDir}" VerticalAlignment="Center"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding ConfigDir}"/>
+                                <Button Grid.Row="0" Grid.Column="2" Content="打开" Margin="10,0,0,0"
+                                        Style="{StaticResource SF.Style.SmallButton}"
+                                        Tag="{Binding ConfigDir}" Click="OpenDir_Click"/>
+
+                                <TextBlock Grid.Row="2" Text="协议插件" Style="{StaticResource ST.RowLabel}"/>
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PluginsDir}" VerticalAlignment="Center"
+                                           FontFamily="{StaticResource SF.Font.Mono}" FontSize="12"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding PluginsDir}"/>
+                                <Button Grid.Row="2" Grid.Column="2" Content="打开" Margin="10,0,0,0"
+                                        Style="{StaticResource SF.Style.SmallButton}"
+                                        Tag="{Binding PluginsDir}" Click="OpenDir_Click"/>
+                            </Grid>
+
+                            <Border Style="{StaticResource ST.NoticeInfo}" Margin="0,16,0,0">
+                                <TextBlock TextWrapping="Wrap" LineHeight="20"
+                                           Text="设备、变量、产线、模板与地址都落在配置目录里；协议插件在 plugins 目录。换机器时把整个程序目录拷过去即可，配置随之迁移。"/>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
 </Page>

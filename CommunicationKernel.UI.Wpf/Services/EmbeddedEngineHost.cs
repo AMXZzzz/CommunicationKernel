@@ -55,14 +55,24 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// <param name="app">已启动的 Web 宿主。</param>
         /// <param name="hostingLock">持有的宿主互斥量。</param>
         /// <param name="log">应用日志。</param>
-        private EmbeddedEngineHost(WebApplication app, Mutex hostingLock, IAppLogger log) {
+        /// <param name="mode">引擎来源。</param>
+        /// <param name="note">给人看的来源说明。</param>
+        private EmbeddedEngineHost(WebApplication app, Mutex hostingLock, IAppLogger log, EngineMode mode, string note) {
             _app = app;
             _lock = hostingLock;
             _log = log;
+            Mode = mode;
+            Note = note;
         }
 
         /// <summary>本进程有没有真的起了引擎。false 表示连的是别人起的那个。</summary>
         public bool IsHosting => _app != null;
+
+        /// <summary>引擎来源：自起 / 连远端 / 共用本机已有的 / 起失败。</summary>
+        public EngineMode Mode { get; }
+
+        /// <summary>来源说明，设置页原样显示。</summary>
+        public string Note { get; }
 
         /// <summary>已加载的协议 Id；未自起引擎时为空表。</summary>
         public IReadOnlyList<string> Protocols { get; private set; } = Array.Empty<string>();
@@ -84,7 +94,8 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// 这时再起一份本地的只会白占端口，而界面连的仍是远端那个；</item>
         /// <item>互斥量已被占用——本机已经有 WebMaster 或 Hosting.App 在跑，
         /// 两份引擎对同一批 PLC 下发是危险的；</item>
-        /// <item>端口解析不出来——地址写坏了，这时起在哪个口上都是猜。</item>
+        /// <item>端口解析不出来——地址写坏了，这时起在哪个口上都是猜。
+        /// （经 <see cref="WpfAppSettings.ReadAddress"/> 取来的地址已校验过，正常走不到这一条。）</item>
         /// </list>
         /// <para>
         /// 启动失败<b>不抛</b>：引擎起不来时界面仍要能打开，让操作员看到日志、
@@ -92,9 +103,10 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// </para>
         /// </remarks>
         public static async Task<EmbeddedEngineHost> StartAsync(string address, IAppLogger log) {
-            if (!TryGetLoopbackPort(address, out int port)) {
+            if (!WpfAppSettings.TryGetLoopbackPort(address, out int port)) {
                 log?.Info(Cat, "宿主地址「" + address + "」不是本机回环，本进程不起引擎，直接连过去");
-                return new EmbeddedEngineHost(null, null, log);
+                return new EmbeddedEngineHost(null, null, log, EngineMode.Remote,
+                    "地址指向另一台机器，本程序只连接、不在本机起引擎");
             }
 
             Mutex hostingLock = null;
@@ -106,7 +118,8 @@ namespace CommunicationKernel.UI.Wpf.Services {
                     // 本机已经有 WebMaster 或 Hosting.App 在跑。不抢，连过去就是
                     hostingLock.Dispose();
                     log?.Info(Cat, "本机已有通讯引擎在运行，本进程不再起一份，直接连 " + address);
-                    return new EmbeddedEngineHost(null, null, log);
+                    return new EmbeddedEngineHost(null, null, log, EngineMode.Shared,
+                        "本机已有 WebMaster 或 Hosting.App 在运行，共用它的引擎；关掉它，本程序下次启动时会自己带起");
                 }
             } catch (AbandonedMutexException) {
                 // 上一份崩溃后互斥量被遗弃，本进程已经接手，继续启动
@@ -121,8 +134,10 @@ namespace CommunicationKernel.UI.Wpf.Services {
                 WebApplication app = Build(port);
                 await app.StartAsync().ConfigureAwait(false);
 
-                EmbeddedEngineHost host = new EmbeddedEngineHost(app, hostingLock, log) {
-                    Protocols = HostingComposition.Warmup(app),
+                IReadOnlyList<string> protocols = HostingComposition.Warmup(app);
+                EmbeddedEngineHost host = new EmbeddedEngineHost(app, hostingLock, log, EngineMode.Embedded,
+                    "引擎在本程序进程内运行，只监听本机回环 127.0.0.1:" + port + "，不对局域网开放") {
+                    Protocols = protocols,
                 };
 
                 log?.Info(Cat, "通讯引擎已在本进程启动，gRPC 监听 127.0.0.1:" + port
@@ -139,7 +154,8 @@ namespace CommunicationKernel.UI.Wpf.Services {
                 try { hostingLock?.ReleaseMutex(); } catch { }
                 hostingLock?.Dispose();
 
-                return new EmbeddedEngineHost(null, null, log);
+                return new EmbeddedEngineHost(null, null, log, EngineMode.Failed,
+                    "引擎没能启动（端口 " + port + " 可能已被别的程序占用）：" + ex.Message);
             }
         }
 
@@ -167,34 +183,6 @@ namespace CommunicationKernel.UI.Wpf.Services {
             HostingComposition.MapEndpoints(app);
 
             return app;
-        }
-
-        /// <summary>
-        /// 从配置地址里取出「本机回环 + 端口」。
-        /// </summary>
-        /// <param name="address">形如 <c>http://localhost:5000</c>。</param>
-        /// <param name="port">解析出的端口。</param>
-        /// <returns>是本机回环地址且端口可用则为真。</returns>
-        /// <remarks>
-        /// localhost / 127.0.0.1 / ::1 都算本机。判错的代价是不对称的：
-        /// 把远端误判成本机，会起一份没人用的引擎并占住端口；
-        /// 把本机误判成远端，则是界面连一个根本没人起的地址，一直读不到数据。
-        /// </remarks>
-        private static bool TryGetLoopbackPort(string address, out int port) {
-            port = 0;
-
-            if (string.IsNullOrWhiteSpace(address)) return false;
-            if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out Uri uri)) return false;
-
-            bool loopback =
-                uri.IsLoopback
-                || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
-
-            if (!loopback) return false;
-            if (uri.Port is < 1 or > 65535) return false;
-
-            port = uri.Port;
-            return true;
         }
 
         /// <summary>停掉引擎并放开互斥量。</summary>
