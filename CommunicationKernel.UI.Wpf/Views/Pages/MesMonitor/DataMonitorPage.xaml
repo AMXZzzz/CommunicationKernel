@@ -15,6 +15,7 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
       xmlns:tools="clr-namespace:CommunicationKernel.UI.Wpf.Views.Tools"
+      xmlns:vm="clr-namespace:CommunicationKernel.UI.Wpf.ViewModels"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
@@ -212,11 +213,25 @@
         <Border Grid.Row="0" Style="{StaticResource SF.Style.Toolbar}">
             <DockPanel VerticalAlignment="Center">
                 <controls:PageTitle DockPanel.Dock="Left" Text="MES 监控" Margin="0,0,14,0"/>
+                <!-- 这两个管的是<b>本页的刷新</b>，不碰设备——要启停产线用产线头部那三个。
+                     留着它的用处是排查：读数一直在跳时，先冻住屏幕才看得清刚才那一眼 -->
+                <Button DockPanel.Dock="Left" Content="开始监控"
+                        Style="{StaticResource SF.Style.PrimaryButton}"
+                        ToolTip="恢复实时刷新"
+                        Command="{Binding StartLiveCommand}"/>
+                <Button DockPanel.Dock="Left" Content="停止"
+                        Style="{StaticResource SF.Style.DarkButton}"
+                        ToolTip="冻结本页显示。后台轮询照常，设备不受影响"
+                        Command="{Binding StopLiveCommand}"/>
                 <Button DockPanel.Dock="Left" Content="配置产线"
                         Style="{StaticResource SF.Style.DarkButton}"
                         Click="GoToLineConfig_Click"/>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="收起离散设备" Style="{StaticResource SF.Style.SmallButton}" Margin="0,0,6,0"
+                            Command="{Binding CollapseAllSoloCommand}"/>
+                    <Button Content="展开离散设备" Style="{StaticResource SF.Style.SmallButton}" Margin="0,0,10,0"
+                            Command="{Binding ExpandAllSoloCommand}"/>
                     <!-- 报警记录入口：有未处理报警时数字标红 -->
                     <Button Style="{StaticResource SF.Style.SmallButton}" Margin="0,0,10,0"
                             Click="OpenAlarms_Click">
@@ -224,9 +239,18 @@
                             <Run Text="报警记录 "/><Run Text="{Binding AlarmCount, Mode=OneWay}"/>
                         </TextBlock>
                     </Button>
+                    <!-- 暂停时必须显著标出来：一屏冻住的读数和实时的长得一模一样——
+                         不标的话，操作员会拿着十分钟前的状态去下判断 -->
+                    <Border Style="{StaticResource SF.Style.Pill}" Margin="0,0,10,0"
+                            Background="#1AF59E0B" BorderBrush="#73F59E0B"
+                            ToolTip="显示已冻结，后台轮询照常"
+                            Visibility="{Binding PausedVisibility}">
+                        <TextBlock Text="⏸ 已暂停" FontSize="11" Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
+                    </Border>
                     <!-- 「实时」胶囊。刷新周期按变量各自的 ScanRateMs，没有统一数字可写；
                          这里报的是「这一页上次重算的时刻」，那是确定的 -->
-                    <Border Style="{StaticResource SF.Style.Pill.Online}" Margin="0,0,10,0">
+                    <Border Style="{StaticResource SF.Style.Pill.Online}" Margin="0,0,10,0"
+                            Visibility="{Binding LiveVisibility}">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Width="6" Height="6" Fill="{StaticResource SF.Brush.Status.Success}"
                                      VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -578,37 +602,76 @@
                                     <Border BorderBrush="{StaticResource SF.Brush.Border.Default}"
                                             BorderThickness="0,1,0,0" Padding="16,10,16,14">
                                         <StackPanel>
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                                <TextBlock Text="离散设备" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                <Border Style="{StaticResource SF.Style.Count}" Margin="8,0">
-                                                    <TextBlock Text="{Binding SoloCount}" FontSize="11"
-                                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                                </Border>
-                                                <TextBlock Style="{StaticResource SF.Style.ToolbarHint}" Margin="0"
-                                                           Text="归属本线但不在工艺流中的伺服 / 变频器 / 传感器 · 仅监视，值随变量轮询更新"/>
-                                            </StackPanel>
-                                            <ItemsControl ItemsSource="{Binding Solo}">
+                                            <!-- 头部：点左边整块折叠 / 展开；右边的「添加」是兄弟而不是子元素，
+                                                 点它不会顺带把这一区收起来 -->
+                                            <DockPanel Margin="0,0,0,8" LastChildFill="True">
+                                                <Button DockPanel.Dock="Right" Content="＋ 添加设备" Margin="10,0,0,0"
+                                                        Style="{StaticResource SF.Style.SmallButton}"
+                                                        ToolTip="离散设备就在这里加：它们只在本页显示读数"
+                                                        Command="{Binding DataContext.AddSoloCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}"/>
+                                                <Button Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                                        HorizontalContentAlignment="Left"
+                                                        Foreground="{StaticResource SF.Brush.Text.Primary}"
+                                                        ToolTip="折叠 / 展开离散设备"
+                                                        Command="{Binding DataContext.ToggleSoloCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="Transparent">
+                                                                <ContentPresenter HorizontalAlignment="Left"/>
+                                                            </Border>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding SoloToggleGlyph}" FontSize="9" Width="14" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                        <TextBlock Text="离散设备" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <Border Style="{StaticResource SF.Style.Count}" Margin="8,0">
+                                                            <TextBlock Text="{Binding SoloCount}" FontSize="11"
+                                                                       Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                        </Border>
+                                                        <TextBlock Style="{StaticResource SF.Style.ToolbarHint}" Margin="0"
+                                                                   Text="归属本线但不在工艺流中的伺服 / 变频器 / 传感器 · 仅监视，值随变量轮询更新"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </DockPanel>
+                                            <!-- 卡片区：各台离散设备 + 末尾一张虚线「添加离散设备」卡，按类型选模板 -->
+                                            <ItemsControl ItemsSource="{Binding SoloCards}" Visibility="{Binding SoloBodyVisibility}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
                                                 </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
+                                                <ItemsControl.Resources>
+                                                    <DataTemplate DataType="{x:Type vm:SoloTile}">
                                                         <Border Style="{StaticResource SF.Style.Card}" Background="{StaticResource SF.Brush.Bg.App}"
                                                                 Padding="12,10" Margin="0,0,10,10" Width="220">
                                                             <StackPanel>
-                                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"/>
+                                                                <DockPanel>
+                                                                    <!-- 改哪一台就点那张卡上的 ✎：头部再放一个「编辑」就得先问改的是谁 -->
+                                                                    <Button DockPanel.Dock="Right" Content="✎" Width="22" Height="20" Padding="0" Margin="6,0,0,0"
+                                                                            FontSize="11" Style="{StaticResource SF.Style.SmallButton}"
+                                                                            ToolTip="编辑显示字段"
+                                                                            Command="{Binding DataContext.EditSoloCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                            CommandParameter="{Binding}"/>
+                                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                                                </DockPanel>
                                                                 <TextBlock Text="{Binding Meta}" Style="{StaticResource SF.Style.Mono}" FontSize="10.5"
                                                                            TextTrimming="CharacterEllipsis" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                                                                 <ItemsControl ItemsSource="{Binding Values}" Margin="0,6,0,0">
                                                                     <ItemsControl.ItemTemplate>
                                                                         <DataTemplate>
                                                                             <Border Style="{StaticResource SF.Style.KvRow}">
-                                                                                <Grid>
-                                                                                    <TextBlock Text="{Binding Label}" Style="{StaticResource SF.Style.KvKey}"/>
-                                                                                    <TextBlock Style="{StaticResource SF.Style.KvValue}" FontFamily="{StaticResource SF.Font.Mono}">
+                                                                                <!-- 名在左、值在右，各占一块：此前两者叠在同一格里，
+                                                                                     值一长（读失败时是一句错误）就压在名字上 -->
+                                                                                <DockPanel>
+                                                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding Label}" Margin="0,0,8,0"
+                                                                                               Style="{StaticResource SF.Style.KvKey}"/>
+                                                                                    <TextBlock Style="{StaticResource SF.Style.KvValue}" FontFamily="{StaticResource SF.Font.Mono}"
+                                                                                               ToolTip="{Binding Text}">
                                                                                         <Run Text="{Binding Text, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Unit, Mode=OneWay}" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                                                                                     </TextBlock>
-                                                                                </Grid>
+                                                                                </DockPanel>
                                                                             </Border>
                                                                         </DataTemplate>
                                                                     </ItemsControl.ItemTemplate>
@@ -619,7 +682,34 @@
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
+
+                                                    <!-- 虚线「添加离散设备」卡：放在它将要出现的位置 -->
+                                                    <DataTemplate DataType="{x:Type vm:SoloAddMarker}">
+                                                        <Button Width="220" MinHeight="96" Margin="0,0,10,10" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                                                Command="{Binding DataContext.AddSoloCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                CommandParameter="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                                            <Button.Template>
+                                                                <ControlTemplate TargetType="Button">
+                                                                    <Grid Background="Transparent">
+                                                                        <Rectangle x:Name="frame" RadiusX="8" RadiusY="8" StrokeThickness="1.5"
+                                                                                   StrokeDashArray="4 3" Stroke="{StaticResource SF.Brush.Border.Default}"/>
+                                                                        <TextBlock x:Name="label" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                                   Foreground="{StaticResource SF.Brush.Text.Dim}">
+                                                                            <Run Text="＋ " FontSize="15"/><Run Text="添加离散设备"/>
+                                                                        </TextBlock>
+                                                                    </Grid>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="frame" Property="Stroke" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                                                                            <Setter TargetName="frame" Property="Fill" Value="#0F3D8BFD"/>
+                                                                            <Setter TargetName="label" Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Button.Template>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.Resources>
                                             </ItemsControl>
                                         </StackPanel>
                                     </Border>

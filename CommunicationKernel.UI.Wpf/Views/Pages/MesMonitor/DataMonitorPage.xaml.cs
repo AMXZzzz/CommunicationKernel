@@ -64,9 +64,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
         // ---------------------------------------------------------------------
 
         /// <param name="viewModel">由 DI 注入的监控 ViewModel。</param>
-        public DataMonitorPage (MesMonitorViewModel viewModel) {
+        /// <param name="solo">「添加 / 编辑离散设备」弹窗的 ViewModel。</param>
+        public DataMonitorPage (MesMonitorViewModel viewModel, SoloEditorViewModel solo) {
             // 保存 ViewModel 引用
             _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+            if (solo == null) throw new ArgumentNullException(nameof(solo));
 
             // 初始化 XAML 视觉树
             InitializeComponent();
@@ -77,6 +79,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
             // 启动 / 复位下发前的确认框由页面提供：ViewModel 自己弹窗就没法测了。
             // 停止不经过这里——挡住让设备动起来的那两个，绝不给「停」加一道门
             _vm.Confirm = ask => CommandConfirmDialog.Confirm(Window.GetWindow(this), ask);
+
+            // 离散设备的弹窗同理由页面提供；改动写进产线配置，保存后 ViewModel 立即重算
+            _vm.OpenSoloEditor = (lineId, routeId) => SoloDeviceDialog.Edit(Window.GetWindow(this), solo, lineId, routeId);
 
             // 定时器只建一次，随页面进出起停
             _timer = new DispatcherTimer { Interval = Interval };

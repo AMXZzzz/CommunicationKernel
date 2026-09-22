@@ -388,8 +388,17 @@ public partial class App : Application {
         // =====================================================================
 
         // MES 监控页：工站卡片由产线编排驱动，页面自己持有每秒刷新的定时器
+        // 「添加 / 编辑离散设备」弹窗：每次打开 Begin 一遍，状态不跨次保留，瞬态即可
+        services.AddTransient<SoloEditorViewModel>(sp =>
+            new SoloEditorViewModel(
+                sp.GetRequiredService<LineConfigStore>(),
+                sp.GetRequiredService<IDeviceService>(),
+                sp.GetRequiredService<IVariableService>()));
+
         services.AddTransient<DataMonitorPage>(sp =>
-            new DataMonitorPage(sp.GetRequiredService<MesMonitorViewModel>()));
+            new DataMonitorPage(
+                sp.GetRequiredService<MesMonitorViewModel>(),
+                sp.GetRequiredService<SoloEditorViewModel>()));
 
         // 设备管理页：编辑面板需要协议清单与宿主侧串口清单
         services.AddTransient<DevicePage>(sp =>

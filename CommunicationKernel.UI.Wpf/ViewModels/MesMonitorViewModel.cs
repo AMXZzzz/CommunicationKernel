@@ -178,11 +178,21 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
 
         WriteParamCommand = new RelayCommand<ParamTile>(WriteParam, _ => !Busy);
 
+        StartLiveCommand = new RelayCommand(() => SetLive(true), () => !Live);
+        StopLiveCommand = new RelayCommand(() => SetLive(false), () => Live);
+
+        ToggleSoloCommand = new RelayCommand<LineBlock>(ToggleSolo);
+        CollapseAllSoloCommand = new RelayCommand(() => SetAllSolo(collapsed: true));
+        ExpandAllSoloCommand = new RelayCommand(() => SetAllSolo(collapsed: false));
+
+        AddSoloCommand = new RelayCommand<LineBlock>(l => EditSolo(l?.Id, null));
+        EditSoloCommand = new RelayCommand<SoloTile>(s => EditSolo(s?.LineId, s?.RouteId));
+
         // 保持状态从后台线程发来。不订阅的话，「保持中」那条横幅要等下一次
         // 快照刷新才更新——而撤销保持是立刻生效的，中间那一秒界面在说假话
         _control.Changed += OnHoldChanged;
 
-        Refresh();
+        Rebuild();
     }
 
     // =========================================================================
@@ -387,15 +397,135 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <summary>把某个参数的值写到各工站。</summary>
     public RelayCommand<ParamTile> WriteParamCommand { get; }
 
+    /// <summary>恢复本页的实时刷新。</summary>
+    public RelayCommand StartLiveCommand { get; }
+
+    /// <summary>冻结本页显示。后台轮询照常，设备不受影响。</summary>
+    public RelayCommand StopLiveCommand { get; }
+
+    /// <summary>折叠 / 展开某条线的离散设备区。参数为产线块。</summary>
+    public RelayCommand<LineBlock> ToggleSoloCommand { get; }
+
+    /// <summary>收起全部产线的离散设备区。</summary>
+    public RelayCommand CollapseAllSoloCommand { get; }
+
+    /// <summary>展开全部产线的离散设备区。</summary>
+    public RelayCommand ExpandAllSoloCommand { get; }
+
+    /// <summary>给某条线添加离散设备。参数为产线块。</summary>
+    public RelayCommand<LineBlock> AddSoloCommand { get; }
+
+    /// <summary>编辑某台离散设备的显示字段。参数为离散设备卡。</summary>
+    public RelayCommand<SoloTile> EditSoloCommand { get; }
+
+    // =========================================================================
+    // 监控开关
+    // =========================================================================
+
+    /// <summary>
+    /// 本页是否在实时刷新。
+    /// </summary>
+    /// <remarks>
+    /// 管的是<b>本页的刷新</b>，不碰设备——要启停产线用产线头部那三个按钮。
+    /// 留着它的用处是排查：读数一直在跳时，先冻住屏幕才看得清刚才那一眼。
+    /// 暂停期间工具条上必须显著标出来（见 <see cref="PausedVisibility"/>）：
+    /// 一屏冻住的读数和实时的长得一模一样，不标的话，操作员会拿着十分钟前的状态去下判断。
+    /// </remarks>
+    public bool Live { get; private set; } = true;
+
+    /// <summary>「实时」胶囊：刷新中才显示。</summary>
+    public Visibility LiveVisibility => Live ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>「⏸ 已暂停」标记：暂停时才显示。</summary>
+    public Visibility PausedVisibility => Live ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>开始 / 暂停实时刷新。</summary>
+    /// <param name="on">true 为开始。</param>
+    /// <remarks>恢复时立刻重算一次，否则要等下一个定时节拍才动，看着像没生效。</remarks>
+    private void SetLive(bool on) {
+        if (Live == on) return;
+
+        Live = on;
+        OnPropertyChanged(nameof(Live));
+        OnPropertyChanged(nameof(LiveVisibility));
+        OnPropertyChanged(nameof(PausedVisibility));
+        StartLiveCommand.RaiseCanExecuteChanged();
+        StopLiveCommand.RaiseCanExecuteChanged();
+
+        if (on) Rebuild();
+    }
+
+    // =========================================================================
+    // 离散设备
+    // =========================================================================
+
+    /// <summary>
+    /// 离散设备区已折叠的产线 Id。
+    /// </summary>
+    /// <remarks>
+    /// 存在 ViewModel 里而不是产线块上：产线块会随配置增删重建，
+    /// 存在块上的话，配置页里加一条线再回来，别的线的折叠状态也跟着丢了。
+    /// 存「折叠的」而不是「展开的」：新加的产线默认应当是展开的。
+    /// </remarks>
+    private readonly HashSet<string> _collapsedSolo = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 打开「添加 / 编辑离散设备」弹窗：(产线 Id, 设备 RouteId 或 null) → 是否改动了。
+    /// </summary>
+    /// <remarks>由页面挂上；为 null 时（测试）什么也不做。</remarks>
+    public Func<string, string, bool> OpenSoloEditor { get; set; }
+
+    /// <summary>折叠 / 展开一条线的离散设备区。</summary>
+    /// <param name="line">产线块。</param>
+    private void ToggleSolo(LineBlock line) {
+        if (line == null) return;
+
+        if (!_collapsedSolo.Remove(line.Id)) _collapsedSolo.Add(line.Id);
+        line.SetSoloCollapsed(_collapsedSolo.Contains(line.Id));
+    }
+
+    /// <summary>全部收起或全部展开。</summary>
+    /// <param name="collapsed">true 为收起。</param>
+    private void SetAllSolo(bool collapsed) {
+        foreach (LineBlock line in Lines) {
+            if (collapsed) _collapsedSolo.Add(line.Id);
+            else _collapsedSolo.Remove(line.Id);
+
+            line.SetSoloCollapsed(collapsed);
+        }
+    }
+
+    /// <summary>添加或编辑一台离散设备，改动之后立即重算。</summary>
+    /// <param name="lineId">产线 Id。</param>
+    /// <param name="routeId">要编辑的设备；null 表示新增。</param>
+    private void EditSolo(string lineId, string routeId) {
+        if (string.IsNullOrEmpty(lineId) || OpenSoloEditor == null) return;
+
+        if (OpenSoloEditor(lineId, routeId))
+            Rebuild();
+    }
+
     // =========================================================================
     // 刷新
     // =========================================================================
 
     /// <summary>
-    /// 取一份新快照并摆到界面上。
+    /// 定时刷新：取一份新快照并摆到界面上；「停止」监控期间什么也不做。
     /// </summary>
-    /// <remarks>由页面的定时器每秒调一次。全部集合就地更新——见文件头。</remarks>
+    /// <remarks>由页面的定时器每秒调一次，后台保持状态变化时也走这里。</remarks>
     public void Refresh() {
+        if (Live) Rebuild();
+    }
+
+    /// <summary>
+    /// 立即重算一遍，不看是否暂停。
+    /// </summary>
+    /// <remarks>
+    /// 人自己的操作之后走这里（下发、确认报警、撤销保持、改离散设备）：
+    /// 暂停冻住的是「别人在变」的画面，不是「我刚做的事」——点了确认报警
+    /// 那条却还红着，人会以为没点上，再点一次。全部集合就地更新——见文件头。
+    /// </remarks>
+    private void Rebuild() {
         MesSnapshot snap = _mes.Snapshot();
 
         SyncLines(snap);
@@ -451,6 +581,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             int alarms = snap.Alarms.Count(a => a.LineId == l.Id && !a.Acked);
 
             block.Apply(l, hold, alarms);
+            block.SetSoloCollapsed(_collapsedSolo.Contains(l.Id));
         }
     }
 
@@ -656,7 +787,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             Busy = false;
         }
 
-        Refresh();
+        Rebuild();
     }
 
     /// <summary>确认一条报警。</summary>
@@ -665,7 +796,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         if (a == null) return;
 
         _mes.Acknowledge(a.Id);
-        Refresh();
+        Rebuild();
     }
 
     /// <summary>确认全部报警。</summary>
@@ -673,7 +804,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         foreach (AlarmTile a in Alarms.ToList())
             _mes.Acknowledge(a.Id);
 
-        Refresh();
+        Rebuild();
     }
 
     /// <summary>撤销某条线上的指令保持。</summary>
@@ -682,7 +813,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         if (line == null) return;
 
         _control.CancelHold(line.Id);
-        Refresh();
+        Rebuild();
     }
 
     /// <summary>
@@ -728,7 +859,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             Busy = false;
         }
 
-        Refresh();
+        Rebuild();
     }
 
     /// <summary>统一通知所有命令重算可用性。</summary>
@@ -848,8 +979,41 @@ public sealed class LineBlock : ViewModelBase {
     /// <summary>离散设备。</summary>
     public ObservableCollection<SoloTile> Solo { get; } = new ObservableCollection<SoloTile>();
 
+    /// <summary>
+    /// 卡片区要画的东西：各台离散设备，末尾一张虚线「添加离散设备」卡。
+    /// </summary>
+    /// <remarks>
+    /// 添加入口放在网格末尾、与卡片同排：新卡片会出现在那个位置，操作与结果在同一处。
+    /// 与设备管理页的 AddDeviceMarker 同一个做法。
+    /// </remarks>
+    public ObservableCollection<object> SoloCards { get; } = new ObservableCollection<object>();
+
     /// <summary>离散设备数。</summary>
     public int SoloCount => Solo.Count;
+
+    /// <summary>离散设备区是否折叠。</summary>
+    /// <remarks>
+    /// 离散设备只是监视、不参与节拍。盯产线的时候这一块是干扰，
+    /// 排查某台变频器时才需要展开。折叠状态由 ViewModel 记着，见 _collapsedSolo。
+    /// </remarks>
+    public bool SoloCollapsed { get; private set; }
+
+    /// <summary>离散设备卡片区的可见性（折叠时收起，头部仍在）。</summary>
+    public Visibility SoloBodyVisibility => SoloCollapsed ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>折叠标记：▶ 已收起 / ▼ 已展开。</summary>
+    public string SoloToggleGlyph => SoloCollapsed ? "▶" : "▼";
+
+    /// <summary>设置折叠状态。</summary>
+    /// <param name="collapsed">true 为收起。</param>
+    public void SetSoloCollapsed(bool collapsed) {
+        if (SoloCollapsed == collapsed) return;
+
+        SoloCollapsed = collapsed;
+        OnPropertyChanged(nameof(SoloCollapsed));
+        OnPropertyChanged(nameof(SoloBodyVisibility));
+        OnPropertyChanged(nameof(SoloToggleGlyph));
+    }
 
     /// <summary>这条线在不在保持中。</summary>
     public bool Holding { get; private set; }
@@ -1077,11 +1241,20 @@ public sealed class LineBlock : ViewModelBase {
     /// <summary>同步离散设备。</summary>
     /// <param name="l">产线快照。</param>
     private void SyncSolo(MesLine l) {
+        bool countChanged = Solo.Count != l.Solo.Count;
+
         while (Solo.Count > l.Solo.Count) Solo.RemoveAt(Solo.Count - 1);
         while (Solo.Count < l.Solo.Count) Solo.Add(new SoloTile());
 
         for (int i = 0; i < l.Solo.Count; i++)
-            Solo[i].Apply(l.Solo[i]);
+            Solo[i].Apply(l.Solo[i], l.Id);
+
+        // 卡片集合只在台数变了时重排：台数不变时里面是同一批对象，已经就地刷新过了
+        if (countChanged || SoloCards.Count != Solo.Count + 1) {
+            SoloCards.Clear();
+            foreach (SoloTile t in Solo) SoloCards.Add(t);
+            SoloCards.Add(SoloAddMarker.Instance);
+        }
     }
 }
 
@@ -1179,8 +1352,24 @@ public sealed class StationTile : ViewModelBase {
     }
 }
 
+/// <summary>离散设备卡片区末尾那张「添加」卡的占位对象；模板按类型认它。</summary>
+public sealed class SoloAddMarker {
+
+    /// <summary>唯一实例：它只是个标记。</summary>
+    public static readonly SoloAddMarker Instance = new SoloAddMarker();
+
+    /// <summary>私有构造，只允许 <see cref="Instance"/>。</summary>
+    private SoloAddMarker() { }
+}
+
 /// <summary>不参与启停的离散设备。</summary>
 public sealed class SoloTile : ViewModelBase {
+
+    /// <summary>所属产线 Id；编辑时要知道改的是哪条线上的这台。</summary>
+    public string LineId { get; private set; } = "";
+
+    /// <summary>设备 RouteId。</summary>
+    public string RouteId { get; private set; } = "";
 
     /// <summary>设备名。</summary>
     public string Name { get; private set; } = "";
@@ -1199,7 +1388,10 @@ public sealed class SoloTile : ViewModelBase {
 
     /// <summary>用新快照刷新。</summary>
     /// <param name="d">离散设备快照。</param>
-    public void Apply(MesSoloDevice d) {
+    /// <param name="lineId">所属产线 Id。</param>
+    public void Apply(MesSoloDevice d, string lineId) {
+        LineId = lineId ?? "";
+        RouteId = d.Id;
         Name = d.Name;
         Meta = d.Meta;
         PollText = d.PollText;
