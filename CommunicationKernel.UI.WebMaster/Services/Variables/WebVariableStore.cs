@@ -716,7 +716,9 @@ public sealed class WebVariableStore
 
         if (error is not null)
         {
-            _log.Warn("Variables", "载入 web-variables.json 失败: " + error);
+            // 以空表继续前先把原文件挪去存档：否则空表的下一次保存会把它整个盖掉，见 ConfigQuarantine
+            string kept = ConfigQuarantine.MoveAside(WebPaths.VariablesFile);
+            _log.Error("Variables", "载入 web-variables.json 失败，将以空表启动: " + error + kept);
             return;
         }
 

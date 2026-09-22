@@ -104,6 +104,24 @@ public sealed class WebAuthStore
     }
 
     /// <summary>
+    /// 口令文件在、却读不出有效凭据时，给人看的一句说明；其余情况为 null。
+    /// </summary>
+    /// <returns>说明文字；没设口令或口令正常时为 null。</returns>
+    /// <remarks>
+    /// <see cref="Load"/> 在文件损坏时退回「不启用登录」，注释里说要「在日志里喊一声」——
+    /// 但它是静态方法、手里没有日志器，此前那一声从来没喊出来：
+    /// 设过口令的人不会知道登录已经被悄悄关掉了。启动时与设置页都用这里补上。
+    /// </remarks>
+    public static string? LoadProblem()
+    {
+        string path = WebPaths.AuthFile;
+        if (!File.Exists(path) || Load() is not null) return null;
+
+        return "口令文件 " + path + " 存在，但读不出有效的口令凭据，登录已被关闭——" +
+               "现在任何能访问本地址的人都能直接进来。在设置页重新设一个口令即可恢复。";
+    }
+
+    /// <summary>
     /// 校验口令。
     /// </summary>
     /// <returns>未设口令时一律返回 true（等于没有门槛）。</returns>

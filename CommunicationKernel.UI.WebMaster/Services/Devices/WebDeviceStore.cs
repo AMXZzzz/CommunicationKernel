@@ -193,8 +193,10 @@ public sealed class WebDeviceStore
 
         if (error is not null)
         {
-            // 配置损坏不阻止启动，以空配置继续；损坏文件保留在磁盘上便于排查
-            _log.Warn("Devices", "载入 web-devices.json 失败: " + error);
+            // 配置损坏不阻止启动，以空配置继续。但空配置的下一次保存会把原文件整个盖掉——
+            // 先把它挪去存档，见 ConfigQuarantine
+            string kept = ConfigQuarantine.MoveAside(WebPaths.DevicesFile);
+            _log.Error("Devices", "载入 web-devices.json 失败，将以空配置启动: " + error + kept);
             return;
         }
 

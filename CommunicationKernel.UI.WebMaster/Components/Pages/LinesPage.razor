@@ -1055,11 +1055,16 @@
     /// </remarks>
     private void Reload()
     {
-        Lines.Reload();
+        bool ok = Lines.Reload();
         _stationIndex = -1;
         _panel = Panel.Line;
-        _msg = "已还原到上次保存的状态";
-        _msgClass = "status-muted";
+
+        // 读坏了要如实说：磁盘上那份已挪去存档，页面上保留的是还原前的内容，
+        // 此时点「保存」会把这份写回去——人得知道自己眼前的是哪一份
+        _msg = ok
+            ? "已还原到上次保存的状态"
+            : "磁盘上的产线配置读不出来，页面保留了还原前的内容；原文件已另存，位置见通讯日志";
+        _msgClass = ok ? "status-muted" : "status-warn";
     }
 
     /// <summary>确认删除产线。</summary>

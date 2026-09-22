@@ -153,6 +153,12 @@
                             <span class="pill @(_authEnabled ? "on" : "off")">@(_authEnabled ? "已启用" : "关闭")</span>
                         </div>
                         <div class="sec-body">
+                            @* 口令文件坏了：登录被退回成关闭。与「没设口令」要分开说——
+                               设过口令的人看到「当前不需要登录」会以为是自己没设，不会想到文件坏了。 *@
+                            @if (_authProblem is not null)
+                            {
+                                <div class="notice err">@_authProblem</div>
+                            }
                             @if (!_authEnabled)
                             {
                                 <div class="notice warn">
@@ -501,6 +507,7 @@
         LoadTunnelIntoForm();
 
         _authEnabled = Auth.IsEnabled;
+        _authProblem = WebAuthStore.LoadProblem();
         _authStatus = _authEnabled ? "已设口令" : "未设口令";
         _authStatusClass = _authEnabled ? "status-ok" : "status-muted";
         Session.Changed += OnChanged;
@@ -602,6 +609,9 @@
     /// <summary>当前是否已设口令。</summary>
     private bool _authEnabled;
 
+    /// <summary>口令文件在却读不出来时的说明；正常时为 null。见 WebAuthStore.LoadProblem。</summary>
+    private string? _authProblem;
+
     /// <summary>表单：新口令。</summary>
     private string _pwd1 = string.Empty;
 
@@ -646,6 +656,7 @@
             _pwd2 = string.Empty;
 
             _authEnabled = true;
+            _authProblem = WebAuthStore.LoadProblem();
             _authStatus = "已保存。请退出 Web 再打开，之后访问需要登录。";
             _authStatusClass = "status-warn";
         }
@@ -663,6 +674,7 @@
         {
             Auth.ClearPassword();
             _authEnabled = false;
+            _authProblem = WebAuthStore.LoadProblem();
             _authStatus = "已取消登录。请退出 Web 再打开生效。";
             _authStatusClass = "status-warn";
         }

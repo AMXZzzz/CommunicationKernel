@@ -382,7 +382,9 @@ public sealed class WebTemplateStore
         }
         catch (Exception ex)
         {
-            _log.Error("WebTemplateStore", "读取模板库文件失败: " + ex.Message);
+            // 空库的下一次保存会盖掉原文件，先挪去存档，见 ConfigQuarantine
+            string kept = ConfigQuarantine.MoveAside(WebPaths.TemplatesFile);
+            _log.Error("WebTemplateStore", "读取模板库文件失败，将以空库启动: " + ex.Message + kept);
             return;
         }
 
@@ -390,9 +392,15 @@ public sealed class WebTemplateStore
         try
         {
             TemplatePack? pack = JsonSerializer.Deserialize<TemplatePack>(json, JsonOptions);
-            if (pack?.Templates is { Count: > 0 })
+
+            // 对象结构解析成功就到此为止，<b>哪怕一个模板都没有</b>。
+            // 此前只在「有模板」时返回，空的模板包（删光模板后保存出来的就是这样）
+            // 会落到下面按数组再解析一次——对象当然解析不成数组，于是每次启动都报
+            // 「两种格式都解析不了」，而文件本身完全正常
+            if (pack is not null)
             {
-                _items.AddRange(pack.Templates.Select(Clone));
+                if (pack.Templates is not null)
+                    _items.AddRange(pack.Templates.Select(Clone));
                 return;
             }
         }
@@ -414,7 +422,8 @@ public sealed class WebTemplateStore
         }
         catch (JsonException ex)
         {
-            _log.Error("WebTemplateStore", "载入模板库失败，两种格式都解析不了: " + ex.Message);
+            string kept = ConfigQuarantine.MoveAside(WebPaths.TemplatesFile);
+            _log.Error("WebTemplateStore", "载入模板库失败，两种格式都解析不了，将以空库启动: " + ex.Message + kept);
             return;
         }
 

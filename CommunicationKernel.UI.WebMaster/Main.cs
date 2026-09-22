@@ -236,6 +236,10 @@ try {
     // 设完口令要重启才生效（设置页已写明）。
     bool authEnabled = WebAuthStore.Load() is not null;
 
+    // 口令文件坏了会退回「不需要登录」（理由见 WebAuthStore.Load），必须当场说出来
+    if (WebAuthStore.LoadProblem() is string authProblem)
+        logStore.Error("Auth", authProblem);
+
     WebApplication app = builder.Build();
 
     {

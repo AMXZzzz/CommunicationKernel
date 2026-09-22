@@ -564,27 +564,39 @@ public sealed class WebLineStore
     /// 所以「还原」必须真的重读文件——只把界面刷新一遍没有用，
     /// 内存里已经是改过的样子了。
     /// </remarks>
-    public void Reload()
+    /// <returns>读成功为 true；磁盘上的文件读不出来时为 false，此时内存保持原样。</returns>
+    public bool Reload()
     {
-        Load();
+        bool ok = Load();
         Changed?.Invoke();
+        return ok;
     }
 
     /// <summary>从磁盘装载。</summary>
-    private void Load()
+    /// <returns>读成功（含文件还不存在）为 true；读坏了为 false。</returns>
+    private bool Load()
     {
         List<WebLine> list = JsonFileStore.Load<WebLine>(WebPaths.LinesFile, out string error);
 
         // 成功时 JsonFileStore 把 error 置为 null 而不是空串——直接取 .Length
         // 会在首次启动（还没有这个配置文件）时抛空引用
         if (!string.IsNullOrEmpty(error))
-            _logger.LogWarning("产线配置读取失败: {Error}", error);
+        {
+            // 读坏了就<b>不动内存</b>、并把原文件挪去存档。此前这里记一行警告后照样
+            // 清空内存：现场手改 lines.json 写错一处、点「重新载入」，内存里的产线就没了，
+            // 下一次保存再把磁盘上那份也盖掉。启动时内存本来就是空的，行为不变
+            string kept = ConfigQuarantine.MoveAside(WebPaths.LinesFile);
+            _logger.LogError("产线配置读取失败，保留当前内存中的配置: {Error}{Kept}", error, kept);
+            return false;
+        }
 
         lock (_lock)
         {
             _lines.Clear();
             _lines.AddRange(list);
         }
+
+        return true;
     }
 
     /// <summary>写盘。调用方必须已持有锁。</summary>
