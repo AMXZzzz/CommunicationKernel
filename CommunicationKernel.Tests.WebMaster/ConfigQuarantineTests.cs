@@ -1,12 +1,13 @@
 // -----------------------------------------------------------------------------
 // 文件: ConfigQuarantineTests.cs
 // 层级: 测试 — WebMaster
-// 作用: 钉住「配置文件读坏后不被覆盖」与「口令文件坏了要说出来」。
+// 作用: 钉住「配置文件读坏后不被覆盖」与「口令文件坏了要锁定、并且说出来」。
 //
 // 为什么值得测:
 //   设备 / 产线 / 变量 / 模板四个库读失败时都以空配置继续，而空配置的下一次保存
 //   会把原文件整个盖掉——现场手改 json 多敲一个逗号，整份设备表就没了。
-//   口令文件坏了会退回「不需要登录」，设过口令的人不知道门已经开了。
+//   口令文件坏了若退回「不需要登录」，设过口令的现场会在没人察觉时变成不设防；
+//   现在是锁定，而恢复办法（删文件）必须真的管用，否则就把人关在门外了。
 //
 // 这些存储的路径钉死在 exe 旁的 config 目录，测试进程里就是本测试的 bin 目录，
 // 碰不到任何真实配置。几个用例共用同一组文件，所以整类不并行。
@@ -112,25 +113,57 @@ public class ConfigQuarantineTests
     }
 
     [TestMethod]
-    public void 口令文件坏了_说明登录已被关闭_重新设口令后恢复()
+    public void 口令文件坏了_登录锁定_任何口令都进不来_重新设口令后恢复()
     {
         Directory.CreateDirectory(ConfigDir);
         File.WriteAllText(Cfg("web-auth.json"), "{ \"Salt\": ");
+        WebAuthStore auth = new(new AppLogStore());
 
-        Assert.IsNull(WebAuthStore.Load(), "行为不变：坏文件退回不需要登录，避免把人关在门外");
+        Assert.AreEqual(WebAuthState.Locked, WebAuthStore.State());
+        Assert.IsTrue(auth.IsEnabled, "锁定也是拦着的：启动时据此装上登录中间件");
+        Assert.IsFalse(auth.Verify("1234"));
+        Assert.IsFalse(auth.Verify(""), "坏文件不能退回不设防");
+
         string? problem = WebAuthStore.LoadProblem();
         Assert.IsNotNull(problem);
-        StringAssert.Contains(problem, "登录已被关闭");
+        StringAssert.Contains(problem, "登录已锁定");
 
-        new WebAuthStore(new AppLogStore()).SetPassword("1234");
+        auth.SetPassword("1234");
 
+        Assert.AreEqual(WebAuthState.On, WebAuthStore.State());
         Assert.IsNull(WebAuthStore.LoadProblem());
-        Assert.IsNotNull(WebAuthStore.Load());
+        Assert.IsTrue(auth.Verify("1234"));
+        Assert.IsFalse(auth.Verify("4321"));
+    }
+
+    [TestMethod]
+    public void 凭据字段为空也算坏_锁定()
+    {
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(Cfg("web-auth.json"), "{ \"Salt\": \"\", \"Hash\": \"\" }");
+
+        Assert.AreEqual(WebAuthState.Locked, WebAuthStore.State());
+        Assert.IsFalse(new WebAuthStore(new AppLogStore()).Verify("x"));
+    }
+
+    [TestMethod]
+    public void 锁定时删掉口令文件_不重启也能免登录进入()
+    {
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(Cfg("web-auth.json"), "garbage");
+        WebAuthStore auth = new(new AppLogStore());
+        Assert.IsFalse(auth.Verify(""));
+
+        File.Delete(Cfg("web-auth.json"));
+
+        Assert.AreEqual(WebAuthState.Off, WebAuthStore.State());
+        Assert.IsTrue(auth.Verify(""), "删文件是登录页写给人看的恢复办法，删完必须真能进");
     }
 
     [TestMethod]
     public void 没设口令_不算问题()
     {
+        Assert.AreEqual(WebAuthState.Off, WebAuthStore.State());
         Assert.IsNull(WebAuthStore.LoadProblem());
     }
 }

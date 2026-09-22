@@ -150,11 +150,11 @@
                         <div class="sec-hd">
                             <h3>访问口令</h3>
                             <span class="desc mono" title="@Auth.FilePath">@WebPaths.Short(Auth.FilePath)</span>
-                            <span class="pill @(_authEnabled ? "on" : "off")">@(_authEnabled ? "已启用" : "关闭")</span>
+                            <span class="pill @AuthPillClass">@AuthPillText</span>
                         </div>
                         <div class="sec-body">
-                            @* 口令文件坏了：登录被退回成关闭。与「没设口令」要分开说——
-                               设过口令的人看到「当前不需要登录」会以为是自己没设，不会想到文件坏了。 *@
+                            @* 口令文件坏了：登录已锁定，谁都登不进来。能看到这里的只有锁定前就登录着的会话，
+                               这一条告诉他们为什么别人进不来、在这里重新设口令就能解开。 *@
                             @if (_authProblem is not null)
                             {
                                 <div class="notice err">@_authProblem</div>
@@ -446,8 +446,7 @@
             Session.Online ? "在线" : "未就绪", Session.Online ? "on" : "warn"),
         new("listen", "本机 Web 地址", "监听端口 · 手机访问",
             ":" + _listenPort, "restart"),
-        new("auth", "访问口令", "登录门槛",
-            _authEnabled ? "已启用" : "关闭", _authEnabled ? "on" : "off"),
+        new("auth", "访问口令", "登录门槛", AuthPillText, AuthPillClass),
         new("proxy", "反向代理", "子路径 · HTTPS · 可信代理",
             _proxyEnabled ? "已启用" : "关闭", _proxyEnabled ? "restart" : "off"),
         new("tunnel", "内网穿透", "frpc 隧道",
@@ -508,8 +507,10 @@
 
         _authEnabled = Auth.IsEnabled;
         _authProblem = WebAuthStore.LoadProblem();
-        _authStatus = _authEnabled ? "已设口令" : "未设口令";
-        _authStatusClass = _authEnabled ? "status-ok" : "status-muted";
+        _authStatus = _authProblem is not null ? "口令文件损坏，登录已锁定"
+                    : _authEnabled ? "已设口令" : "未设口令";
+        _authStatusClass = _authProblem is not null ? "status-error"
+                         : _authEnabled ? "status-ok" : "status-muted";
         Session.Changed += OnChanged;
         Frpc.Changed += OnTunnelChanged;
     }
@@ -609,8 +610,14 @@
     /// <summary>当前是否已设口令。</summary>
     private bool _authEnabled;
 
-    /// <summary>口令文件在却读不出来时的说明；正常时为 null。见 WebAuthStore.LoadProblem。</summary>
+    /// <summary>口令文件在却读不出来（登录已锁定）时的说明；正常时为 null。见 WebAuthStore.LoadProblem。</summary>
     private string? _authProblem;
+
+    /// <summary>访问口令的状态标签文字。</summary>
+    private string AuthPillText => _authProblem is not null ? "已锁定" : _authEnabled ? "已启用" : "关闭";
+
+    /// <summary>访问口令的状态标签样式。</summary>
+    private string AuthPillClass => _authProblem is not null ? "warn" : _authEnabled ? "on" : "off";
 
     /// <summary>表单：新口令。</summary>
     private string _pwd1 = string.Empty;

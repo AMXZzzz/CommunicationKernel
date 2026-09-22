@@ -79,6 +79,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 登录页 HTML 等内部实现要被测试直接钉住，但不该为此公开成 API。 -->
+    <InternalsVisibleTo Include="CommunicationKernel.Tests.WebMaster" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- SDK 已默认包含 appsettings.json，只改复制行为，不要再 Include。 -->
     <Content Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

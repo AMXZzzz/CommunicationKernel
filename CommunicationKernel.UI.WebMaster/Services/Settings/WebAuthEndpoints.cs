@@ -52,7 +52,7 @@ public static class WebAuthEndpoints
         {
             ctx.Response.ContentType = "text/html; charset=utf-8";
             return ctx.Response.WriteAsync(
-                BuildLoginHtml(ctx.Request.PathBase, returnUrl, failed == true));
+                BuildLoginHtml(ctx.Request.PathBase, returnUrl, failed == true, WebAuthStore.State()));
         }).AllowAnonymous();
 
         app.MapPost(LoginPath, async (HttpContext ctx, WebAuthStore auth) =>
@@ -115,13 +115,31 @@ public static class WebAuthEndpoints
     /// 手写 HTML 而不是复用 Blazor 布局：登录页要在线路建立之前就能显示，
     /// 而且它是未认证用户唯一能看到的页面，越少依赖越不容易出问题。
     /// 样式复用 base/tablet/mobile 三份，观感与主界面一致。
+    /// <para>
+    /// 按 <paramref name="state"/> 出三种页面：
+    /// <list type="bullet">
+    /// <item><b>On</b>：口令框 + 登录。</item>
+    /// <item><b>Locked</b>：只有锁定说明与恢复步骤，<b>不给口令框</b>——给了也进不去，
+    /// 只会让人反复试、以为自己记错了口令。说明里只写相对路径：本页匿名可见，
+    /// 不该把服务器目录结构告诉访客。</item>
+    /// <item><b>Off</b>：门槛装着、口令却已不在（运行中删了文件或在设置页取消了登录，还没重启），
+    /// 一个「进入」按钮即可。</item>
+    /// </list>
+    /// </para>
     /// </remarks>
-    private static string BuildLoginHtml(string pathBase, string? returnUrl, bool failed)
+    /// <param name="pathBase">反代下的路径前缀。</param>
+    /// <param name="returnUrl">登录后回跳的地址。</param>
+    /// <param name="failed">上一次提交口令不对。</param>
+    /// <param name="state">口令门槛的当前状态。</param>
+    internal static string BuildLoginHtml(string pathBase, string? returnUrl, bool failed, WebAuthState state)
     {
         string action = pathBase + LoginPath;
         string hidden = IsSafeReturnUrl(returnUrl)
             ? $"<input type=\"hidden\" name=\"returnUrl\" value=\"{HtmlEncode(returnUrl!)}\" />"
             : string.Empty;
+
+        // 锁定时「口令不正确」是假话：不是口令错，是谁都进不来；未设口令时也不存在错口令
+        failed = failed && state == WebAuthState.On;
 
         // 失败提示要能一眼看到。
         //
@@ -137,7 +155,9 @@ public static class WebAuthEndpoints
 
         // 标题也带上：手机上标签页标题有时比页面内容更早被注意到，
         // 而且刷新后标题变了本身就是"这次提交被处理过了"的信号。
-        string title = failed ? "口令不正确 — CommunicationKernel" : "登录 — CommunicationKernel";
+        string title = state == WebAuthState.Locked ? "登录已锁定 — CommunicationKernel"
+                     : failed ? "口令不正确 — CommunicationKernel"
+                     : "登录 — CommunicationKernel";
 
         StringBuilder sb = new();
         sb.Append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\" />");
@@ -167,17 +187,53 @@ public static class WebAuthEndpoints
         sb.Append("</style></head><body>");
         sb.Append("<form class=\"settings-card login-card\" method=\"post\" action=\"").Append(action).Append("\">");
         sb.Append("<h1>CommunicationKernel</h1>");
-        sb.Append("<p class=\"setting-hint\" style=\"margin-bottom:12px\">请输入访问口令</p>");
-        sb.Append(error);
-        sb.Append(hidden);
-        sb.Append("<label>口令</label>");
-        sb.Append("<input type=\"password\" name=\"password\" autofocus autocomplete=\"current-password\" />");
-        sb.Append("<div class=\"form-actions\" style=\"margin-top:16px\">");
-        sb.Append("<button class=\"btn primary\" type=\"submit\" style=\"width:100%\">登录</button>");
-        sb.Append("</div>");
-        sb.Append("<p class=\"setting-hint\" style=\"margin-top:16px\">");
-        sb.Append("忘记口令：删掉 exe 旁 config/web-auth.json 即可恢复免登录。");
-        sb.Append("</p>");
+
+        switch (state)
+        {
+            case WebAuthState.Locked:
+                // 刷新链接带着回跳地址：删完文件回来点它，进门后仍回到原先要去的页面
+                string again = action + (IsSafeReturnUrl(returnUrl)
+                    ? "?returnUrl=" + Uri.EscapeDataString(returnUrl!)
+                    : string.Empty);
+
+                sb.Append("<div class=\"status-msg status-error\" role=\"alert\" ");
+                sb.Append("style=\"margin:12px 0 14px;font-size:15px;font-weight:600;padding:12px 14px\">");
+                sb.Append("口令文件损坏，登录已锁定</div>");
+                sb.Append("<p class=\"setting-hint\" style=\"font-size:13px\">任何口令都进不来。恢复办法：</p>");
+                sb.Append("<ol class=\"setting-hint\" style=\"margin:6px 0 0;padding-left:20px;font-size:13px;line-height:1.8\">");
+                sb.Append("<li>在运行本程序的电脑上，删掉 exe 旁的 <span class=\"mono\" style=\"white-space:nowrap\">config/web-auth.json</span></li>");
+                sb.Append("<li>回到这里点下面的按钮，免登录进入</li>");
+                sb.Append("<li>到「系统设置 → 访问口令」重新设一个口令</li>");
+                sb.Append("</ol>");
+                sb.Append("<div class=\"form-actions\" style=\"margin-top:16px\">");
+                sb.Append($"<a class=\"btn primary\" href=\"{HtmlEncode(again)}\" style=\"width:100%;display:flex;align-items:center;justify-content:center;box-sizing:border-box;text-decoration:none\">已删除，重新检查</a>");
+                sb.Append("</div>");
+                break;
+
+            case WebAuthState.Off:
+                sb.Append("<p class=\"setting-hint\" style=\"margin-bottom:12px\">");
+                sb.Append("当前没有设口令，直接进入即可。进来后建议到「系统设置 → 访问口令」重新设一个。</p>");
+                sb.Append(hidden);
+                sb.Append("<div class=\"form-actions\" style=\"margin-top:16px\">");
+                sb.Append("<button class=\"btn primary\" type=\"submit\" style=\"width:100%\">进入</button>");
+                sb.Append("</div>");
+                break;
+
+            default:
+                sb.Append("<p class=\"setting-hint\" style=\"margin-bottom:12px\">请输入访问口令</p>");
+                sb.Append(error);
+                sb.Append(hidden);
+                sb.Append("<label>口令</label>");
+                sb.Append("<input type=\"password\" name=\"password\" autofocus autocomplete=\"current-password\" />");
+                sb.Append("<div class=\"form-actions\" style=\"margin-top:16px\">");
+                sb.Append("<button class=\"btn primary\" type=\"submit\" style=\"width:100%\">登录</button>");
+                sb.Append("</div>");
+                sb.Append("<p class=\"setting-hint\" style=\"margin-top:16px\">");
+                sb.Append("忘记口令：删掉 exe 旁 config/web-auth.json，再刷新本页即可免登录进入。");
+                sb.Append("</p>");
+                break;
+        }
+
         sb.Append("</form></body></html>");
 
         return sb.ToString();

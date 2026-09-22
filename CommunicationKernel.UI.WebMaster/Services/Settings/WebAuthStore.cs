@@ -9,6 +9,13 @@
 //   真正暴露到公网时，反向代理上的 Basic Auth / OAuth / IP 白名单仍然要加——
 //   两者是叠加关系，不是二选一。
 //
+// 口令文件坏了怎么办（锁定，不放行）:
+//   文件在、却读不出有效凭据时，登录<b>锁定</b>——谁都进不来，登录页说明怎么恢复。
+//   反过来退回「不需要登录」的话，设过口令的现场会在没人察觉时变成不设防，
+//   而这台机器可能正经穿透挂在公网上。
+//   锁定不会把人永久关在门外：删文件本来就是忘记口令的恢复办法，
+//   能碰到这台机器文件的人随时可以删掉它重来。
+//
 // 口令怎么存:
 //   PBKDF2-HMACSHA256，16 字节随机盐，10 万次迭代，存 Base64。
 //   绝不存明文，也不用 MD5/SHA1 直接哈希——那两种在显卡上每秒能试上亿次，
@@ -27,6 +34,19 @@ namespace CommunicationKernel.UI.WebMaster.Services;
 /// <param name="Hash">Base64 编码的 PBKDF2 派生值。</param>
 /// <param name="Iterations">迭代次数，随文件保存以便将来提高强度而不作废旧口令。</param>
 public sealed record WebAuthCredential(string Salt, string Hash, int Iterations);
+
+/// <summary>登录门槛的状态。</summary>
+public enum WebAuthState
+{
+    /// <summary>没有口令文件：不需要登录。</summary>
+    Off,
+
+    /// <summary>口令正常：需要登录。</summary>
+    On,
+
+    /// <summary>口令文件在、却读不出有效凭据：登录锁定，谁都进不来，直到文件被修好或删掉。</summary>
+    Locked,
+}
 
 /// <summary>读写 exe 旁 <c>config/web-auth.json</c>，并校验口令。</summary>
 public sealed class WebAuthStore
@@ -63,19 +83,31 @@ public sealed class WebAuthStore
     /// <summary>配置文件完整路径，供设置页展示。</summary>
     public string FilePath => WebPaths.AuthFile;
 
-    /// <summary>当前是否已设口令（即是否启用登录）。</summary>
-    public bool IsEnabled => Load() is not null;
+    /// <summary>当前是否拦登录（口令正常或已锁定）。</summary>
+    public bool IsEnabled => State() != WebAuthState.Off;
+
+    /// <summary>
+    /// 当前登录门槛的状态。
+    /// </summary>
+    /// <remarks>
+    /// <b>静态方法</b>：Main.cs 要在 DI 容器建好之前就据此决定装不装认证中间件；
+    /// 登录页也用它决定显示口令框还是锁定说明。
+    /// <para>
+    /// 判断「开没开」看的是<b>文件在不在</b>，而不是读不读得出来——
+    /// 读不出来恰恰是最需要拦住的情况，见文件头。
+    /// </para>
+    /// </remarks>
+    public static WebAuthState State()
+    {
+        if (!File.Exists(WebPaths.AuthFile)) return WebAuthState.Off;
+        return Load() is not null ? WebAuthState.On : WebAuthState.Locked;
+    }
 
     /// <summary>
     /// 读取已保存的凭据；未设口令或文件损坏时返回 null。
     /// </summary>
     /// <remarks>
-    /// <b>静态方法</b>：Program.cs 要在 DI 容器建好之前就据此决定装不装认证中间件。
-    /// <para>
-    /// 文件损坏时返回 null＝不启用登录。这是刻意的取舍：
-    /// 反过来（损坏就锁死）会让人被自己的配置文件关在门外，
-    /// 而现场没有第二条路进去改。宁可退回"不设防"并在日志里喊一声。
-    /// </para>
+    /// 返回 null 不等于「不需要登录」：这两种情况要用 <see cref="State"/> 分开。
     /// </remarks>
     public static WebAuthCredential? Load()
     {
@@ -108,23 +140,24 @@ public sealed class WebAuthStore
     /// </summary>
     /// <returns>说明文字；没设口令或口令正常时为 null。</returns>
     /// <remarks>
-    /// <see cref="Load"/> 在文件损坏时退回「不启用登录」，注释里说要「在日志里喊一声」——
-    /// 但它是静态方法、手里没有日志器，此前那一声从来没喊出来：
-    /// 设过口令的人不会知道登录已经被悄悄关掉了。启动时与设置页都用这里补上。
+    /// 启动日志与设置页用。文字里带完整路径，所以<b>不给登录页用</b>——
+    /// 登录页是匿名访客也看得到的，不该把服务器上的目录结构告诉他们。
     /// </remarks>
     public static string? LoadProblem()
     {
-        string path = WebPaths.AuthFile;
-        if (!File.Exists(path) || Load() is not null) return null;
+        if (State() != WebAuthState.Locked) return null;
 
-        return "口令文件 " + path + " 存在，但读不出有效的口令凭据，登录已被关闭——" +
-               "现在任何能访问本地址的人都能直接进来。在设置页重新设一个口令即可恢复。";
+        return "口令文件 " + WebPaths.AuthFile + " 存在，但读不出有效的口令凭据。" +
+               "为安全起见登录已锁定，任何口令都进不来。" +
+               "恢复：在已登录的会话里重新设一个口令；或删掉这个文件恢复免登录，进来后再设。";
     }
 
     /// <summary>
     /// 校验口令。
     /// </summary>
-    /// <returns>未设口令时一律返回 true（等于没有门槛）。</returns>
+    /// <returns>
+    /// 未设口令时一律返回 true（等于没有门槛）；口令文件坏了一律返回 false（锁定）。
+    /// </returns>
     /// <remarks>
     /// 比较用 <see cref="CryptographicOperations.FixedTimeEquals"/> 而非 <c>==</c>：
     /// 普通比较在第一个不同的字节就返回，攻击者可以按响应时间逐字节猜出哈希。
@@ -133,7 +166,13 @@ public sealed class WebAuthStore
     public bool Verify(string? password)
     {
         WebAuthCredential? cred = Load();
-        if (cred is null) return true;
+        if (cred is null)
+        {
+            // 文件不在：没设口令。门槛装着却没文件，是运行中刚被删掉或清除了——
+            //   删文件正是恢复的出路，放行。
+            // 文件在却读不出：锁定，不放行（见文件头）。
+            return !File.Exists(WebPaths.AuthFile);
+        }
 
         if (string.IsNullOrEmpty(password)) return false;
 

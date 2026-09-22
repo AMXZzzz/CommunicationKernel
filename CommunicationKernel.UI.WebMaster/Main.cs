@@ -234,9 +234,12 @@ try {
 
     // 是否设了口令。与反代设置同理：中间件管线在启动时装配，
     // 设完口令要重启才生效（设置页已写明）。
-    bool authEnabled = WebAuthStore.Load() is not null;
+    //
+    // 口令文件在、却读不出来时也要装：那是「锁定」，登录一律不放行，
+    // 而不是退回不设防（理由见 WebAuthStore 文件头）。
+    bool authEnabled = WebAuthStore.State() != WebAuthState.Off;
 
-    // 口令文件坏了会退回「不需要登录」（理由见 WebAuthStore.Load），必须当场说出来
+    // 锁定了要当场说出来：现场的人看到的只是「谁都登不进去」，得有地方写明为什么、怎么恢复
     if (WebAuthStore.LoadProblem() is string authProblem)
         logStore.Error("Auth", authProblem);
 
@@ -342,7 +345,7 @@ try {
     // 登录拦截
     // ========================================================================
     //
-    // 只在设了口令时才装。没设口令＝本机/局域网直接用，不该平白多两层中间件，
+    // 只在设了口令（含口令文件坏了、锁定）时才装。没设口令＝本机/局域网直接用，不该平白多两层中间件，
     // 也不该让人在内网被一个自己没设过的登录页拦住。
     //
     // 必须排在 UseStaticFiles 之后：登录页要用 css/*.css，
