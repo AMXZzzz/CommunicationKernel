@@ -288,7 +288,18 @@
 </div>
 
 @code {
-    private static readonly string[] DataTypes = { "Bool", "Int16", "UInt16", "Int32", "UInt32", "Float", "String", "Hex" };
+    /// <summary>数据类型下拉的取值，与变量页同一份、同一顺序。</summary>
+    /// <remarks>
+    /// 此前这里少了 Int64 / UInt64 / Double：变量能是 64 位，模板却定义不出来；
+    /// 从 WPF 导入带 Double 的模板后，下拉里也找不到当前值。
+    /// </remarks>
+    private static readonly string[] DataTypes = {
+        "Bool",
+        "Int16", "UInt16",
+        "Int32", "UInt32", "Float",
+        "Int64", "UInt64", "Double",
+        "String", "Hex",
+    };
 
     private IReadOnlyList<WebDeviceTemplate> List => Templates.GetAll();
     private string? _currentId;

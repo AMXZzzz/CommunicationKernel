@@ -154,6 +154,28 @@ public class TemplateExchangeTests
         Assert.AreEqual(VariableAccess.WriteOnly, Slot(b, "设定").Access);
     }
 
+    [TestMethod]
+    public void 槽位Clone覆盖每个字段()
+    {
+        // Web 端的 CloneSlot 就是加字段时漏了小数位——改了能保存、一刷新又变回 0。
+        // 这里按反射逐个核对，以后再加字段忘了加进 Clone 会当场失败
+        TemplateSlot slot = new TemplateSlot();
+        var props = typeof(TemplateSlot).GetProperties().Where(p => p.CanRead && p.CanWrite).ToList();
+
+        foreach (var p in props) {
+            object value = p.PropertyType == typeof(string) ? "x-" + p.Name
+                : p.PropertyType == typeof(int) ? 3
+                : p.PropertyType.IsEnum ? Enum.GetValues(p.PropertyType).Cast<object>().Last()
+                : throw new AssertFailedException("没覆盖到的属性类型：" + p.PropertyType + "，请补上");
+            p.SetValue(slot, value);
+        }
+
+        TemplateSlot copy = slot.Clone();
+
+        foreach (var p in props)
+            Assert.AreEqual(p.GetValue(slot), p.GetValue(copy), "字段 " + p.Name + " 没有被 Clone");
+    }
+
     // ============================================================================
     // 磁盘文件
     // ============================================================================

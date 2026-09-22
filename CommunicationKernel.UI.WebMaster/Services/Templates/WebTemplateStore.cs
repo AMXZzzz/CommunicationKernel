@@ -334,14 +334,28 @@ public sealed class WebTemplateStore
             return JsonSerializer.Serialize(new TemplatePack { Schema = "ck.device-template.v1", Templates = _items }, JsonOptions);
     }
 
+    /// <summary>导入模板文件（本端导出、WPF 端导出、或手写）。</summary>
+    /// <param name="json">文件内容。</param>
+    /// <param name="replace">true 时先清空本地模板库。</param>
+    /// <returns>导入的模板数。</returns>
+    /// <exception cref="JsonException">不是合法的 JSON，或结构认不出来。</exception>
+    /// <exception cref="InvalidDataException">WPF 旧导出里有认不出的类型编号。</exception>
     public int ImportJson(string json, bool replace)
     {
-        TemplatePack? pack = JsonSerializer.Deserialize<TemplatePack>(json, JsonOptions);
-        List<WebDeviceTemplate> incoming = pack?.Templates ?? new();
-        if (incoming.Count == 0)
+        json = TranslateWpfExport(json);
+
+        // 先按 { Schema, Templates } 解析；是数组才会抛，再按裸数组试。
+        // 对象解析成功就用它，哪怕一个模板都没有——此前空的模板包会落到数组分支，
+        // 对象当然解析不成数组，于是导入一个空包报「导入失败」
+        List<WebDeviceTemplate> incoming;
+        try
         {
-            List<WebDeviceTemplate>? flat = JsonSerializer.Deserialize<List<WebDeviceTemplate>>(json, JsonOptions);
-            incoming = flat ?? new();
+            TemplatePack? pack = JsonSerializer.Deserialize<TemplatePack>(json, JsonOptions);
+            incoming = pack?.Templates ?? new();
+        }
+        catch (JsonException)
+        {
+            incoming = JsonSerializer.Deserialize<List<WebDeviceTemplate>>(json, JsonOptions) ?? new();
         }
 
         lock (_lock)
@@ -362,6 +376,87 @@ public sealed class WebTemplateStore
         Changed?.Invoke();
         return incoming.Count;
     }
+
+    /// <summary>
+    /// 把 WPF 端早先的导出写法翻成本端的。
+    /// </summary>
+    /// <param name="json">导入文件原文。</param>
+    /// <returns>可以直接反序列化的 JSON；不是 WPF 旧写法时原样返回。</returns>
+    /// <exception cref="InvalidDataException">类型或读写方向的编号认不出来。</exception>
+    /// <remarks>
+    /// 两端导出的格式标识相同（ck.device-template.v1），但 WPF 早先把数据类型与读写方向
+    /// 都写成<b>数字</b>，按的是 WPF 自己的枚举编号：
+    /// <list type="bullet">
+    /// <item>数据类型：Bool=0 Int16=1 UInt16=2 Int32=3 UInt32=4 Int64=5 UInt64=6 Float=7 Double=8 String=9；</item>
+    /// <item>读写方向：ReadOnly=0 WriteOnly=1 ReadWrite=2——与本端（ReadWrite=0 ReadOnly=1 WriteOnly=2）不同。</item>
+    /// </list>
+    /// 本端的数据类型一向是名字，所以「数据类型是数字」就说明这是 WPF 的旧文件，
+    /// 它的读写方向要按 WPF 的编号换算。不换算的话，WPF 的「只读」（0）到这边成了「读写」，
+    /// 测量值被当成可写，且不报任何错。现在两端导出都写名字，新文件不经过这里。
+    /// </remarks>
+    internal static string TranslateWpfExport(string json)
+    {
+        System.Text.Json.Nodes.JsonNode? root;
+        try
+        {
+            root = System.Text.Json.Nodes.JsonNode.Parse(json, documentOptions: new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+            });
+        }
+        catch (JsonException)
+        {
+            // 语法都不对的交给后面的反序列化去报，那里的错误信息更具体
+            return json;
+        }
+
+        System.Text.Json.Nodes.JsonArray? templates =
+            root as System.Text.Json.Nodes.JsonArray
+            ?? Prop(root as System.Text.Json.Nodes.JsonObject, "Templates") as System.Text.Json.Nodes.JsonArray;
+        if (templates is null) return json;
+
+        string[] wpfTypes = { "Bool", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "String" };
+        string[] wpfAccess = { nameof(VariableAccess.ReadOnly), nameof(VariableAccess.WriteOnly), nameof(VariableAccess.ReadWrite) };
+        bool changed = false;
+
+        foreach (System.Text.Json.Nodes.JsonObject t in templates.OfType<System.Text.Json.Nodes.JsonObject>())
+        {
+            if (Prop(t, "Slots") is not System.Text.Json.Nodes.JsonArray slots) continue;
+
+            foreach (System.Text.Json.Nodes.JsonObject slot in slots.OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                if (Prop(slot, "DataType") is not System.Text.Json.Nodes.JsonValue dt || !dt.TryGetValue(out int typeCode))
+                    continue;
+
+                string name = Prop(slot, "Name")?.ToString() ?? "?";
+                if (typeCode < 0 || typeCode >= wpfTypes.Length)
+                    throw new InvalidDataException("数据类型编号 " + typeCode + " 看不懂（槽位「" + name + "」）");
+
+                slot[KeyOf(slot, "DataType")] = wpfTypes[typeCode];
+
+                if (Prop(slot, "Access") is System.Text.Json.Nodes.JsonValue av && av.TryGetValue(out int accessCode))
+                {
+                    if (accessCode < 0 || accessCode >= wpfAccess.Length)
+                        throw new InvalidDataException("读写方向编号 " + accessCode + " 看不懂（槽位「" + name + "」）");
+
+                    slot[KeyOf(slot, "Access")] = wpfAccess[accessCode];
+                }
+
+                changed = true;
+            }
+        }
+
+        return changed ? root!.ToJsonString() : json;
+    }
+
+    /// <summary>不区分大小写地取属性：导出是 PascalCase，手写的多半是 camelCase。</summary>
+    private static System.Text.Json.Nodes.JsonNode? Prop(System.Text.Json.Nodes.JsonObject? obj, string name) =>
+        obj?.FirstOrDefault(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>对象里实际用的键名（大小写以原文为准）；没有时就是 <paramref name="name"/>。</summary>
+    private static string KeyOf(System.Text.Json.Nodes.JsonObject obj, string name) =>
+        obj.Select(kv => kv.Key).FirstOrDefault(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase)) ?? name;
 
     /// <summary>
     /// 从磁盘载入模板库。支持两种顶层结构：带 schema 的对象，或裸的模板数组。
@@ -474,8 +569,11 @@ public sealed class WebTemplateStore
         Note = s.Note ?? string.Empty,
         Length = s.Length,
         // 新增字段务必加到这里：CloneSlot 是槽位进出存储的唯一通道，
-        // 漏一个的表现是「改了能保存、一刷新又变回默认」，且不报错
-        Access = s.Access
+        // 漏一个的表现是「改了能保存、一刷新又变回默认」，且不报错。
+        // Decimals 就是这样漏掉的：模板里设的小数位保存后读回来是 0，
+        // 同步到变量表时也是 0。现有单测按反射逐个字段核对，再漏会当场失败
+        Access = s.Access,
+        Decimals = s.Decimals,
     };
 
     private sealed class TemplatePack
