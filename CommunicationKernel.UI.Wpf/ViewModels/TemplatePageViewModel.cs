@@ -384,7 +384,10 @@ public sealed class TemplatePageViewModel : ViewModelBase, IDisposable {
     private void AddSlot() {
         if (Selected == null) return;
 
-        Selected.Slots.Add(new TemplateSlot { Name = "新功能" });
+        // 名字留空：界面上那句「新功能」是占位提示（灰字），不是真值。
+        // 填成真值的话，人得先把它删掉才能输入自己的名字，而且忘了改就会
+        // 在变量表里同步出一批都叫「新功能」的行
+        Selected.Slots.Add(new TemplateSlot());
         Rebuild("已加一个功能槽");
     }
 

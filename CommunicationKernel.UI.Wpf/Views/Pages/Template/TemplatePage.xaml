@@ -298,8 +298,11 @@
                                             <StackPanel>
                                                 <StackPanel Orientation="Horizontal" Margin="0 0 0 6">
                                                     <TextBlock Text="名称" Style="{StaticResource TP.FieldLabel}"/>
+                                                    <!-- Tag = 占位提示（见 TextBox 样式）：新加一行时名字是空的，
+                                                         提示只是灰字，输入时不必先把它删掉 -->
                                                     <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                              Style="{StaticResource SF.Style.DialogTextBox}"
+                                                             Tag="新功能"
                                                              Width="130" Height="26" FontSize="12" Margin="0 0 10 0"
                                                              ToolTip="同步到变量表时按这个名字对齐"
                                                              LostFocus="Edit_Committed"/>

@@ -19,6 +19,7 @@ using CommunicationKernel.Core.Transport.Abstractions;
 using CommunicationKernel.Core.Abstractions.Results;
 using CommunicationKernel.Core.EngineRuntime;
 using CommunicationKernel.Plugins.Protocol.Modbus.Tcp;
+using Microsoft.Extensions.Logging;
 
 namespace CommunicationKernel.Tests;
 
@@ -144,14 +145,18 @@ public class SerialPortDiscoveryTests {
         Assert.AreEqual("COM7", ports[0].PortName);
     }
 
-    // 真实插件：本机有没有串口都不该抛异常（CI 运行器上就没有）
+    // 真实插件：报上来的每个设备名都得是能用的（本机没有串口时是空表，不是错误）
     [TestMethod]
-    public void RealSerialPlugin_ListPorts_NeverThrows() {
+    public void RealSerialPlugin_ListPorts_ReturnsUsableNames() {
         // ============================================================================
         // Arrange
         // ============================================================================
-        // 真实插件：本机有没有串口都不该抛异常。
-        // 没有串口是正常状态（CI 运行器上就没有），不是错误。
+        // 本机没有串口是正常状态（CI 运行器上就没有），此时返回空表。
+        //
+        // 注意插件<b>允许</b>在平台调用失败时抛异常（权限不足、依赖缺失），
+        // 由 SerialPortDiscovery 捕获、记日志并跳过——早先它自己吞掉异常返回空表，
+        // 结果「插件坏了」与「没有串口」在界面上完全一样，桌面版的串口下拉
+        // 因此长期是空的，谁也不知道为什么。
         var factory = new CommunicationKernel.Plugins.Transport.SerialPort.SerialPortTransportFactory();
 
         // ============================================================================
@@ -173,6 +178,25 @@ public class SerialPortDiscoveryTests {
 
     private static StaticRouteAssemblyService BuildAssembly(params ITransportFactory[] transports)
         => new(transports, new IProtocolDriverFactory[] { new ModbusTcpProtocolDriverFactory() });
+
+    /// <summary>带日志的版本，用于钉住「枚举失败要留下记录」。</summary>
+    private static StaticRouteAssemblyService BuildAssembly(
+        ILogger<StaticRouteAssemblyService> logger, params ITransportFactory[] transports)
+        => new(transports, new IProtocolDriverFactory[] { new ModbusTcpProtocolDriverFactory() },
+               logger: logger);
+
+    /// <summary>把警告与错误攒下来的日志器。</summary>
+    private sealed class CapturingLogger : ILogger<StaticRouteAssemblyService> {
+        public List<string> Warnings { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+                                Exception? exception, Func<TState, Exception?, string> formatter) {
+            if (logLevel >= LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
+    }
 
     /// <summary>实现了枚举接口的传输工厂替身。</summary>
     private sealed class EnumeratingTransportFactory : ITransportFactory, ISerialPortEnumerator {
@@ -200,6 +224,32 @@ public class SerialPortDiscoveryTests {
         public TransportKind Kind => _kind;
         public int PluginApiVersion => 1;
         public ITransportClient CreateClient() => throw new NotSupportedException();
+    }
+
+    // 枚举失败必须留下记录：不记的话，它与「这台机器上没有串口」完全一样，
+    // 而现场会照着「没有串口」那句话反复去插 USB 转串口
+    [TestMethod]
+    public void Enumerate_LogsWarning_WhenFactoryThrows() {
+        // ============================================================================
+        // Arrange
+        // ============================================================================
+        CapturingLogger logger = new();
+        StaticRouteAssemblyService assembly = BuildAssembly(logger, new ThrowingTransportFactory());
+
+        // ============================================================================
+        // Act
+        // ============================================================================
+        IReadOnlyList<SerialPortInfo> ports = assembly.GetAvailableSerialPorts();
+
+        // ============================================================================
+        // Assert
+        // ============================================================================
+        Assert.IsEmpty(ports);
+
+        string? hit = logger.Warnings.Find(w => w.Contains("fake-throwing"));
+        Assert.IsNotNull(hit, "枚举失败要记一条，且写清是哪个传输插件");
+        StringAssert.Contains(hit, "UnauthorizedAccessException", "异常类型要在正文里，日志页只显示正文");
+        StringAssert.Contains(hit, "模拟权限不足");
     }
 
     /// <summary>枚举时抛异常的传输工厂替身。</summary>

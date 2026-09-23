@@ -19,6 +19,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 using Microsoft.Win32;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Log {
@@ -124,8 +125,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Log {
         private void Export_Click(object sender, RoutedEventArgs e) {
             string text = _vm.ExportText();
             if (text.Length == 0) {
-                MessageBox.Show("当前筛选下没有可导出的日志。", "导出文本",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                AppDialog.Info(Window.GetWindow(this), "导出文本", "当前筛选下没有可导出的日志。");
                 return;
             }
 
@@ -142,8 +142,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Log {
                 File.WriteAllText(dlg.FileName, text, new UTF8Encoding(true));
             } catch (Exception ex) {
                 // 写不进去的原因人能处理（盘满、只读、没权限），原样说出来
-                MessageBox.Show("导出失败：\n\n" + ex.Message, "导出文本",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Error(Window.GetWindow(this), "导出文本", "导出失败。", ex.Message);
             }
         }
 
@@ -154,14 +153,45 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Log {
             string text = _vm.ExportText();
             if (text.Length == 0) return;
 
-            try {
-                Clipboard.SetText(text);
-            } catch (COMException ex) {
-                // 剪贴板被别的程序占着时 OpenClipboard 会失败（远程桌面、剪贴板管理器常见），
-                // 不是程序错误，让人再点一次即可
-                MessageBox.Show("剪贴板正被其他程序占用，请稍后再试。\n\n" + ex.Message, "复制",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!TryCopyToClipboard(text, out string error))
+                AppDialog.Warn(Window.GetWindow(this), "复制",
+                    "剪贴板一直被其他程序占用（试了 " + ClipboardRetries + " 次）。"
+                        + "关掉剪贴板管理器 / 远程桌面客户端，或稍等一下再点一次。",
+                    error);
+        }
+
+        /// <summary>剪贴板重试次数。</summary>
+        private const int ClipboardRetries = 10;
+
+        /// <summary>
+        /// 把文本放进剪贴板，占用时重试几次。
+        /// </summary>
+        /// <param name="text">要复制的文本。</param>
+        /// <param name="error">失败原因；成功时为 null。</param>
+        /// <returns>是否成功。</returns>
+        /// <remarks>
+        /// 剪贴板是全局独占资源：剪贴板管理器、输入法、远程桌面客户端随时可能
+        /// 正好占着它，第一次 OpenClipboard 失败是常态而不是故障。
+        /// 此前一次不成就弹框让人「稍后再试」，人的观感就是复制功能坏了。
+        /// <para>
+        /// 10 次 × 60ms，最坏 0.6 秒，短到人察觉不到；WPF 的 Clipboard 没有
+        /// WinForms 那个带重试的重载，只能自己转。
+        /// </para>
+        /// </remarks>
+        private static bool TryCopyToClipboard(string text, out string error) {
+            error = null;
+
+            for (int i = 0; i < ClipboardRetries; i++) {
+                try {
+                    Clipboard.SetDataObject(text, true);
+                    return true;
+                } catch (COMException ex) {
+                    error = ex.Message;
+                    System.Threading.Thread.Sleep(60);
+                }
             }
+
+            return false;
         }
 
         /// <summary>清空：先确认，再调用 ViewModel 的 ClearCommand。</summary>
@@ -171,11 +201,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Log {
             if (_vm.AllCount == 0) return;
 
             // 清空连带日志器里的缓冲一起清，删了就找不回来——问一句
-            MessageBoxResult ok = MessageBox.Show(
-                "清空全部 " + _vm.AllCount + " 条日志？此操作不可撤销。",
-                "清空日志", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-
-            if (ok != MessageBoxResult.OK) return;
+            if (!AppDialog.Confirm(Window.GetWindow(this), "清空日志",
+                    "清空全部 " + _vm.AllCount + " 条日志？此操作不可撤销。",
+                    okText: "清空", danger: true)) return;
 
             if (_vm.ClearCommand?.CanExecute(null) == true)
                 _vm.ClearCommand.Execute(null);

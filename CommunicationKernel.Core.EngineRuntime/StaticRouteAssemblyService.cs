@@ -54,6 +54,9 @@ public sealed class StaticRouteAssemblyService : IRouteAssemblyService {
     /// <summary>传输工厂集合；串口枚举需要在其中寻找 ISerialPortEnumerator 实现。</summary>
     private readonly IReadOnlyList<ITransportFactory> _transportFactories;
 
+    /// <summary>日志。串口枚举失败时要留下记录，否则与「没有串口」分不出。</summary>
+    private readonly ILogger _logger;
+
     /// <summary>
     /// 用显式提供的工厂集合构造装配服务。
     /// </summary>
@@ -83,6 +86,7 @@ public sealed class StaticRouteAssemblyService : IRouteAssemblyService {
             throw new ArgumentException("至少需要提供一个协议工厂", nameof(protocolFactories));
 
         ILogger log = logger ?? NullLogger<StaticRouteAssemblyService>.Instance;
+        _logger = log;
         // 装配过程与插件扫描路径共用 RouteAssembler，避免两套实现漂移
         _assembler = new RouteAssembler(transports, _protocolFactories, defaultSerialMinIoIntervalMs, log);
 
@@ -104,7 +108,7 @@ public sealed class StaticRouteAssemblyService : IRouteAssemblyService {
     public IReadOnlyList<SerialPortInfo> GetAvailableSerialPorts()
         // 每次都重新枚举而非缓存：USB 转串口设备可以随时插拔，
         // 缓存会让操作员插上线后仍然看不到新串口。
-        => SerialPortDiscovery.Enumerate(_transportFactories);
+        => SerialPortDiscovery.Enumerate(_transportFactories, _logger);
 
     /// <inheritdoc />
     public Task<OperationResult<RouteAssemblyResult>> AssembleAsync(

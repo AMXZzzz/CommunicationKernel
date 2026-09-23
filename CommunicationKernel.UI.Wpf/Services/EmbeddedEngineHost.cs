@@ -32,6 +32,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services {
 
@@ -132,7 +133,7 @@ namespace CommunicationKernel.UI.Wpf.Services {
             }
 
             try {
-                WebApplication app = Build(port);
+                WebApplication app = Build(port, log);
                 await app.StartAsync().ConfigureAwait(false);
 
                 IReadOnlyList<string> protocols = HostingComposition.Warmup(app);
@@ -184,10 +185,20 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// 只记一条 Overriding 警告。
         /// </para>
         /// </remarks>
-        private static WebApplication Build(int port) {
+        private static WebApplication Build(int port, IAppLogger log) {
             WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions {
                 ContentRootPath = AppContext.BaseDirectory,
             });
+
+            // 引擎的警告与错误转一份到「通讯日志」页。
+            //
+            // 这是本进程里的第二个宿主，它有自己的一套日志提供程序，默认只有
+            // 控制台与调试输出——而本程序是 WinExe，两个都看不到。
+            // 于是「插件加载失败」「串口枚举失败」这类只在引擎侧记下的事情，
+            // 界面上表现为某个下拉框莫名其妙是空的，无从查起。
+            if (log != null)
+                builder.Logging.Services.AddSingleton<ILoggerProvider>(
+                    new Logging.AppLogLoggerProvider(log));
 
             builder.WebHost.ConfigureKestrel(options => {
                 // 换成一份空配置：丢掉默认挂上的 Kestrel 配置段，见上方说明

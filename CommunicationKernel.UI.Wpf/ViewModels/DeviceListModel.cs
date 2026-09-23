@@ -184,7 +184,6 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
             // 元数据以快照为准
             existing.Name              = incoming.Name;
             existing.Model             = incoming.Model;
-            existing.IsDualLane        = incoming.IsDualLane;
             existing.Protocol          = incoming.Protocol;
             existing.Ip                = incoming.Ip;
             existing.Port              = incoming.Port;

@@ -62,13 +62,16 @@
                         <Border x:Name="bd" Padding="10,0" BorderThickness="1"
                                 BorderBrush="{StaticResource SF.Brush.Border.Default}" Background="Transparent">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="dot" Text="○ " VerticalAlignment="Center"/>
+                                <!-- 定宽：○ 与 ● 的字宽不一样，不定宽的话每点亮一个，
+                                     按钮就宽一点，整排跟着左右跳 -->
+                                <TextBlock x:Name="dot" Text="○" Width="14"
+                                           TextAlignment="Center" VerticalAlignment="Center"/>
                                 <ContentPresenter VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="dot" Property="Text" Value="● "/>
+                                <Setter TargetName="dot" Property="Text" Value="●"/>
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource SF.Brush.Status.Success}"/>
                                 <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/>
                             </Trigger>

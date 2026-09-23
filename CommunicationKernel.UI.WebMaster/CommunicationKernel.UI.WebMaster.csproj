@@ -60,6 +60,9 @@
     <!-- 内嵌 Kestrel / Blazor，但不走 Web SDK（避免 VS 配控制台）。 -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Grpc.AspNetCore" />
+
+    <!-- 串口平台库由宿主统一提供，理由见 Hosting.App 的同名引用 -->
+    <PackageReference Include="System.IO.Ports" />
     <Using Include="Microsoft.AspNetCore.Builder" />
     <Using Include="Microsoft.AspNetCore.Hosting" />
     <Using Include="Microsoft.AspNetCore.Http" />

@@ -159,13 +159,14 @@
                         <Run Text="分类 " Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                         <Run Text="*" Foreground="{StaticResource SF.Brush.Status.Error}"/>
                     </TextBlock>
-                    <UniformGrid Columns="3">
+                    <!-- 两类就够：状态点只能是 Bool，其余都是「监控数据」。
+                         原先还有一个「轨道宽度」，那是 SMT 单机时代留下的东西，
+                         Web 端从来没有过，分类上也只是「监控数据」的一个别名 -->
+                    <UniformGrid Columns="2">
                         <Button x:Name="btnCatStatus" Content="状态点" Margin="0,0,4,0" Height="36"
                                 Click="BtnCategory_Click" Tag="状态点"/>
-                        <Button x:Name="btnCatData" Content="监控数据" Margin="0,0,4,0" Height="36"
+                        <Button x:Name="btnCatData" Content="监控数据" Height="36"
                                 Click="BtnCategory_Click" Tag="监控数据"/>
-                        <Button x:Name="btnCatWidth" Content="轨道宽度" Height="36"
-                                Click="BtnCategory_Click" Tag="轨道宽度"/>
                     </UniformGrid>
 
                     <TextBlock Text="用途说明"

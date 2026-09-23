@@ -16,6 +16,17 @@
     <!-- 目标框架：net8.0-windows，启用 WPF -->
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWpf>true</UseWpf>
+    <!--
+      只为托盘图标（Services/Shell/WpfTrayIcon.cs）。WPF 自身没有托盘 API，
+      官方做法就是用 WinForms 的 NotifyIcon。
+      不增加产物体积：自包含发布带的是整个 Windows 桌面运行时，
+      WinForms 的那几个程序集本来就在里面（见「打包发布」文档）。
+    -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <!--
+      默认会把 WinForms 的窗体设计器序列化器也带上，本工程只用一个托盘图标，用不到。
+    -->
+    <EnableWindowsFormsHighDpiAutoResizing>false</EnableWindowsFormsHighDpiAutoResizing>
     <!-- 启用隐式 using（System, System.Threading.Tasks 等自动引入） -->
     <!-- 禁用可空引用类型注释（与旧项目风格保持一致） -->
     <!-- 可空引用检查由 Directory.Build.props 统一开启。
@@ -93,6 +104,19 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      撤掉 UseWindowsForms 带来的两个隐式 using。
+
+      开了 WinForms 之后，SDK 会把 System.Windows.Forms 与 System.Drawing
+      全局 using 进每一个文件，于是全工程的 Brush、UserControl、Application
+      同时有了 WPF 和 WinForms 两种解释，编译直接报 CS0104 二义。
+      本工程只有托盘图标一个文件用得着 WinForms，它自己写显式 using 即可。
+    -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 地址校验、路径这类 internal 工具类要能被单测直接钉住，
          不为了测试把它们改成 public 暴露给别的程序集。 -->
     <InternalsVisibleTo Include="CommunicationKernel.Tests.Wpf" />
@@ -102,6 +126,13 @@
     <!-- 内嵌 Kestrel + gRPC 服务端，但不走 Web SDK（那会让 VS 配出控制台）。 -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Grpc.AspNetCore" />
+
+    <!--
+      串口那套平台库由宿主统一提供，理由见 Hosting.App 的同名引用：
+      宿主不带的话，插件自带的那一份会与它在两个加载上下文里撞身份，
+      「串口号」下拉永远是空的。
+    -->
+    <PackageReference Include="System.IO.Ports" />
   </ItemGroup>
 
   <ItemGroup>

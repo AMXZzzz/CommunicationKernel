@@ -18,6 +18,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Settings {
 
@@ -53,8 +54,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Settings {
             if (!Directory.Exists(dir)) {
                 // plugins 目录在开发机上没构建过插件时确实可能不存在——
                 // 直接说「没有」，而不是让 explorer 打开一个默认的「文档」目录糊弄过去
-                MessageBox.Show("目录不存在：\n\n" + dir, "打开目录",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                AppDialog.Info(Window.GetWindow(this), "打开目录", "目录不存在。", dir);
                 return;
             }
 
@@ -62,8 +62,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Settings {
                 // 参数加引号：路径里常有空格（Program Files）和中文
                 Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
             } catch (Exception ex) {
-                MessageBox.Show("打不开目录：\n\n" + ex.Message, "打开目录",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppDialog.Warn(Window.GetWindow(this), "打开目录", "打不开这个目录。", ex.Message);
             }
         }
     }

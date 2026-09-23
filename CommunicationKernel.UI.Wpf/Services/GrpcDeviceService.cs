@@ -70,7 +70,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// 它同时承担两个职责：
         /// <list type="number">
         ///   <item>
-        ///     留存 gRPC 路由模型里没有的展示元数据（Name / Model / 轨道）。
+        ///     留存 gRPC 路由模型里没有的展示元数据（Name / Model）。
         ///     不留存的话，注册成功后 Load() 回填时名称会被 RouteId 覆盖。
         ///   </item>
         ///   <item>
@@ -154,8 +154,6 @@ namespace CommunicationKernel.UI.Wpf.Services
                 Name              = string.IsNullOrWhiteSpace(record.Name) ? record.Id : record.Name,
                 Model             = record.Model ?? string.Empty,
 
-                // Lane 由 IsDualLane 派生，只读，无需也不能单独还原
-                IsDualLane        = record.IsDualLane,
                 Protocol          = record.Protocol ?? string.Empty,
                 Ip                = record.Ip ?? string.Empty,
                 Port              = record.Port,
@@ -253,7 +251,6 @@ namespace CommunicationKernel.UI.Wpf.Services
                             ? meta.Name
                             : r.RouteId,
                         Model         = meta != null ? (meta.Model ?? string.Empty) : string.Empty,
-                        IsDualLane    = meta != null && meta.IsDualLane,
                         Protocol      = r.ProtocolId,
                         Ip            = r.Address,
                         Port          = r.Port,
@@ -460,7 +457,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// 把设备配置写入本地持久化存储。
         /// </summary>
         /// <remarks>
-        /// 存两类东西：gRPC 路由模型没有的展示元数据（名称/型号/轨道），
+        /// 存两类东西：gRPC 路由模型没有的展示元数据（名称、型号），
         /// 以及重新注册这条路由所需的全部连接参数。后者是宿主重启后
         /// 能自动恢复的前提——宿主侧路由是纯内存的。
         /// </remarks>

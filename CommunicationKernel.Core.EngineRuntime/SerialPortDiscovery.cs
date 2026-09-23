@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------------
 
 using CommunicationKernel.Core.Transport.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace CommunicationKernel.Core.EngineRuntime;
 
@@ -26,8 +27,14 @@ internal static class SerialPortDiscovery {
     /// 去重后的串口清单；没有工厂实现该接口（如纯以太网部署未装串口插件）
     /// 时返回空集合。
     /// </returns>
+    /// <param name="transportFactories">全部传输工厂。</param>
+    /// <param name="logger">
+    /// 可选日志。枚举失败时<b>必须</b>留下记录：上层拿到的空清单与「这台机器上
+    /// 真的没有串口」长得一模一样，不记的话，现场配不出串口设备时无从下手。
+    /// </param>
     internal static IReadOnlyList<SerialPortInfo> Enumerate(
-        IReadOnlyList<ITransportFactory> transportFactories) {
+        IReadOnlyList<ITransportFactory> transportFactories,
+        ILogger? logger = null) {
 
         List<SerialPortInfo>? result = null;
         HashSet<string>? seen = null;
@@ -37,10 +44,15 @@ internal static class SerialPortDiscovery {
             if (factory is not ISerialPortEnumerator enumerator) continue;
 
             // 单个插件枚举失败不应让整份清单变空——纯以太网现场照样要能配设备。
+            // 但要记一条：静默跳过的话，「插件炸了」看起来就是「没有串口」
             IReadOnlyList<SerialPortInfo> ports;
             try {
                 ports = enumerator.ListPorts();
-            } catch (Exception) {
+            } catch (Exception ex) {
+                // 异常类型与消息都写进正文：日志页只展示消息文本，
+                // 把异常挂在结构化字段上等于没写
+                logger?.LogWarning(ex, "传输插件 {TransportId} 枚举串口失败（{Type}: {Message}），本次清单里不含它的串口",
+                    factory.TransportId, ex.GetType().Name, ex.Message);
                 continue;
             }
 

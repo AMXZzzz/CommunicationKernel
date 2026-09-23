@@ -96,8 +96,6 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
         private bool   _isConnected;
         /// <summary><see cref="StatusType"/> 的后备字段。默认离线——未验证过的连接不能显示成在线。</summary>
         private DeviceStatusType _statusType = DeviceStatusType.Offline;
-        /// <summary><see cref="IsDualLane"/> 的后备字段。</summary>
-        private bool   _isDualLane;
 
         // ============================================================================
         // 属性 — 来自 gRPC RouteDto / 本地元数据
@@ -342,37 +340,10 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
             }
         }
 
-        // ============================================================================
-        // 属性 — 本地标志（不在 gRPC 中）
-        // ============================================================================
-
-        /// <summary>
-        /// 是否为双轨设备，本地标志，不通过 gRPC 传输。
-        /// 影响 Lane 显示文字。
-        /// </summary>
-        public bool IsDualLane
-        {
-            get => _isDualLane;
-            set
-            {
-                // 更新双轨标志
-                SetField(ref _isDualLane, value);
-                // 同步刷新轨道文字绑定
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Lane)));
-            }
-        }
-
-        /// <summary>
-        /// 轨道类型显示文字，派生自 IsDualLane，无后备字段。
-        /// "双轨" 或 "单轨"。
-        /// </summary>
-        public string Lane
-        {
-            get
-            {
-                // 双轨返回"双轨"，单轨返回"单轨"
-                return _isDualLane ? "双轨" : "单轨";
-            }
-        }
+        // 这里原先还有「单轨 / 双轨」两个成员（IsDualLane / Lane）。
+        // 那是 SMT 单机时代留下的设备属性：通讯内核不认识它，gRPC 路由里没有它，
+        // Web 端从来没有过，界面上也只是两个互斥按钮自己给自己看。
+        // 现已连同设备编辑面板里的「轨道类型」一并去掉；老配置文件里若还留着
+        // IsDualLane 字段，反序列化时会被忽略，不影响读取。
     }
 }

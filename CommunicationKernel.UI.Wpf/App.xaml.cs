@@ -27,6 +27,7 @@ using CommunicationKernel.UI.Wpf.Core.Logging;
 using CommunicationKernel.UI.Wpf.Services;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 using CommunicationKernel.UI.Wpf.Views.Pages.Device;
 using CommunicationKernel.UI.Wpf.Views.Pages.Line;
 using CommunicationKernel.UI.Wpf.Views.Pages.Log;
@@ -64,6 +65,11 @@ public partial class App : Application {
     /// </remarks>
     private EmbeddedEngineHost _engine;
 
+    /// <summary>
+    /// 托盘图标。关主窗口时收进托盘而不是退出——后台的轮询与保持还得接着跑。
+    /// </summary>
+    private Services.Shell.WpfTrayIcon _tray;
+
     // =========================================================================
     // 启动
     // =========================================================================
@@ -93,6 +99,13 @@ public partial class App : Application {
                 logging.AddDebug();
                 // 最低级别：Debug（捕获所有层的日志）
                 logging.SetMinimumLevel(LogLevel.Debug);
+
+                // 警告与错误再转一份到「通讯日志」页。
+                // 本程序是 WinExe，没有控制台，现场也不会挂调试器——
+                // 不转的话，SDK 与引擎记下的失败原因谁也看不到，
+                // 界面上只剩一个「没有数据」的结果（见 AppLogLoggerProvider 文件头）
+                logging.Services.AddSingleton<ILoggerProvider>(sp =>
+                    new Services.Logging.AppLogLoggerProvider(sp.GetRequiredService<IAppLogger>()));
             })
             .Build();
 
@@ -145,10 +158,20 @@ public partial class App : Application {
         // 6. 从 DI 取主窗口并显示（必须在 UI 线程）
         MainWindow mainWindow = _host.Services.GetRequiredService<MainWindow>();
         mainWindow.Show();
+
+        // 7. 挂托盘。必须在窗口显示<b>之后</b>：它要接管窗口的 Closing 事件，
+        //    而这之前窗口可能还没准备好接事件。托盘建不起来不影响使用，
+        //    只是关窗口即退出（见 WpfTrayIcon.Attach）
+        _tray = new Services.Shell.WpfTrayIcon(_host.Services.GetService<IAppLogger>());
+        _tray.Attach(mainWindow);
       } catch (Exception ex) {
         // Application_Startup 是 async void：首个 await 之后抛出的异常
         // 会被 post 回同步上下文成为未处理异常，直接闪退且不留任何提示。
         // 启动失败必须让用户看到原因（最常见的是 Hosting.App 地址不可达）。
+        //
+        // 这一处<b>刻意</b>仍用系统 MessageBox，不用 AppDialog：走到这里说明启动
+        // 已经失败，主题资源、主窗口都未必就绪，再去构造一个自绘窗口可能二次抛异常，
+        // 那样连这条原因都看不到了。其余地方一律用 AppDialog。
         MessageBox.Show(
             "应用启动失败：\n\n" + ex.Message,
             "启动错误", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -170,9 +193,7 @@ public partial class App : Application {
         // UI 线程异常：弹框提示并标记已处理，避免单个界面异常拖垮整个进程
         DispatcherUnhandledException += (_, args) => {
             TryLog("UI", args.Exception);
-            MessageBox.Show(
-                "发生未处理的界面异常：\n\n" + args.Exception.Message,
-                "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Error(MainWindow, "错误", "发生未处理的界面异常。", args.Exception.Message);
             args.Handled = true;
         };
 
@@ -274,7 +295,9 @@ public partial class App : Application {
 
         // 串口清单来自宿主所在机器（树莓派上是 /dev/ttyUSB0，不是本机 COM1）
         services.AddSingleton<ISerialPortProvider>(sp =>
-            new GrpcSerialPortProvider(sp.GetRequiredService<HostingClient>()));
+            new GrpcSerialPortProvider(
+                sp.GetRequiredService<HostingClient>(),
+                sp.GetService<IAppLogger>()));
 
         // Hosting.App 会话状态（在线与否、版本、路由数）。
         // 健康轮询曾经写在 MainWindow.xaml.cs 里，属于把连接生命周期放进了视图层；
@@ -467,6 +490,10 @@ public partial class App : Application {
     /// 在 async void 中即表现为退出时的未处理异常崩溃。
     /// </remarks>
     protected override async void OnExit(ExitEventArgs e) {
+        // 托盘图标最先撤掉：它是个 Win32 通知区图标，进程结束时若没主动移除，
+        // 会在托盘里留下一个点不动的「幽灵图标」，直到鼠标扫过去才消失
+        _tray?.Dispose();
+
         // 先把变量表排队中的落盘写完，而且必须<b>同步</b>等、放在第一个 await 之前：
         // 本方法是 async void，一遇到 await 就把控制权交回 WPF，进程随即可能退出，
         // 后台那次写盘被腰斩——关窗前最后改的那几条变量，下次打开就没了。

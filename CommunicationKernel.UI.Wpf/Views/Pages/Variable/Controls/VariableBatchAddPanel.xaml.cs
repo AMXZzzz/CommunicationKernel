@@ -283,7 +283,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                     // 状态点只允许 Bool，下拉只给一项
                     if (_category == "状态点")
                         return new[] { VariableDataType.Bool };
-                    // 监控数据 / 轨道宽度：数值与字符串，不含 Bool
+                    // 监控数据：数值与字符串，不含 Bool
                     return new[] {
                         VariableDataType.Int16, VariableDataType.UInt16,
                         VariableDataType.Int32, VariableDataType.UInt32,
@@ -300,7 +300,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 
             /// <summary>分类下拉的固定选项。</summary>
             public IList<string> CategoryOptions { get; } =
-                new[] { "状态点", "监控数据", "轨道宽度" };
+                new[] { "状态点", "监控数据" };
 
             /// <summary>建一条取默认值的空白行。</summary>
             /// <returns>新行。</returns>

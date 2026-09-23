@@ -107,6 +107,36 @@
         <Setter Property="tools:ButtonAssist.HoverForeground" Value="{StaticResource SF.Brush.Text.OnAccent}"/>
     </Style>
 
+    <!-- ==================== 无外观按钮：只负责「能点」 ==================== -->
+    <!--
+      用来把一整张卡片变成可点击的东西：外观全由内容自己画（卡片有自己的边框、
+      底色与选中态）。
+
+      不能只写 Background="Transparent" 了事——系统默认模板在悬停 / 按下时会用
+      自己的浅色画刷重画整块，深色卡片上的表现就是「鼠标一放上去，整张卡变白」。
+    -->
+    <Style x:Key="SF.Style.BareButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ==================== 主按钮：.btn.primary ==================== -->
     <Style x:Key="SF.Style.PrimaryButton" TargetType="Button" BasedOn="{StaticResource SF.Style.ButtonBase}">
         <Setter Property="Background" Value="{StaticResource SF.Brush.Accent.Default}"/>

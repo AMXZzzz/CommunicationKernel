@@ -191,7 +191,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             if (category == "状态点")
                 return new[] { VariableDataType.Bool };
 
-            // 监控数据 / 轨道宽度：可读写数值与字符串
+            // 监控数据：可读写数值与字符串
             return new[] {
                 VariableDataType.Int16,
                 VariableDataType.UInt16,
@@ -252,10 +252,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             Style primary = TryFindResource("SF.Style.PrimaryButton") as Style;
             if (btnCatStatus != null)
                 btnCatStatus.Style = _category == "状态点" ? primary : dark;
+            // 「状态点」以外一律算监控数据：老配置里可能存着已经取消的分类名
+            // （比如以前的「轨道宽度」），不这么兜底的话两个按钮都不亮，
+            // 看上去像是这台设备的变量没有分类
             if (btnCatData != null)
-                btnCatData.Style = _category == "监控数据" ? primary : dark;
-            if (btnCatWidth != null)
-                btnCatWidth.Style = _category == "轨道宽度" ? primary : dark;
+                btnCatData.Style = _category == "状态点" ? dark : primary;
         }
 
         // ============================================================================

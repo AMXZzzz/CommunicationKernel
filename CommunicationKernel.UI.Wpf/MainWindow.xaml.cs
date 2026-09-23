@@ -26,6 +26,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using CommunicationKernel.UI.Wpf.Services;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CommunicationKernel.UI.Wpf;
@@ -155,8 +156,7 @@ public partial class MainWindow : Window {
             }
         } catch (Exception ex) {
             // 导航失败显示错误对话框，不崩溃整个应用
-            MessageBox.Show("打开页面失败:\n" + ex.Message, "导航错误",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Error(this, "导航错误", "打开页面失败。", ex.Message);
         }
     }
 

@@ -91,17 +91,14 @@ public sealed class SerialPortTransportFactory : ITransportFactory, ISerialPortE
         // GetPortNames 在各平台的行为：
         //   Windows → 注册表里的 COMx
         //   Linux   → /dev/ttyS*、/dev/ttyUSB*、/dev/ttyACM* 等
-        // 权限不足或平台不支持时抛异常；没有串口是正常状态而非错误，
-        // 因此一律降级为空集合，让上层显示"未发现串口"而不是弹一个异常。
-        string[] names;
-        try
-        {
-            names = System.IO.Ports.SerialPort.GetPortNames();
-        }
-        catch (Exception)
-        {
-            return Array.Empty<SerialPortInfo>();
-        }
+        //
+        // 这里<b>不吞异常</b>：权限不足、依赖缺失（少了 Microsoft.Win32.Registry
+        // 之类）与「这台机器上没有串口」是完全不同的两件事，而降级成空集合会把
+        // 两者抹成同一个结果——界面显示「未发现串口」，现场照着这句话去插 USB
+        // 转串口，插多少次都没用。
+        // 调用方（SerialPortDiscovery）会捕获、记一条日志并跳过本插件，
+        // 其它插件的串口照常汇总，不会因为这里抛了就整份清单为空。
+        string[] names = System.IO.Ports.SerialPort.GetPortNames();
 
         Array.Sort(names, StringComparer.OrdinalIgnoreCase);
 

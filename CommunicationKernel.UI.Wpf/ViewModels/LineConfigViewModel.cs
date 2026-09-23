@@ -266,6 +266,19 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     public ObservableCollection<AlarmRuleItem> LineAlarms { get; } =
         new ObservableCollection<AlarmRuleItem>();
 
+    /// <summary>
+    /// 当前产线登记的可下发参数。
+    /// </summary>
+    /// <remarks>
+    /// 界面<b>必须</b>绑这里，不能直接绑 <c>SelectedLine.Params</c>：那是一个
+    /// 普通 List，往里加一条不会发任何通知；就算补发 SelectedLine 的属性变更，
+    /// WPF 取到的仍是同一个 List 实例，ItemsControl 认为没变化、原样不动。
+    /// 现场的症状是「点了『登记参数』什么反应都没有」，人连点几次，
+    /// 切一趟产线回来一口气冒出四五条空参数。报警那两个集合也是同一个道理。
+    /// </remarks>
+    public ObservableCollection<LineParam> LineParams { get; } =
+        new ObservableCollection<LineParam>();
+
     /// <summary>当前工站的报警规则（已包成可绑定项）。</summary>
     public ObservableCollection<AlarmRuleItem> StationAlarms { get; } =
         new ObservableCollection<AlarmRuleItem>();
@@ -831,9 +844,13 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     private void RefreshControllerVariables() {
         ControllerVariables.Clear();
         LineAlarms.Clear();
+        LineParams.Clear();
 
         LineInfo line = SelectedLine;
         if (line == null) return;
+
+        foreach (LineParam p in line.Params)
+            LineParams.Add(p);
 
         // 没有线主控时产线级报警<b>照样成立</b>：规则可以判任何一台工站设备的变量。
         // 这里给的是线主控的变量；没选线主控就给空列表，由界面提示先选线主控

@@ -148,7 +148,19 @@
             <Border Background="{StaticResource SF.Brush.Bg.App}"
                     CornerRadius="4" Padding="8 7" Margin="0 0 0 6">
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0 0 0 6">
+                    <!-- DockPanel 而不是 StackPanel：删除要贴在整行最右边，与 Web 端
+                         报警表格里那个行尾的 ✕ 一致。放在横向 StackPanel 里的话，
+                         HorizontalAlignment="Right" 是不起作用的——它只会紧跟在
+                         「严重」后面，夹在一堆输入框中间，误点的代价却是删掉一条规则 -->
+                    <DockPanel Margin="0 0 0 6" LastChildFill="False">
+                        <Button DockPanel.Dock="Right"
+                                Content="删除"
+                                Style="{StaticResource SF.Style.DangerButton}"
+                                Height="26" Width="52" FontSize="11" Padding="0" Margin="10 0 0 0"
+                                ToolTip="删除这条报警规则"
+                                Command="{Binding DataContext.RemoveAlarmCommand,
+                                          RelativeSource={RelativeSource AncestorType=Page}}"
+                                CommandParameter="{Binding Rule}"/>
                         <TextBlock Text="标题" Style="{StaticResource LC.FieldLabel}"/>
                         <TextBox Text="{Binding Rule.Title, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                  Style="{StaticResource SF.Style.DialogTextBox}"
@@ -167,14 +179,7 @@
                                   ToolTip="严重报警会挡住该站的启动，清除后需人工确认"
                                   IsChecked="{Binding Rule.Critical, Mode=TwoWay}"
                                   Click="Edit_Committed"/>
-                        <Button Content="删除"
-                                Style="{StaticResource SF.Style.DangerButton}"
-                                Height="26" Width="52" FontSize="11" Padding="0"
-                                HorizontalAlignment="Right"
-                                Command="{Binding DataContext.RemoveAlarmCommand,
-                                          RelativeSource={RelativeSource AncestorType=Page}}"
-                                CommandParameter="{Binding Rule}"/>
-                    </StackPanel>
+                    </DockPanel>
 
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="判断" Style="{StaticResource LC.FieldLabel}"/>
@@ -411,8 +416,7 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Background="Transparent" BorderThickness="0"
-                                                Padding="0" Cursor="Hand"
+                                        <Button Style="{StaticResource SF.Style.BareButton}"
                                                 Command="{Binding DataContext.SelectStationCommand,
                                                           RelativeSource={RelativeSource AncestorType=Page}}"
                                                 CommandParameter="{Binding}">
@@ -586,7 +590,7 @@
                                 <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
                                            Text="登记之后，每个工站可以像选状态点位一样，指定这个参数落在该站哪条变量上。MES 页填一次值，向所有已指定的工站一次性写入。"/>
 
-                                <ItemsControl ItemsSource="{Binding SelectedLine.Params}">
+                                <ItemsControl ItemsSource="{Binding LineParams}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border Background="{StaticResource SF.Brush.Bg.App}"
@@ -664,9 +668,11 @@
                                                 Style="{StaticResource SF.Style.DarkButton}"
                                                 Height="26" Width="64" FontSize="11" Padding="0" Margin="0 0 6 0"
                                                 Command="{Binding MoveStationDownCommand}"/>
+                                        <!-- Padding=0：按钮基底带 16 的左右内边距，定宽 72 时正好把
+                                             「移除工站」最后一个字裁掉（前移 / 后移两个已经这么写了） -->
                                         <Button Content="移除工站"
                                                 Style="{StaticResource SF.Style.DangerButton}"
-                                                Height="26" Width="72" FontSize="11"
+                                                Height="26" Width="76" FontSize="11" Padding="0"
                                                 Click="RemoveStation_Click"/>
                                     </StackPanel>
                                 </Grid>

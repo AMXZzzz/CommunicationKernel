@@ -23,6 +23,7 @@ using System.Windows.Controls;
 
 using CommunicationKernel.UI.Wpf.Core.Models;
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 using CommunicationKernel.UI.Wpf.Views.Tools;
 
 using Microsoft.Win32;
@@ -159,9 +160,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Template {
             } catch (Exception ex) {
                 // 写文件失败的原因人是能处理的（盘满、只读、路径没权限），
                 // 要原样说出来，而不是一句「导出失败」
-                MessageBox.Show(
-                    "导出失败：\n\n" + ex.Message,
-                    "导出", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Error(Window.GetWindow(this), "导出", "导出失败。", ex.Message);
             }
         }
 
@@ -180,43 +179,33 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Template {
             try {
                 json = File.ReadAllText(dlg.FileName);
             } catch (Exception ex) {
-                MessageBox.Show(
-                    "读取文件失败：\n\n" + ex.Message,
-                    "导入", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Error(Window.GetWindow(this), "导入", "读取文件失败。", ex.Message);
                 return;
             }
 
             // 追加还是替换必须问清楚。默认替换会让人一次误操作丢掉整个模板库，
             // 而默认追加最多是多出几个模板，删掉就行
-            MessageBoxResult mode = MessageBox.Show(
-                "把文件里的模板<追加>到现有模板库？\n\n"
-                    + "「是」= 追加，保留现有模板；Id 冲突的会自动换新 Id。\n"
-                    + "「否」= 替换，先清空现有模板库再导入。\n"
-                    + "「取消」= 不导入。",
-                "导入模板",
-                MessageBoxButton.YesNoCancel,
-                MessageBoxImage.Question);
+            // 两个动作直接写在按钮上：系统弹框只能给「是 / 否」，
+            // 人得先读完正文才知道「是」是追加还是替换
+            AppDialogChoice mode = AppDialog.Choose(Window.GetWindow(this), "导入模板",
+                "把文件里的模板追加到现有模板库，还是替换掉整个模板库？",
+                "追加", "替换",
+                "追加：保留现有模板，Id 冲突的自动换新 Id。\n替换：先清空现有模板库再导入。");
 
-            if (mode == MessageBoxResult.Cancel) return;
+            if (mode == AppDialogChoice.Cancel) return;
 
-            bool replace = mode == MessageBoxResult.No;
+            bool replace = mode == AppDialogChoice.No;
 
-            if (replace) {
-                MessageBoxResult sure = MessageBox.Show(
-                    "替换会清空现有的全部模板，且无法撤销。确定吗？",
-                    "替换导入",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning);
-
-                if (sure != MessageBoxResult.OK) return;
-            }
+            if (replace
+                && !AppDialog.Confirm(Window.GetWindow(this), "替换导入",
+                        "替换会清空现有的全部模板，且无法撤销。确定吗？",
+                        okText: "清空并导入", danger: true))
+                return;
 
             int n = _vm.ImportJson(json, replace, out string error);
 
             if (error != null) {
-                MessageBox.Show(
-                    "导入失败：\n\n" + error,
-                    "导入", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Error(Window.GetWindow(this), "导入", "导入失败。", error);
                 return;
             }
 
@@ -246,14 +235,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Template {
                     + "它们展开后会比现在少几个功能。"
                 : "";
 
-            MessageBoxResult r = MessageBox.Show(
-                "删除模板「" + name + "」？" + extra
-                    + "\n\n已经同步到设备上的变量不受影响，仍留在变量表里。",
-                "删除模板",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
-
-            if (r != MessageBoxResult.OK) return;
+            if (!AppDialog.Confirm(Window.GetWindow(this), "删除模板",
+                    "删除模板「" + name + "」？" + extra,
+                    "已经同步到设备上的变量不受影响，仍留在变量表里。",
+                    okText: "删除模板", danger: true))
+                return;
 
             _vm.RemoveTemplateCommand.Execute(null);
             SyncSelection();
@@ -272,15 +258,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Template {
             int removing = _vm.CountVariablesToRemove();
 
             if (removing > 0) {
-                MessageBoxResult r = MessageBox.Show(
-                    "同步会删除该设备上 " + removing + " 条变量——"
-                        + "它们由模板生成，而模板里已经没有对应的功能了。\n\n"
-                        + "这些变量上已填的地址会一并消失。继续吗？",
-                    "同步到变量表",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning);
-
-                if (r != MessageBoxResult.OK) return;
+                if (!AppDialog.Confirm(Window.GetWindow(this), "同步到变量表",
+                        "同步会删除该设备上 " + removing + " 条变量——它们由模板生成，"
+                            + "而模板里已经没有对应的功能了。",
+                        "这些变量上已填的地址会一并消失。",
+                        okText: "继续同步", danger: true))
+                    return;
             }
 
             _vm.SyncCommand.Execute(null);

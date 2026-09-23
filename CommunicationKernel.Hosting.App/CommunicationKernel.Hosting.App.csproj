@@ -13,6 +13,17 @@
 
   <ItemGroup>
     <PackageReference Include="Grpc.AspNetCore" />
+
+    <!--
+      串口那套平台库由<b>宿主</b>统一提供。
+
+      它同时是串口传输插件的依赖。宿主不带这一份时，插件会在自己的加载上下文里
+      再加载一份，同一个程序集身份在两个上下文里各存在一次，枚举串口时撞出
+      FileLoadException（"An operation is not legal in the current state"）——
+      现场表现是「串口号」下拉永远为空，而同一个插件打开串口却是好的。
+      插件加载器已改为 System.* 优先取宿主这一份，见 PluginLoadContext。
+    -->
+    <PackageReference Include="System.IO.Ports" />
   </ItemGroup>
 
   <ItemGroup>

@@ -22,6 +22,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 using CommunicationKernel.UI.Wpf.Views.Tools;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
@@ -141,16 +142,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
                 ? _vm.SelectedLine.Name
                 : _vm.SelectedLine.Id;
 
-            MessageBoxResult r = MessageBox.Show(
-                "删除产线「" + name + "」？\n\n"
-                    + "这条线上 " + _vm.SelectedLine.Stations.Count + " 个工站的点位、状态映射、"
-                    + "报警规则与参数指定会一并删除，且无法撤销。\n\n"
-                    + "设备本身不受影响，仍留在设备管理里。",
-                "删除产线",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
-
-            if (r != MessageBoxResult.OK) return;
+            if (!AppDialog.Confirm(Window.GetWindow(this), "删除产线",
+                    "删除产线「" + name + "」？这条线上 " + _vm.SelectedLine.Stations.Count
+                        + " 个工站的点位、状态映射、报警规则与参数指定会一并删除，且无法撤销。",
+                    "设备本身不受影响，仍留在设备管理里。",
+                    okText: "删除产线", danger: true))
+                return;
 
             _vm.RemoveLineCommand.Execute(null);
         }
@@ -166,15 +163,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
         private void RemoveStation_Click (object sender, RoutedEventArgs e) {
             if (_vm.SelectedStation == null) return;
 
-            MessageBoxResult r = MessageBox.Show(
-                "把第 " + (_vm.SelectedStationIndex + 1) + " 站移出这条产线？\n\n"
-                    + "该站的四个点位、报警规则与参数指定会一并删除。\n"
-                    + "设备本身不受影响，仍留在设备管理里，之后可以重新加回来。",
-                "移除工站",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
-
-            if (r != MessageBoxResult.OK) return;
+            if (!AppDialog.Confirm(Window.GetWindow(this), "移除工站",
+                    "把第 " + (_vm.SelectedStationIndex + 1)
+                        + " 站移出这条产线？该站的四个点位、报警规则与参数指定会一并删除。",
+                    "设备本身不受影响，仍留在设备管理里，之后可以重新加回来。",
+                    okText: "移除工站", danger: true))
+                return;
 
             _vm.RemoveStationCommand.Execute(null);
         }
@@ -189,15 +183,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
         /// 这个按钮紧挨着「保存」，点错一次就是刚配完的十几分钟全没。
         /// </remarks>
         private void Reload_Click (object sender, RoutedEventArgs e) {
-            if (_vm.Dirty) {
-                MessageBoxResult r = MessageBox.Show(
-                    "放弃尚未保存的修改，从磁盘重新读取？",
-                    "重新载入",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning);
-
-                if (r != MessageBoxResult.OK) return;
-            }
+            if (_vm.Dirty
+                && !AppDialog.Confirm(Window.GetWindow(this), "重新载入",
+                        "放弃尚未保存的修改，从磁盘重新读取？",
+                        okText: "放弃修改并重读", danger: true))
+                return;
 
             _vm.ReloadCommand.Execute(null);
         }

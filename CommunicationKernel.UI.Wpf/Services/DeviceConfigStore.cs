@@ -127,11 +127,6 @@ namespace CommunicationKernel.UI.Wpf.Services
             /// <summary>设备型号，仅用于显示。</summary>
             public string Model             { get; set; }
 
-            /// <summary>是否双轨设备。</summary>
-            /// <remarks>
-            /// 不存 Lane——它是从本属性派生的只读值，存了两份就会出现互相矛盾的可能。
-            /// </remarks>
-            public bool   IsDualLane        { get; set; }
 
             /// <summary>预留的扩展配置 JSON，本期界面不编辑，仅原样保留。</summary>
             public string ExtraSettingsJson { get; set; }
@@ -190,7 +185,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             lock (_lock)
             {
-                // 用当前 DeviceInfo 覆盖内存记录（含 gRPC 没有的名称/型号/轨道）
+                // 用当前 DeviceInfo 覆盖内存记录（含 gRPC 没有的名称、型号）
                 _records[routeId] = new DeviceRecord
                 {
                     Id                = routeId,
@@ -206,7 +201,6 @@ namespace CommunicationKernel.UI.Wpf.Services
                     ByteOrder         = info.ByteOrder,
                     Name              = info.Name,
                     Model             = info.Model,
-                    IsDualLane        = info.IsDualLane,
                     ExtraSettingsJson = info.ExtraSettingsJson
                 };
 

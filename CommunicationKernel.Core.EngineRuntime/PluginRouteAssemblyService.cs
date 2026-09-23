@@ -30,6 +30,9 @@ public sealed class PluginRouteAssemblyService : IRouteAssemblyService {
     /// <summary>传输工厂集合；串口枚举需要在其中寻找 ISerialPortEnumerator 实现。</summary>
     private readonly IReadOnlyList<ITransportFactory> _transportFactories;
 
+    /// <summary>日志。串口枚举失败时要记下来，否则与「没有串口」分不出。</summary>
+    private readonly ILogger _logger;
+
     /// <param name="pluginDirectory">插件目录，扫描其中的 *.dll。</param>
     /// <param name="defaultSerialMinIoIntervalMs">串口默认最小 I/O 间隔（毫秒）。</param>
     /// <param name="loggerFactory">可选日志工厂。</param>
@@ -48,6 +51,7 @@ public sealed class PluginRouteAssemblyService : IRouteAssemblyService {
 
         _protocolFactories  = protocols;
         _transportFactories = transports;
+        _logger             = logger;
         // 装配过程与 StaticRouteAssemblyService 共用 RouteAssembler，避免两套实现漂移
         _assembler = new RouteAssembler(transports, protocols, defaultSerialMinIoIntervalMs, logger);
 
@@ -69,7 +73,7 @@ public sealed class PluginRouteAssemblyService : IRouteAssemblyService {
     public IReadOnlyList<SerialPortInfo> GetAvailableSerialPorts()
         // 每次都重新枚举而非缓存：USB 转串口设备可以随时插拔，
         // 缓存会让操作员插上线后仍然看不到新串口。
-        => SerialPortDiscovery.Enumerate(_transportFactories);
+        => SerialPortDiscovery.Enumerate(_transportFactories, _logger);
 
     /// <inheritdoc />
     public Task<OperationResult<RouteAssemblyResult>> AssembleAsync(

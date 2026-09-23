@@ -47,6 +47,26 @@ internal sealed class PluginLoadContext : AssemblyLoadContext {
     /// <param name="assemblyName">待解析程序集名称。</param>
     /// <returns>解析成功返回程序集；否则返回 null，让默认上下文继续尝试。</returns>
     protected override Assembly? Load(AssemblyName assemblyName) {
+        // System.* 一律优先用宿主已加载的那一份。
+        //
+        // 这类库（System.IO.Ports 等）是平台设施而不是插件的业务依赖，宿主与插件
+        // 各加载一份的话，同一个程序集身份在两个上下文里各存在一次，运行期会撞出
+        //   FileLoadException: Could not load file or assembly 'System.IO.Ports,
+        //   Version=8.0.0.0' — An operation is not legal in the current state.
+        // 现场症状是串口清单永远是空的：枚举串口的那一次调用抛了上面这个异常，
+        // 被当作「这台机器没有串口」，而同一个插件<b>打开</b>串口却是好的——
+        // 因为那条路径此前已经把程序集加载成功过了。
+        //
+        // 宿主没有这份程序集时（LoadFromAssemblyName 抛异常）照旧回落到插件私有副本，
+        // 老部署不受影响。
+        if (assemblyName.Name is { } name && name.StartsWith("System.", StringComparison.Ordinal)) {
+            try {
+                return Default.LoadFromAssemblyName(assemblyName);
+            } catch (Exception) {
+                // 宿主没带：继续走插件私有依赖
+            }
+        }
+
         // 先在插件目录内找私有依赖（协议/传输插件自带的第三方库）
         string? path = _resolver.ResolveAssemblyToPath(assemblyName);
 

@@ -9,6 +9,7 @@
 using System.Windows;
 using System.Windows.Input;
 using CommunicationKernel.UI.Wpf.ViewModels;
+using CommunicationKernel.UI.Wpf.Views.Controls;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
 
@@ -62,11 +63,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
 
         /// <summary>移出本线：先问一句——移出后卡片上配的四个字段也就没了。</summary>
         private void Remove_Click (object sender, RoutedEventArgs e) {
-            MessageBoxResult ok = MessageBox.Show(this,
-                "把这台设备移出本线？\n\n设备本身、它的变量与轮询都不受影响，只是 MES 页上不再显示这张卡。",
-                "移除离散设备", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+            bool ok = AppDialog.Confirm(this, "移除离散设备",
+                "把这台设备移出本线？",
+                "设备本身、它的变量与轮询都不受影响，只是 MES 页上不再显示这张卡。",
+                okText: "移出本线", danger: true);
 
-            if (ok == MessageBoxResult.OK) Finish(_vm.Remove());
+            if (ok) Finish(_vm.Remove());
         }
 
         /// <summary>取消。</summary>

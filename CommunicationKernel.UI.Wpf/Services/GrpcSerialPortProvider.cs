@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
@@ -28,19 +29,38 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <summary>gRPC 客户端。串口清单来自<b>宿主机器</b>，不是本机。</summary>
         private readonly HostingClient _client;
 
+        /// <summary>应用日志，可为 null。</summary>
+        private readonly Core.Logging.IAppLogger _log;
+
         /// <summary>构造。</summary>
         /// <param name="client">gRPC 客户端，不可为 null。</param>
+        /// <param name="log">应用日志，可为 null。</param>
         /// <exception cref="ArgumentNullException"><paramref name="client"/> 为 null。</exception>
-        public GrpcSerialPortProvider(HostingClient client)
+        public GrpcSerialPortProvider(HostingClient client, Core.Logging.IAppLogger log = null)
         {
             // gRPC 客户端必填，串口清单一律来自宿主机器
             _client = client ?? throw new ArgumentNullException(nameof(client));
+            _log    = log;
         }
 
         /// <inheritdoc />
-        public Task<IReadOnlyList<SerialPortDto>> GetPortsAsync(CancellationToken ct)
-            // 客户端内部已把 RPC 异常与 Unimplemented 降级为空列表，
-            // 此处无需再包 try/catch
-            => _client.QuerySerialPortsAsync(ct);
+        /// <remarks>
+        /// 结果要记一条日志：客户端把 RPC 失败与「真的没有串口」<b>都降级成空列表</b>，
+        /// 界面拿到的是同一个结果，说不出是哪一种。现场配不出串口设备时，
+        /// 这条日志是唯一能区分「引擎那台机器上没插串口」和「这次查询根本没成功」的线索。
+        /// </remarks>
+        public async Task<IReadOnlyList<SerialPortDto>> GetPortsAsync(CancellationToken ct)
+        {
+            IReadOnlyList<SerialPortDto> ports =
+                await _client.QuerySerialPortsAsync(ct).ConfigureAwait(false);
+
+            if (ports.Count == 0)
+                _log?.Warn("Device", "宿主返回的串口清单是空的（那台机器上没有串口，或这次查询没成功——"
+                    + "查询失败时引擎侧会另有一条记录）");
+            else
+                _log?.Info("Device", "宿主串口: " + string.Join("、", ports.Select(p => p.PortName)));
+
+            return ports;
+        }
     }
 }

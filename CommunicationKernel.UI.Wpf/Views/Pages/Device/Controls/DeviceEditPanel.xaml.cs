@@ -48,8 +48,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         /// <summary>拖动开始时的 Y 偏移。</summary>
         private double _originY;
 
-        /// <summary>双轨设备标记。界面上是两个互斥按钮，没有对应的输入控件，故用字段暂存。</summary>
-        private bool _isDual;
 
         /// <summary>编辑时保留原扩展 JSON，一期界面不改。</summary>
         private string _extraSettingsJson = "{}";
@@ -491,7 +489,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 info = new DeviceInfo();
 
             _editingId = isNew ? null : info.Id;
-            _isDual = info.IsDualLane;
 
             // 面板复用：上一台设备的「选过连接方式」与上一次的报错都不算数
             _transportPickedByUser = false;
@@ -554,7 +551,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 ApplyStatusColor(info.StatusType);
             }
 
-            UpdateLaneButtons();
         }
 
         /// <summary>从表单构建 DeviceInfo。</summary>
@@ -623,7 +619,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 d.Station = station.ToString();
             }
 
-            d.IsDualLane = _isDual;
 
             // 只取四字母代码，不要把带说明的显示文本存进配置
             d.ByteOrder = ByteOrderCodeOf(cmbByteOrder.SelectedItem as string);
@@ -708,47 +703,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             ProtocolDescriptorDto d = GetSelectedDescriptor();
             return d != null ? d.ProtocolId : "";
         }
-
-        // ============================================================================
-        // 轨道 / 按钮
-        // ============================================================================
-
-        /// <summary>
-        /// 把「单轨 / 双轨」两个按钮刷成当前选择的样式。
-        /// </summary>
-        /// <remarks>
-        /// 这两个按钮扮演的是单选组，但没有用 RadioButton——主题样式挂在 Button 上。
-        /// 因此选中态只能靠手工换 Style 表达。
-        /// </remarks>
-        private void UpdateLaneButtons () {
-            if (btnLaneSingle == null || btnLaneDual == null)
-                return;
-
-            if (_isDual) {
-                btnLaneDual.Style = (Style)FindResource("SF.Style.PrimaryButton");
-                btnLaneSingle.Style = (Style)FindResource("SF.Style.DarkButton");
-            } else {
-                btnLaneSingle.Style = (Style)FindResource("SF.Style.PrimaryButton");
-                btnLaneDual.Style = (Style)FindResource("SF.Style.DarkButton");
-            }
-        }
-
-        /// <summary>设置单轨/双轨并刷新按钮样式。</summary>
-        /// <param name="dual">true 为双轨。</param>
-        private void SetLane (bool dual) {
-            _isDual = dual;
-            UpdateLaneButtons();
-        }
-
-        /// <summary>「单轨」按钮。</summary>
-        /// <param name="sender">事件源。</param>
-        /// <param name="e">事件参数。</param>
-        private void BtnLaneSingle_Click (object sender, RoutedEventArgs e) => SetLane(false);
-
-        /// <summary>「双轨」按钮。</summary>
-        /// <param name="sender">事件源。</param>
-        /// <param name="e">事件参数。</param>
-        private void BtnLaneDual_Click (object sender, RoutedEventArgs e) => SetLane(true);
 
         /// <summary>右上角关闭按钮。</summary>
         /// <param name="sender">事件源。</param>

@@ -1,7 +1,7 @@
 ﻿<!--
   文件: DeviceEditPanel.xaml
   层级: UI 层 — WPF Views
-  作用: 设备新增/编辑弹层：协议、TCP/串口参数、轨道类型。
+  作用: 设备新增/编辑弹层：协议、连接方式、TCP / 串口参数、站号、字节序。
 -->
 <UserControl x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Device.DeviceEditPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -206,8 +206,9 @@
                                      宿主尚未连上、或设备是热插拔上来的时候，
                                      清单可能是空的或过时的，不能因此堵死配置。 -->
                                 <ComboBox x:Name="cmbSerialPort"
-                                          IsEditable="True"
-                                          FontFamily="Consolas"
+                                          Style="{StaticResource SF.Style.ComboBox.Editable}"
+                                          Height="32"
+                                          FontFamily="{StaticResource SF.Font.Mono}"
                                           SelectionChanged="OnSerialPortSelected"
                                           ToolTip="下拉项来自 Hosting.App 所在机器（Windows 形如 COM3，树莓派形如 /dev/ttyUSB0）；也可直接输入"/>
                                 <!-- 清单为空时必须说明为什么。空下拉框本身不说话，
@@ -279,33 +280,6 @@
                     <TextBlock Text="多字节数值（Int32 / Float）在寄存器里的排列。选协议时会自动带上该协议的默认值；读到的数明显不对（例如 32 位值高低半截颠倒）时改这里。"
                                FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-
-                    <!-- 轨道类型 -->
-                    <TextBlock Text="轨道类型"
-                               FontSize="12"
-                               Foreground="{StaticResource SF.Brush.Text.Secondary}"
-                               Margin="0,12,0,6"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="8"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="btnLaneSingle"
-                                Grid.Column="0"
-                                Content="单轨"
-                                Height="32"
-                                Margin="0"
-                                Click="BtnLaneSingle_Click"
-                                Style="{StaticResource SF.Style.DarkButton}"/>
-                        <Button x:Name="btnLaneDual"
-                                Grid.Column="2"
-                                Content="双轨"
-                                Height="32"
-                                Margin="0"
-                                Click="BtnLaneDual_Click"
-                                Style="{StaticResource SF.Style.PrimaryButton}"/>
-                    </Grid>
 
                     <!-- 当前状态（只读） -->
                     <TextBlock Text="当前状态"
