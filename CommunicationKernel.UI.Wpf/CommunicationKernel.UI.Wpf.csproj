@@ -28,6 +28,28 @@
     <RootNamespace>CommunicationKernel.UI.Wpf</RootNamespace>
 
     <!--
+      只带中文（与 en 兜底）的本地化资源。
+
+      自包含产物默认会把运行时的 13 份语言资源全带上——cs/de/es/fr/it/ja/ko/pl/
+      pt-BR/ru/tr/zh-Hans/zh-Hant，合计约 15 MB，而它们只影响 .NET 自己抛出的
+      异常消息的语言。现场是中文 Windows，其余 12 份永远不会被读到。
+      界面文字是写死在 XAML 里的中文，与这个设置无关。
+    -->
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!--
+    指定了目标平台（发布安装包那条路径）才预编译成本机代码。
+
+    ReadyToRun 把本程序的 IL 提前编成机器码，省掉启动时的 JIT。现场的工控机
+    比开发机慢得多，这一段省下来的是人盯着屏幕等的时间。
+    条件不能去掉：PublishReadyToRun 要求有 RuntimeIdentifier，
+    不带 -r 的 dotnet publish 会直接报错。
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishReadyToRun>true</PublishReadyToRun>
+
+    <!--
       允许自包含发布引用 Hosting.App。
 
       Hosting.App 走 Microsoft.NET.Sdk.Web，OutputType 默认是 Exe（它要能在树莓派

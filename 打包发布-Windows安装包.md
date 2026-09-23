@@ -1,6 +1,20 @@
 # 打包发布 — Windows 安装包
 
-面向现场交付：把 WebMaster 打成一个带向导的 `Setup.exe`，双击下一步就能装好。
+面向现场交付：打成带向导的 `Setup.exe`，双击下一步就能装好。
+
+**两个安装包，各自独立**：
+
+| | Web 版 | 桌面版（WPF） |
+|---|---|---|
+| 界面 | 浏览器 / 手机访问 | Windows 桌面程序 |
+| 打包命令 | `-App Web`（默认） | `-App Wpf` |
+| 产物 | `CommunicationKernel-Setup-<版本>.exe`（约 55 MB） | `CommunicationKernel-Desktop-Setup-<版本>.exe`（约 56 MB） |
+| 装到 | `C:\CommunicationKernel` | `C:\CommunicationKernel-Desktop` |
+| 防火墙 | 放行 Web 口 64000（可不选） | **不放行任何端口** |
+| 发布形态 | 单文件 | 文件夹（插件要从 exe 旁加载） |
+
+两个可以装在同一台机器上：`AppId` 与目录各自独立，各有各的 `config\`。
+先启动的那个带起通讯引擎，后启动的连过去共用（见 `EmbeddedEngineHost`）。
 
 Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓派.md)，那边走的是发布目录 + systemd，不用安装包。
 
@@ -11,11 +25,15 @@ Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓�
 - [一句话上手](#一句话上手)
 - [准备：装一次 Inno Setup](#准备装一次-inno-setup)
 - [打包](#打包)
-- [安装包做了什么](#安装包做了什么)
+- [Web 版安装包做了什么](#web-版安装包做了什么)
   - [安装目录为什么不是 Program Files](#安装目录为什么不是-program-files)
   - [三个可选项](#三个可选项)
   - [升级：配置不会被冲掉](#升级配置不会被冲掉)
   - [卸载：问你要不要留配置](#卸载问你要不要留配置)
+- [桌面版（WPF）安装包做了什么](#桌面版wpf安装包做了什么)
+  - [装完先看这四样](#装完先看这四样)
+  - [桌面版的发布优化](#桌面版的发布优化)
+  - [打包前的六道校验](#打包前的六道校验)
 - [自包含还是框架依赖](#自包含还是框架依赖)
 - [版本号：打包时刻](#版本号打包时刻)
 - [文件清单](#文件清单)
@@ -25,13 +43,25 @@ Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓�
 
 ## 一句话上手
 
-仓库根目录执行：
+仓库根目录执行。打 Web 版：
 
 ```bash
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-产出 `installer\output\CommunicationKernel-Setup-V20260919_113528.exe` 这样的文件——版本号就是打包时刻，精确到秒（见[下文](#版本号打包时刻)）。约 55 MB，可直接发给现场。
+打桌面版（WPF）：
+
+```bash
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
+```
+
+两个一起打，用**同一个**版本号：
+
+```bash
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App All
+```
+
+产出 `installer\output\CommunicationKernel-Setup-V20260919_113528.exe` 这样的文件——版本号就是打包时刻，精确到秒（见[下文](#版本号打包时刻)）。可直接发给现场。
 
 ---
 
@@ -72,16 +102,20 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
 | 参数 | 用途 |
 |---|---|
+| `-App Web\|Wpf\|All` | 打哪个包。默认 `Web`。`All` 时两个包用同一个版本号 |
 | `-SkipPublish` | 跳过发布，直接用现有产物打包。改 `.iss` 反复调试时用，省 1 分钟 |
 | `-Version 1.2.0` | 钉一个纯数字版本号（正式发布用）。不传则用打包时刻，如 `V20260919_113528` |
 | `-SelfContained $false` | 打框架依赖版，见[下文](#自包含还是框架依赖) |
+
+`-App All` 时**先把两个都发布并校验完，再统一编译安装包**：任何一个产物有问题都在最前面失败，
+不会出现「Web 包打好了、桌面版发布才报错」的半成品。
 
 **那几步校验不是走过场。** 插件缺失、`wwwroot` 没跟上，安装包照样能编译、也能装完，
 只有装到客户机上才发现界面没样式、或者一个协议都用不了。让它在你自己机器上就失败。
 
 ---
 
-## 安装包做了什么
+## Web 版安装包做了什么
 
 ### 安装目录为什么不是 Program Files
 
@@ -138,13 +172,102 @@ WPF 上位机跨机连接请走 VPN 或内网直连，不要图省事开这个�
 
 ---
 
+## 桌面版（WPF）安装包做了什么
+
+```bash
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
+```
+
+产出 `installer\output\CommunicationKernel-Desktop-Setup-<版本>.exe`，约 56 MB。
+脚本 `installer\CommunicationKernel.Wpf.iss` 是它的安装逻辑。
+
+与 Web 版的四处关键不同：
+
+| | 桌面版 | 为什么 |
+|---|---|---|
+| 装到 `C:\CommunicationKernel-Desktop` | 与 Web 版分开 | 两边各有一个 `config\`，文件名相同而格式不同（例如变量表字段不一样），放在一起会互相覆盖 |
+| **不加任何防火墙规则** | 向导里连这个选项都没有 | 内嵌引擎只监听回环 `127.0.0.1` / `::1`。那个 gRPC 口没有认证，能连上就能写 PLC |
+| 文件夹式发布，不是单文件 | 四百多个文件 | 插件要从 exe 旁的 `plugins\` 加载；WPF + 内嵌 ASP.NET Core 做单文件还得处理原生库自解压，文件夹最稳 |
+| 需要管理员 | `PrivilegesRequired=admin` | 要在 `C:\` 根下建目录、并给 `config\` 放开写权限 |
+
+向导里两个复选框：
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| 创建桌面快捷方式 | 勾选 | — |
+| 开机自动启动 | **不勾** | 写 `HKLM\...\Run`，任何账户登录都会起 |
+
+> 开机自启时**工作目录是 `System32`**，不是程序目录。程序对此已有防备——内嵌引擎的内容根
+> 固定取 exe 所在目录（`EmbeddedEngineHost.Build` 里的 `ContentRootPath = AppContext.BaseDirectory`）。
+> 早期版本靠工作目录找 `appsettings.json`，自启时会静默起不来引擎。改动过那一段的话，
+> 务必用「开机自启」实测一次，别只在开发机上双击验证。
+
+升级与卸载的行为和 Web 版一致：
+
+- **升级**：直接覆盖安装，不必先卸载。安装前先 `taskkill /F /IM CommunicationKernel.UI.Wpf.exe`
+  并等 1.5 秒放掉文件句柄与 5000 端口；只覆盖程序文件，**不碰 `config\`**（安装包根本不含配置，只建空目录）。
+- **卸载**：弹框问是否一并删除 `config\`（设备表、变量表、产线编排、寄存器模板、引擎地址），
+  **默认按钮是「否」= 保留**，重装后接着用。
+
+### 装完先看这四样
+
+安装需要管理员权限（UAC），装完启动后按顺序确认：
+
+1. **标题栏右上角**显示 `Host 已连接 localhost:5000` —— 内嵌引擎起来了。
+2. **底部状态栏右下角**的版本号与安装包文件名里的一致（形如 `Host V20260924_001940-grpc-v3`）。
+3. **设备管理页**的协议下拉非空 —— 插件从 `plugins\` 加载成功（5 个插件 = 3 协议 + 2 传输）。
+4. **安装目录下出现 `config\`** 并且能存东西 —— 随便改一项设置保存，看文件有没有写进去。
+
+第 1 项不过，先看 5000 端口是不是被别的程序占了（见[排障](#排障)）。
+
+### 桌面版的发布优化
+
+发布参数写在 `CommunicationKernel.UI.Wpf.csproj` 里，`dotnet publish` 与安装包共用：
+
+| 设置 | 效果 | 代价 |
+|---|---|---|
+| `SatelliteResourceLanguages=zh-Hans;en` | 产物 **188.0 → 173.5 MB**，文件数 648 → 444 | .NET 自己抛的异常消息只剩中文与英文 |
+| `PublishReadyToRun=true` | 冷启动约 **0.60 s → 0.57 s**（开发机多次取中位数） | 产物 +2.7 MB |
+
+两点说明：
+
+- **只带中文资源**：自包含产物默认把运行时的 13 份语言资源全带上（cs/de/es/fr/it/ja/ko/pl/pt-BR/ru/tr/zh-Hans/zh-Hant），
+  合计约 15 MB，而它们只影响 .NET 自身异常消息的语言。界面文字是写死在 XAML 里的中文，与此无关。
+- **ReadyToRun 只在指定了 `-r` 时生效**（csproj 里有 `Condition="'$(RuntimeIdentifier)' != ''"`）。
+  这个条件不能去掉：`PublishReadyToRun` 要求有 `RuntimeIdentifier`，不带 `-r` 的 `dotnet publish` 会直接报错。
+  开发机上省下的那几十毫秒不算什么，现场工控机比开发机慢得多，JIT 省下的是人盯着屏幕等的时间。
+
+**WinForms 的那 18 MB 去不掉。** 产物里有 `System.Windows.Forms.dll`（12.9 MB）与
+`System.Windows.Forms.Design.dll`（5.3 MB），程序一行都没用到——它们来自 Windows Desktop 运行时包，
+自包含发布是整包复制，而 WPF 不支持裁剪（trimming）。手工删这几个文件能让包变小，
+但没有任何官方保证，别这么干。
+
+### 打包前的六道校验
+
+`build-installer.ps1` 在编译安装包**之前**逐项检查发布产物，任何一项不过就中止。
+这几道不是走过场——下面每一条都对应一种「安装包能正常打出来、也能正常装完，
+只有到了现场才发现不对」的故障：
+
+| 校验 | 不过意味着 |
+|---|---|
+| 主 exe、`appsettings.json`、`plugins\`、`Hosting.App.dll` 齐全 | 少了哪样，装完就缺哪一块功能 |
+| `appsettings.json` 里**不能有** `"Kestrel"` | 带出来的是 `Hosting.App` 那份，里面的 Kestrel 端点会让内嵌引擎双击启动时自己跟自己抢端口 |
+| **不能**混进 `CommunicationKernel.Hosting.App.exe` | 它是框架依赖的 apphost，还会和本程序抢宿主互斥量 |
+| `coreclr.dll`、`hostfxr.dll`、`PresentationFramework.dll`、`Kestrel.Core.dll` 都在 | 自包含没生效。装到没有 .NET 的机器上双击「什么都不发生」（WinExe 无控制台） |
+| `plugins\` 里正好 5 个插件 DLL | 插件缺失时程序不报错，只是一个协议都用不了 |
+| 安装包文件确实生成了 | Inno 编译中途失败也可能返回 0 |
+
+---
+
 ## 自包含还是框架依赖
 
 默认打**自包含**包：.NET 运行时打进产物，目标机器什么都不用装。
 
+两个包都是这个规则，`-SelfContained $false` 对哪个都生效。
+
 | | 自包含（默认） | 框架依赖 |
 |---|---|---|
-| 安装包体积 | ~55 MB | ~3 MB |
+| 安装包体积 | ~55 MB（Web）/ ~56 MB（桌面版） | ~3 MB |
 | 目标机器要求 | **无** | 需装 .NET 8 **桌面运行时** + **ASP.NET Core 运行时**（两个都要） |
 | 适用 | 现场工控机（常年不联网、未必有管理员） | 内网统一装过运行时的环境 |
 
@@ -158,6 +281,8 @@ dotnet publish ... -p:SelfContained=true
 ```
 
 并且校验主 exe 体积：自包含产物必然 150 MB 以上，只有几 MB 就直接报错。
+（桌面版是文件夹式发布，主 exe 只是个几百 KB 的启动器，体积判断不了自包含，
+改为检查产物里有没有 `coreclr.dll` 等运行时本体。）
 **这一步救的是最难查的那种故障**——自包含没生效时，安装包能正常打出来、能正常装完，
 只有在没装 .NET 的目标机器上双击时「什么都不发生」（本程序是 WinExe，没有控制台，
 不会弹任何提示）。
@@ -233,10 +358,21 @@ V20260919_113528      → 2026 年 9 月 19 日 11:35:28 打的包
 
 ```
 installer/
-├── CommunicationKernel.iss     Inno Setup 脚本（安装逻辑都在这）
-├── build-installer.ps1         发布 + 校验 + 打包
-└── output/                     产物，未纳入版本控制
+├── CommunicationKernel.iss         Web 版的安装逻辑
+├── CommunicationKernel.Wpf.iss     桌面版（WPF）的安装逻辑
+├── build-installer.ps1             发布 + 校验 + 打包（-App 决定打哪个）
+└── output/                         产物，未纳入版本控制
 ```
+
+两个 `.iss` 的 `AppId` 必须不同，现在是：
+
+```
+Web     {8F3A6C21-4B7D-4E29-9C15-2A6E8D7F4B90}   C:\CommunicationKernel
+桌面版  {C4E1B9A7-2F53-4D86-A0B8-7E19D4C6F25A}   C:\CommunicationKernel-Desktop
+```
+
+两个 `AppId` 必须始终不同，否则装了其中一个会把另一个顶掉。它们也都不能改，
+理由见[上一节](#版本号打包时刻)最后一段。
 
 两个脚本都是 **UTF-8 带 BOM，CRLF 行尾**。
 
@@ -315,6 +451,12 @@ WebMaster 自包含发布时会引用 `Hosting.App`（一个框架依赖的 exe 
 | 现象 | 原因 |
 |---|---|
 | `未找到 Inno Setup 6` | 没装，或装在别处。`winget install JRSoftware.InnoSetup` |
+| 桌面版：`发布产物里的 appsettings.json 是 Hosting.App 那份` | csproj 里 `appsettings.json` 的 `None` 项被改坏了。别硬改校验，那份配置带 Kestrel 端点，装到现场会端口自撞 |
+| 桌面版：`混进了 CommunicationKernel.Hosting.App.exe` | csproj 的 `DropHostAppHost` 目标没生效 |
+| 桌面版：`自包含发布未生效：缺少运行时文件` | `-r win-x64` 或 `-p:SelfContained=true` 没传到。文件夹式发布不能像 Web 那样靠 exe 体积判断 |
+| 桌面版：`PublishReadyToRun 要求 RuntimeIdentifier` | 手工 `dotnet publish` 没带 `-r win-x64`。走 `build-installer.ps1` 不会遇到 |
+| 桌面版：启动后一直「Host 未连接」 | 5000 端口被占（多半是另一个实例或 Web 版）。任务管理器结束掉，或改 `appsettings.json` 的 `Hosting:GrpcPort` |
+| 桌面版：开机自启起不来引擎 | 自启的工作目录是 `System32`。当前版本已固定内容根，若改过那段需用自启实测 |
 | VS 报`未能找到元数据文件 Hosting.App.dll` | 实为 `NETSDK1150`，见上一节。别去找那个 dll |
 | `Unknown value "x64compatible"` | Inno Setup 版本低于 6.3，升级即可 |
 | `Unknown filename or [Languages] error` | 装 Inno Setup 时没勾简体中文语言包 |

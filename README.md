@@ -14,7 +14,7 @@ UI 只持有 `route_id` 与 SDK DTO。
 | [`规范.md`](规范.md) | 金字塔红线、结构纪律、**事故档案**、易错语义、仓库约定 | **改代码前先读第一节与第七节** |
 | [`架构.md`](架构.md) | 逐项目、逐类、逐方法的实现与调用链；端到端时序 | 要看懂某段代码在干什么 |
 | [`部署-Linux与树莓派.md`](部署-Linux与树莓派.md) | 现场网关发布、监听、串口、systemd、公网中转 | 要把它装到现场 |
-| [`打包发布-Windows安装包.md`](打包发布-Windows安装包.md) | Windows 安装向导：打包、升级、卸载 | 要发给别人装 |
+| [`打包发布-Windows安装包.md`](打包发布-Windows安装包.md) | Windows 安装向导：Web 版与桌面版两个包的打包、升级、卸载 | 要发给别人装 |
 | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) | 助手硬约束（与结构纪律同源） | 让 AI 改这个仓库之前 |
 
 ## 金字塔（L0 → L7）
