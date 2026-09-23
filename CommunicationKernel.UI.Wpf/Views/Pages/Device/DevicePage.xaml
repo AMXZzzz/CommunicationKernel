@@ -332,7 +332,10 @@
 
         <!-- ============================ 虚线「添加设备」卡 ============================ -->
         <DataTemplate DataType="{x:Type device:AddDeviceMarker}">
-            <Button Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=Page}}" MinHeight="168" Margin="0,0,14,14"
+            <!-- 卡面上的字在模板里，按钮本身没有 Content——不写这一行，
+                 读屏软件与自动化看到的是一个没有名字的按钮 -->
+            <Button AutomationProperties.Name="添加设备"
+                    Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=Page}}" MinHeight="168" Margin="0,0,14,14"
                     Cursor="Hand" FocusVisualStyle="{x:Null}"
                     Command="{Binding DataContext.AddCommand, RelativeSource={RelativeSource AncestorType=Page}}">
                 <Button.Template>

@@ -119,8 +119,8 @@ public class ConfigQuarantineTests
         File.WriteAllText(Cfg("web-auth.json"), "{ \"Salt\": ");
         WebAuthStore auth = new(new AppLogStore());
 
+        // 锁定也是拦着的：Main.cs 据此装上登录中间件，Verify 再一律不放行
         Assert.AreEqual(WebAuthState.Locked, WebAuthStore.State());
-        Assert.IsTrue(auth.IsEnabled, "锁定也是拦着的：启动时据此装上登录中间件");
         Assert.IsFalse(auth.Verify("1234"));
         Assert.IsFalse(auth.Verify(""), "坏文件不能退回不设防");
 

@@ -83,9 +83,6 @@ public sealed class WebAuthStore
     /// <summary>配置文件完整路径，供设置页展示。</summary>
     public string FilePath => WebPaths.AuthFile;
 
-    /// <summary>当前是否拦登录（口令正常或已锁定）。</summary>
-    public bool IsEnabled => State() != WebAuthState.Off;
-
     /// <summary>
     /// 当前登录门槛的状态。
     /// </summary>
@@ -99,8 +96,11 @@ public sealed class WebAuthStore
     /// </remarks>
     public static WebAuthState State()
     {
-        if (!File.Exists(WebPaths.AuthFile)) return WebAuthState.Off;
-        return Load() is not null ? WebAuthState.On : WebAuthState.Locked;
+        // 先读凭据：正常情况（设了口令、文件好的）一次读盘就够了，
+        // 不必先 File.Exists 再让 Load 把同一个文件又看一遍
+        if (Load() is not null) return WebAuthState.On;
+
+        return File.Exists(WebPaths.AuthFile) ? WebAuthState.Locked : WebAuthState.Off;
     }
 
     /// <summary>

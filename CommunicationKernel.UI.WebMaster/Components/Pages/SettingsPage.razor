@@ -505,12 +505,7 @@
 
         LoadTunnelIntoForm();
 
-        _authEnabled = Auth.IsEnabled;
-        _authProblem = WebAuthStore.LoadProblem();
-        _authStatus = _authProblem is not null ? "口令文件损坏，登录已锁定"
-                    : _authEnabled ? "已设口令" : "未设口令";
-        _authStatusClass = _authProblem is not null ? "status-error"
-                         : _authEnabled ? "status-ok" : "status-muted";
+        ReadAuthState();
         Session.Changed += OnChanged;
         Frpc.Changed += OnTunnelChanged;
     }
@@ -607,17 +602,38 @@
     // 访问口令
     // ========================================================================
 
-    /// <summary>当前是否已设口令。</summary>
-    private bool _authEnabled;
+    /// <summary>口令门槛的状态：没设 / 已设 / 文件坏了锁着。</summary>
+    private WebAuthState _authState;
 
     /// <summary>口令文件在却读不出来（登录已锁定）时的说明；正常时为 null。见 WebAuthStore.LoadProblem。</summary>
     private string? _authProblem;
 
+    /// <summary>当前是否拦登录（已设口令，或坏文件锁着）。</summary>
+    private bool _authEnabled => _authState != WebAuthState.Off;
+
+    /// <summary>是否因口令文件损坏而锁定。</summary>
+    private bool _authLocked => _authState == WebAuthState.Locked;
+
     /// <summary>访问口令的状态标签文字。</summary>
-    private string AuthPillText => _authProblem is not null ? "已锁定" : _authEnabled ? "已启用" : "关闭";
+    private string AuthPillText => _authLocked ? "已锁定" : _authEnabled ? "已启用" : "关闭";
 
     /// <summary>访问口令的状态标签样式。</summary>
-    private string AuthPillClass => _authProblem is not null ? "warn" : _authEnabled ? "on" : "off";
+    private string AuthPillClass => _authLocked ? "warn" : _authEnabled ? "on" : "off";
+
+    /// <summary>
+    /// 重新读一遍口令门槛的状态，并写好状态行。
+    /// </summary>
+    /// <remarks>说明文字只在锁定时才去取：正常情况下没必要为了拿一个 null 再读一遍文件。</remarks>
+    private void ReadAuthState()
+    {
+        _authState = WebAuthStore.State();
+        _authProblem = _authLocked ? WebAuthStore.LoadProblem() : null;
+
+        _authStatus = _authLocked ? "口令文件损坏，登录已锁定"
+                    : _authEnabled ? "已设口令" : "未设口令";
+        _authStatusClass = _authLocked ? "status-error"
+                         : _authEnabled ? "status-ok" : "status-muted";
+    }
 
     /// <summary>表单：新口令。</summary>
     private string _pwd1 = string.Empty;
@@ -662,8 +678,7 @@
             _pwd1 = string.Empty;
             _pwd2 = string.Empty;
 
-            _authEnabled = true;
-            _authProblem = WebAuthStore.LoadProblem();
+            ReadAuthState();
             _authStatus = "已保存。请退出 Web 再打开，之后访问需要登录。";
             _authStatusClass = "status-warn";
         }
@@ -680,8 +695,7 @@
         try
         {
             Auth.ClearPassword();
-            _authEnabled = false;
-            _authProblem = WebAuthStore.LoadProblem();
+            ReadAuthState();
             _authStatus = "已取消登录。请退出 Web 再打开生效。";
             _authStatusClass = "status-warn";
         }

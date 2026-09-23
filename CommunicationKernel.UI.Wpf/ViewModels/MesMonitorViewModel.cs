@@ -564,8 +564,12 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// </remarks>
     private void SyncLines(MesSnapshot snap) {
         for (int i = Lines.Count - 1; i >= 0; i--) {
-            if (!snap.Lines.Any(l => l.Id == Lines[i].Id))
-                Lines.RemoveAt(i);
+            if (snap.Lines.Any(l => l.Id == Lines[i].Id)) continue;
+
+            // 线没了，它的折叠状态也跟着丢掉：留着的话，日后有人用同一个 Id
+            // 新建一条线，这条「新」线一进来就是收起的，而谁都没有收起过它
+            _collapsedSolo.Remove(Lines[i].Id);
+            Lines.RemoveAt(i);
         }
 
         for (int i = 0; i < snap.Lines.Count; i++) {

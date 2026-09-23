@@ -215,8 +215,11 @@
                 <controls:PageTitle DockPanel.Dock="Left" Text="MES 监控" Margin="0,0,14,0"/>
                 <!-- 这两个管的是<b>本页的刷新</b>，不碰设备——要启停产线用产线头部那三个。
                      留着它的用处是排查：读数一直在跳时，先冻住屏幕才看得清刚才那一眼 -->
+                <!-- 正在刷新时它是禁用的。只降透明度的话，蓝底打完四五折在深底上仍然是蓝的，
+                     一个按不动的主按钮看着和能按的一样——与启动 / 复位同一条理由，见 ButtonAssist -->
                 <Button DockPanel.Dock="Left" Content="开始监控"
                         Style="{StaticResource SF.Style.PrimaryButton}"
+                        tools:ButtonAssist.DesaturateWhenDisabled="True"
                         ToolTip="恢复实时刷新"
                         Command="{Binding StartLiveCommand}"/>
                 <Button DockPanel.Dock="Left" Content="停止"
@@ -685,7 +688,10 @@
 
                                                     <!-- 虚线「添加离散设备」卡：放在它将要出现的位置 -->
                                                     <DataTemplate DataType="{x:Type vm:SoloAddMarker}">
-                                                        <Button Width="220" MinHeight="96" Margin="0,0,10,10" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                                        <!-- 卡面上的字在模板里，按钮本身没有 Content——不写这一行，
+                                                             读屏软件与自动化看到的是一个没有名字的按钮 -->
+                                                        <Button AutomationProperties.Name="添加离散设备"
+                                                                Width="220" MinHeight="96" Margin="0,0,10,10" Cursor="Hand" FocusVisualStyle="{x:Null}"
                                                                 Command="{Binding DataContext.AddSoloCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                                                                 CommandParameter="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
                                                             <Button.Template>
@@ -703,6 +709,10 @@
                                                                             <Setter TargetName="frame" Property="Stroke" Value="{StaticResource SF.Brush.Accent.Default}"/>
                                                                             <Setter TargetName="frame" Property="Fill" Value="#0F3D8BFD"/>
                                                                             <Setter TargetName="label" Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                                                                        </Trigger>
+                                                                        <!-- 键盘走到这张卡上也要看得出来：它是整个卡片区唯一的操作入口 -->
+                                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                            <Setter TargetName="frame" Property="Stroke" Value="{StaticResource SF.Brush.Accent.Default}"/>
                                                                         </Trigger>
                                                                     </ControlTemplate.Triggers>
                                                                 </ControlTemplate>

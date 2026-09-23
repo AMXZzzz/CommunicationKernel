@@ -155,6 +155,25 @@ public class MesLiveAndSoloTests
     }
 
     [TestMethod]
+    public void 产线被删掉_折叠状态不留给日后同名的新线()
+    {
+        (FakeSource src, MesMonitorViewModel vm) = NewVm(Snap(1, "L1", "L2"));
+
+        vm.ToggleSoloCommand.Execute(vm.Lines.Single(l => l.Id == "L1"));
+        Assert.IsTrue(vm.Lines.Single(l => l.Id == "L1").SoloCollapsed);
+
+        // 配置页里把 L1 删了
+        src.Next = Snap(1, "L2");
+        vm.Refresh();
+
+        // 日后有人用同一个 Id 新建一条线
+        src.Next = Snap(1, "L1", "L2");
+        vm.Refresh();
+
+        Assert.IsFalse(vm.Lines.Single(l => l.Id == "L1").SoloCollapsed, "这条线谁都没有收起过");
+    }
+
+    [TestMethod]
     public void 全部收起与全部展开()
     {
         (_, MesMonitorViewModel vm) = NewVm(Snap(1, "L1", "L2"));
