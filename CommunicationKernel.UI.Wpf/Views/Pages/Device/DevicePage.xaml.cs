@@ -180,7 +180,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             editPanel.CloseRequested += CloseEditPanel;
             editPanel.SaveRequested += () => {
                 DeviceInfo info = editPanel.BuildDeviceInfo();
-                _vm.SaveDevice(info, editPanel.IsNew);
+
+                // 没过校验就把面板留在原地：收起来等于把人刚填的一屏参数丢掉
+                string error = _vm.SaveDevice(info, editPanel.IsNew);
+                if (error != null) {
+                    editPanel.ShowError(error);
+                    return;
+                }
+
                 CloseEditPanel();
             };
 

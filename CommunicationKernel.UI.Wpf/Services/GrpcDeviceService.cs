@@ -558,6 +558,18 @@ namespace CommunicationKernel.UI.Wpf.Services
         }
 
         /// <summary>
+        /// 服务端是不是「本来就没有这条路由」。
+        /// </summary>
+        /// <param name="errorCode">RemoveRoute 返回的错误码字面量。</param>
+        /// <returns>是则删除可以照常往下走。</returns>
+        /// <remarks>
+        /// 与 Web 端 <c>WebDeviceService.UnregisterForDeleteAsync</c> 的判断一致：
+        /// 注销的目的就是「这条路由不在服务端上」，它本来就不在，等于目的已达成。
+        /// </remarks>
+        private static bool IsRouteAbsent(string errorCode)
+            => string.Equals(errorCode, "RouteNotFound", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// 删除指定路由：
         /// 1. 停止本地状态监听（取消 WatchRouteStatus 流）；
         /// 2. 通过 gRPC RemoveRoute 通知 Hosting.App 注销路由并断开 PLC 连接；
@@ -576,7 +588,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                 (bool success, string code, string msg) =
                     await _client.RemoveRouteAsync(id).ConfigureAwait(false);
 
-                if (!success)
+                if (!success && !IsRouteAbsent(code))
                 {
                     // 服务端未能注销：绝不本地删除。
                     // 否则界面上设备消失、服务端却仍持有该路由与 PLC 连接，
@@ -587,6 +599,16 @@ namespace CommunicationKernel.UI.Wpf.Services
                         string.IsNullOrWhiteSpace(msg) ? code : msg));
                     return;
                 }
+
+                // 服务端压根没有这条路由：照删不误。
+                //
+                // 这不是异常情况，而是常态：添加设备时若 PLC 连不上，配置会被保留、
+                // 路由却没注册成（见 RegisterAsync）。此时服务端回 RouteNotFound，
+                // 若按失败处理，这台设备就再也删不掉了——界面上删一次报一次
+                // 「route not found」，而它本来就不在服务端，删除的前提已经满足。
+                if (!success)
+                    _log?.Info("Device", string.Format(
+                        "删除设备 {0}：服务端没有这条路由（多半是当初没连上没注册成），按已注销处理", id));
 
                 // 3. 配置随设备一并清除：既避免同 RouteId 复用时残留旧名称，
                 //    也确保 EnsureRouteAsync 不会把操作员刚删掉的设备又注册回去。

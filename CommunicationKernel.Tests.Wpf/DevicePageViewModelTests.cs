@@ -317,4 +317,58 @@ public class DevicePageViewModelTests
 
         Assert.AreEqual(1, rig.Vm.DeviceCount);
     }
+
+    // ============================================================================
+    // 保存前的连接参数校验
+    //
+    // 放过去的话，注册路由时会被插件按「配置本身有问题」拒绝，而那条路径会把本地
+    // 配置一起删掉：操作员看到一句英文报错，刚填的一屏全没了。
+    // ============================================================================
+
+    [TestMethod]
+    public void 串口设备没填串口号_不保存_并说清可以手输()
+    {
+        Rig rig = new Rig();
+
+        string error = rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "温控", Protocol = "panasonic-mewtocol", TransportKind = "Serial", SerialPort = "",
+        }, isNew: true);
+
+        Assert.IsEmpty(rig.Devices.Items, "没存下去");
+        Assert.IsNotNull(error);
+        StringAssert.Contains(error, "串口号");
+        StringAssert.Contains(error, "COM3", "下拉是空的时候，得告诉人还能手输");
+        Assert.IsEmpty(rig.Errors, "校验错误就地显示，不走弹框——弹框前页面会把面板收起来");
+    }
+
+    [TestMethod]
+    public void 以太网设备没填IP_不保存()
+    {
+        Rig rig = new Rig();
+
+        string error = rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "贴片机", Protocol = "modbus-tcp", TransportKind = "Tcp", Ip = "", Port = 502,
+        }, isNew: true);
+
+        Assert.IsEmpty(rig.Devices.Items);
+        Assert.IsNotNull(error);
+        StringAssert.Contains(error, "IP");
+    }
+
+    [TestMethod]
+    public void 连接参数齐了就照常保存()
+    {
+        Rig rig = new Rig();
+
+        Assert.IsNull(rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "温控", Protocol = "panasonic-mewtocol", TransportKind = "Serial",
+            SerialPort = "COM3", BaudRate = 9600,
+        }, isNew: true));
+        Assert.IsNull(rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "贴片机", Protocol = "modbus-tcp", TransportKind = "Tcp", Ip = "192.168.1.10", Port = 502,
+        }, isNew: true));
+
+        Assert.HasCount(2, rig.Devices.Items);
+        Assert.IsEmpty(rig.Errors);
+    }
 }

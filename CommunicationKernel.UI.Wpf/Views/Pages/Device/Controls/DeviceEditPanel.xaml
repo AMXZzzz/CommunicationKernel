@@ -65,14 +65,17 @@
                     Padding="16,12"
                     BorderThickness="0,1,0,0"
                     BorderBrush="{StaticResource SF.Brush.Border.Default}">
-                <Grid>
+                <!-- DockPanel 而非 Grid：三者各占各的位置。
+                     叠在一格里的话，报错文字会钻到「取消 / 保存」底下，正好被挡住 -->
+                <DockPanel LastChildFill="True">
                     <Button x:Name="btnDelete"
+                            DockPanel.Dock="Left"
                             Content="删除设备"
                             Style="{StaticResource SF.Style.DangerButton}"
                             Height="32"
-                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
                             Click="BtnDelete_Click"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Content="取消"
                                 Style="{StaticResource SF.Style.DarkButton}"
                                 Height="32"
@@ -84,7 +87,16 @@
                                 Height="32"
                                 Click="BtnSave_Click"/>
                     </StackPanel>
-                </Grid>
+                    <!-- 校验没过时就地说明。不弹框：页面弹框前会收起本面板，
+                         而人填的一屏参数还在里面 -->
+                    <TextBlock x:Name="txtPanelError"
+                               Margin="12,0,12,0"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed"
+                               Foreground="{StaticResource SF.Brush.Status.ErrorInk}"/>
+                </DockPanel>
             </Border>
 
             <!-- ==================== 表单 ==================== -->
@@ -198,6 +210,14 @@
                                           FontFamily="Consolas"
                                           SelectionChanged="OnSerialPortSelected"
                                           ToolTip="下拉项来自 Hosting.App 所在机器（Windows 形如 COM3，树莓派形如 /dev/ttyUSB0）；也可直接输入"/>
+                                <!-- 清单为空时必须说明为什么。空下拉框本身不说话，
+                                     操作员只会以为这一项没法填，而其实可以直接输入 -->
+                                <TextBlock x:Name="txtSerialHint"
+                                           Margin="0,4,0,0"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Visibility="Collapsed"
+                                           Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Margin="0,0,0,4">

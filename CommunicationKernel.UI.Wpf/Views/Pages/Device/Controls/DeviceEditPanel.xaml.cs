@@ -58,6 +58,15 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         private bool _suppressTransportEvent;
 
         /// <summary>
+        /// 本次编辑中，操作员是否亲手选过「连接方式」。
+        /// </summary>
+        /// <remarks>
+        /// 换协议时用它区分「这是操作员的选择，要留着」与「这只是上一个协议的默认值，该跟着换」。
+        /// 每次 <see cref="LoadData"/> 都复位——面板是复用的，上一台设备的痕迹不能带到下一台。
+        /// </remarks>
+        private bool _transportPickedByUser;
+
+        /// <summary>
         /// 回填既有设备期间，挡住「按协议套默认值」那一路。
         /// </summary>
         /// <remarks>
@@ -146,7 +155,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 ports = await SerialPortProvider
                     .GetPortsAsync(System.Threading.CancellationToken.None)
                     .ConfigureAwait(true);
-            } catch (Exception) {
+            } catch (Exception ex) {
+                // 查不到清单不影响手工输入，但必须说出来：
+                // 空着的下拉框看起来就是「这一项填不了」
+                ShowSerialHint("读不到宿主的串口清单（" + ex.Message + "）。可直接输入设备名，如 COM3");
                 return;
             }
 
@@ -162,10 +174,41 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 });
             }
 
+            // 一个口都没有：多半是 USB 转串口没插、或者引擎跑在别的机器上
+            ShowSerialHint(ports.Count > 0
+                ? null
+                : "运行引擎的这台机器上没有检测到串口。插上 USB 转串口后点「刷新」重开本窗口，"
+                  + "或直接输入设备名，如 COM3");
+
             // 清单刷新会清空 Text，这里恢复原值——
             // 编辑既有设备时它必须留在框里，哪怕宿主清单里已经没有这个口
             //（设备暂时拔了线不代表配置该被抹掉）。
             cmbSerialPort.Text = currentValue ?? "";
+        }
+
+        /// <summary>
+        /// 在面板底部显示一行错误，或清掉它。
+        /// </summary>
+        /// <param name="message">错误文字；null 或空表示清掉。</param>
+        /// <remarks>保存被页面挡下来时用：面板留在原地，人改一个字段就能再点保存。</remarks>
+        public void ShowError (string message) {
+            if (txtPanelError == null) return;
+
+            txtPanelError.Text = message ?? "";
+            txtPanelError.Visibility = string.IsNullOrWhiteSpace(message)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        /// <summary>显示或收起串口清单下面那行说明。</summary>
+        /// <param name="text">说明文字；null 表示收起。</param>
+        private void ShowSerialHint (string text) {
+            if (txtSerialHint == null) return;
+
+            txtSerialHint.Text = text ?? "";
+            txtSerialHint.Visibility = string.IsNullOrEmpty(text)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
         }
 
         /// <summary>下拉选中某个串口时，把纯设备名写回文本框。</summary>
@@ -340,14 +383,29 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         private void CmbTransport_SelectionChanged (object sender, SelectionChangedEventArgs e) {
             // 重建下拉期间抑制，避免中间态刷新布局
             if (_suppressTransportEvent) return;
+
+            // 走到这里的只可能是人点的：程序改选择时一律裹在 _suppressTransportEvent 里
+            _transportPickedByUser = true;
             ApplyTransportLayout(GetSelectedDescriptor(), GetSelectedTransport());
         }
 
-        /// <summary>协议变化后重建介质列表并重排表单。</summary>
+        /// <summary>
+        /// 协议变化后重建介质列表并重排表单。
+        /// </summary>
         /// <param name="descriptor">新选中的协议描述符，可为 null。</param>
+        /// <remarks>
+        /// 操作员<b>自己选过</b>连接方式才保留它，否则跟着新协议的默认介质走。
+        /// <para>
+        /// 此前是无条件保留当前选项，而那多半只是上一个协议的默认值：从默认的
+        /// modbus-tcp 换到松下 MEWTOCOL-COM（串口在前），连接方式仍停在「以太网」，
+        /// 于是一台串口 PLC 被按 127.0.0.1:502 注册，保存时报「目标计算机积极拒绝」——
+        /// 而操作员从头到尾没见过、也没填过那个地址。
+        /// </para>
+        /// </remarks>
         private void ApplyProtocolLayout (ProtocolDescriptorDto descriptor) {
-            // 协议变化时重建介质列表，尽量保留操作员此前的选择
-            LoadTransportList(descriptor, GetSelectedTransportTagOrNull());
+            LoadTransportList(
+                descriptor,
+                _transportPickedByUser ? GetSelectedTransportTagOrNull() : null);
             ApplyTransportLayout(descriptor, GetSelectedTransport());
         }
 
@@ -434,6 +492,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
 
             _editingId = isNew ? null : info.Id;
             _isDual = info.IsDualLane;
+
+            // 面板复用：上一台设备的「选过连接方式」与上一次的报错都不算数
+            _transportPickedByUser = false;
+            ShowError(null);
 
             // 字节序回填：按代码前缀匹配，匹配不上（配置文件被手工写坏）落到 ABCD，
             // 与 ValueCodec.ParseOrder 的回落行为一致
@@ -599,7 +661,13 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             }
 
             try {
-                txtStatus.Foreground = (System.Windows.Media.Brush)FindResource(key);
+                System.Windows.Media.Brush brush = (System.Windows.Media.Brush)FindResource(key);
+                txtStatus.Foreground = brush;
+
+                // 圆点也要跟着变。它此前钉死在绿色上：设备离线时，
+                // 面板上是一个绿点配「离线」两个字，颜色比文字先被看到，读出来是反的
+                if (statusDot != null)
+                    statusDot.Fill = brush;
             } catch {
                 // 主题资源缺失时保持默认前景色
             }

@@ -221,27 +221,43 @@ public sealed class DevicePageViewModel : ViewModelBase {
     }
 
     /// <summary>
-    /// 保存设备（新增或更新）。
-    /// 校验失败时触发 <see cref="RequestShowError"/>，不抛出异常。
+    /// 保存设备（新增或更新）。不抛异常。
     /// </summary>
     /// <param name="info">待保存的设备信息。</param>
     /// <param name="isNew">true = 新增；false = 更新。</param>
-    public void SaveDevice(DeviceInfo info, bool isNew) {
-        if (info == null) return;
+    /// <returns>成功为 null；否则是给人看的原因。</returns>
+    /// <remarks>
+    /// 把原因<b>返回</b>而不是走 <see cref="RequestShowError"/>：那条路会弹框，
+    /// 而页面在弹框前会收起编辑面板——填了一屏的参数就此消失，人得从头再录一遍。
+    /// 校验没过时面板必须留在原地，错误就地显示。
+    /// </remarks>
+    public string SaveDevice(DeviceInfo info, bool isNew) {
+        if (info == null) return "没有可保存的内容";
 
         // 名称和协议是 RegisterRoute 的最低要求
-        if (string.IsNullOrWhiteSpace(info.Name) || string.IsNullOrWhiteSpace(info.Protocol)) {
-            RequestShowError?.Invoke("名称和协议不能为空");
-            return;
+        if (string.IsNullOrWhiteSpace(info.Name) || string.IsNullOrWhiteSpace(info.Protocol))
+            return "名称和协议不能为空";
+
+        // 连接参数缺一不可，必须在这里拦住。
+        //
+        // 放过去的话：注册路由时插件会拒绝（串口是「SerialPort name is required」），
+        // 而那属于「配置本身有问题」，处理方式是连本地配置一起删掉——
+        // 操作员看到的是一句英文报错 + 刚填的一屏全没了，只能凭记忆重录。
+        if (IsSerial(info.TransportKind)) {
+            if (string.IsNullOrWhiteSpace(info.SerialPort))
+                return "串口号不能为空；下拉为空时可直接输入，如 COM3";
+        } else if (string.IsNullOrWhiteSpace(info.Ip)) {
+            return "IP 地址不能为空";
         }
 
         try {
             if (isNew) _devices.Add(info);
             else       _devices.Update(info);
             _log?.Info("Device", (isNew ? "新增" : "更新") + "设备: " + info.Name);
+            return null;
         } catch (Exception ex) {
-            RequestShowError?.Invoke(ex.Message);
             _log?.Error("Device", "保存设备失败", ex);
+            return ex.Message;
         }
     }
 
@@ -422,4 +438,10 @@ public sealed class DevicePageViewModel : ViewModelBase {
     /// <param name="type">状态。</param>
     /// <returns>台数。</returns>
     private int Count(DeviceStatusType type) => _list.Devices.Count(d => d != null && d.StatusType == type);
+
+    /// <summary>这台设备走的是不是串口。</summary>
+    /// <param name="transportKind">介质标识，取值见编辑面板（Serial / Tcp）。</param>
+    /// <returns>是串口则 true；空值按以太网处理，与注册路由时的兜底一致。</returns>
+    private static bool IsSerial(string transportKind) =>
+        string.Equals(transportKind, "Serial", StringComparison.OrdinalIgnoreCase);
 }
