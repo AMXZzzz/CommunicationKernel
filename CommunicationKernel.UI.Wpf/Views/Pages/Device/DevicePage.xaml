@@ -303,8 +303,18 @@
                     <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
                     <Setter TargetName="hint" Property="Text" Value="未连接 · 点下方「连接」"/>
                     <Setter TargetName="hint" Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
-                    <Setter TargetName="hint" Property="ToolTip" Value="配置已保存在本机，但还没建立连接，所以不会有读写。点下方「连接」即可。"/>
+                    <Setter TargetName="hint" Property="ToolTip" Value="配置已保存在本机，但宿主上还没有这条路由，所以不会有读写。后台每隔几秒会自动去连，设备上电后自己会接上；等不及可点下方「连接」。"/>
                 </DataTrigger>
+                <!-- 人手动断开的：同样是灰的，但后台不会去连它，要单独说。
+                     必须排在上面那条「离线」之后——同一属性后声明的触发器胜出 -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Offline}"/>
+                        <Condition Binding="{Binding IsHeld}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="hint" Property="Text" Value="已断开 · 不自动重连"/>
+                    <Setter TargetName="hint" Property="ToolTip" Value="你点过「断开」：本次运行期间后台不会再自动连它。点下方「连接」或工具栏「一键连接」恢复；程序重启后照常自动连接。"/>
+                </MultiDataTrigger>
                 <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
                     <Setter TargetName="pill" Property="Text" Value="连接中"/>
                     <Setter TargetName="hintRow" Property="Visibility" Value="Visible"/>
@@ -413,10 +423,10 @@
                             ToolTip="与引擎对账，重新拉取路由状态"
                             Command="{Binding RefreshCommand}"/>
                     <Button Content="一键连接" Style="{StaticResource SF.Style.DarkButton}"
-                            ToolTip="连接所有未连接或异常的设备"
+                            ToolTip="连接所有未连接或异常的设备，手动断开过的也一并恢复"
                             Command="{Binding ConnectAllCommand}"/>
                     <Button Content="一键断开" Style="{StaticResource SF.Style.DarkButton}"
-                            ToolTip="断开所有已连接的设备，本地配置全部保留"
+                            ToolTip="断开全部设备并停止自动重连，本地配置全部保留"
                             Command="{Binding DisconnectAllCommand}"/>
                     <!-- 添加设备只写本地配置，不需要引擎在线 -->
                     <Button Content="＋ 添加设备" Style="{StaticResource SF.Style.PrimaryButton}" Margin="0"

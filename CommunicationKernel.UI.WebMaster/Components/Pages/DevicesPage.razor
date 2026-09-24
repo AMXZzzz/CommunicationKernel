@@ -51,7 +51,7 @@
            否则一台都没连时按钮仍可点，点完只弹一句"没有设备"，是无效操作。 *@
         <button class="btn ghost" type="button" @onclick="DisconnectAllAsync"
                 disabled="@(_busy || !Session.Online || pending == rows.Count)"
-                title="断开所有已连接的设备，本地配置全部保留">一键断开</button>
+                title="断开全部设备并停止自动重连，本地配置全部保留">一键断开</button>
         @* 添加设备不需要 Host 在线：它只写本地配置，不建连接 *@
         <button class="btn primary" type="button" @onclick="OpenAdd" disabled="@_busy">＋ 添加设备</button>
         @* 始终渲染只切可见性：条件渲染会让工具栏总宽度在「处理中…」出现的瞬间变化，
@@ -102,7 +102,18 @@
                                建立物理连接是下面那个「连接」按钮的事。因此用琥珀色而非红色，
                                文案直接说该做什么——原来写的是「本地待对账」，
                                那是记账术语，现场看不懂也不知道要干嘛。 *@
-                            @if (!row.OnHost)
+                            @* 手动断开的单独说：它和「还没连上」看着一样是灰的，
+                               但后台不会去连它。不说清楚，人会以为自动重连坏了。 *@
+                            @if (!row.OnHost && Session.IsRouteHeld(row.RouteId))
+                            {
+                                <div class="kv warn">
+                                    <span>宿主</span>
+                                    <span title="你点过「断开」：本次运行期间后台不会再自动连它。点下方「连接」或工具栏「一键连接」恢复；程序重启后照常自动连接。">
+                                        已断开 · 不自动重连
+                                    </span>
+                                </div>
+                            }
+                            else if (!row.OnHost)
                             {
                                 <div class="kv warn">
                                     <span>宿主</span>
@@ -527,6 +538,9 @@
         try
         {
             int before = Rows.Count(r => r.OnHost);
+
+            // 「一键连接」连的是全部：手动断开过的一并恢复，退避中的也不再等
+            Session.AutoConnect.ResumeAll();
             await Session.ReconcileNowAsync().ConfigureAwait(true);
             int after = Rows.Count(r => r.OnHost);
             int total = Rows.Count;
@@ -598,7 +612,14 @@
         try
         {
             // 先取快照：断开过程中 Rows 会随路由表刷新而变，边遍历边变会漏掉设备
-            List<DeviceView> connected = Rows.Where(r => r.OnHost).ToList();
+            List<DeviceView> all = Rows.ToList();
+            List<DeviceView> connected = all.Where(r => r.OnHost).ToList();
+
+            // 眼下没连着、正在后台重试的那些也要保持住：一键断开是为了让上位机
+            // 松开全部串口与 socket，不保持的话它们一上电就会被后台连上
+            foreach (DeviceView row in all)
+                Session.AutoConnect.Hold(row.RouteId);
+
             if (connected.Count == 0)
             {
                 _banner = "当前没有已连接的设备";
@@ -955,6 +976,10 @@
             string.Equals(r.RouteId, routeId, StringComparison.OrdinalIgnoreCase) && r.OnHost);
 
         Store.Upsert(record);
+
+        // 参数改了，退避作废：一台已经退避到 60 秒的设备改好 IP，
+        // 不该再干等将近一分钟才按新参数试。手动断开的保持不动——改参数不等于要连
+        Session.AutoConnect.ResetBackoff(routeId);
         Log.Info("Devices", (IsEditing ? "已更新配置 " : "已保存配置 ") + routeId);
         CloseForm();
 

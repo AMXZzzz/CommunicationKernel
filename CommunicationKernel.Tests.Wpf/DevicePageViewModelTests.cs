@@ -50,7 +50,10 @@ public class DevicePageViewModelTests
         public event Action<IReadOnlyList<DeviceListItem>> DevicesChanged { add { } remove { } }
         public event Action<DeviceListItem> DeviceUpserted { add { } remove { } }
         public event Action<string> DeviceRemoved;
-        public event Action<DeviceStatusUpdate> DeviceStatusChanged { add { } remove { } }
+        public event Action<DeviceStatusUpdate> DeviceStatusChanged;
+
+        /// <summary>模拟服务发一条状态更新。</summary>
+        public void RaiseStatus(DeviceStatusUpdate update) => DeviceStatusChanged?.Invoke(update);
 
         public IReadOnlyList<DeviceListItem> Snapshot() =>
             Items.Select(d => new DeviceListItem { Device = d }).ToList();
@@ -191,7 +194,7 @@ public class DevicePageViewModelTests
     }
 
     [TestMethod]
-    public void 一键连接只连没通的_一键断开只断通着的()
+    public void 一键连接只连没通的()
     {
         Rig rig = new Rig(
             ("on", DeviceStatusType.Success),
@@ -200,9 +203,44 @@ public class DevicePageViewModelTests
 
         rig.Vm.ConnectAllCommand.Execute(null);
         CollectionAssert.AreEquivalent(new[] { "off", "bad" }, rig.Devices.Connected);
+    }
+
+    [TestMethod]
+    public void 一键断开_没连上的也一并断开_免得被后台自动连回去()
+    {
+        // 一键断开是为了让上位机松开全部串口。只断通着的那台的话，
+        // 「off」「bad」还在后台重试，一上电就会被自动连接抢回去
+        Rig rig = new Rig(
+            ("on", DeviceStatusType.Success),
+            ("off", DeviceStatusType.Offline),
+            ("bad", DeviceStatusType.Error));
 
         rig.Vm.DisconnectAllCommand.Execute(null);
-        CollectionAssert.Contains(rig.Devices.Disconnected, "on");
+        CollectionAssert.AreEquivalent(new[] { "on", "off", "bad" }, rig.Devices.Disconnected);
+    }
+
+    [TestMethod]
+    public void 手动断开标记_只随连接断开动作改变_状态流更新不抹掉它()
+    {
+        // 卡片靠它把「未连接 · 点下方「连接」」换成「已断开 · 不自动重连」。
+        // 状态流推来的更新不带这个标记（Held = null），若按 false 处理，
+        // 一条迟到的「离线」就会把它抹掉，人看到的又是「后台会自动连」的假话
+        Rig rig = new Rig(("a", DeviceStatusType.Success));
+
+        rig.Devices.RaiseStatus(new DeviceStatusUpdate {
+            RouteId = "a", IsConnected = false, Status = DeviceStatusType.Offline, Held = true,
+        });
+        Assert.IsTrue(rig.Dev("a").IsHeld);
+
+        rig.Devices.RaiseStatus(new DeviceStatusUpdate {
+            RouteId = "a", IsConnected = false, Status = DeviceStatusType.Offline,
+        });
+        Assert.IsTrue(rig.Dev("a").IsHeld, "不带标记的状态更新不能改它");
+
+        rig.Devices.RaiseStatus(new DeviceStatusUpdate {
+            RouteId = "a", IsConnected = false, Status = DeviceStatusType.Connecting, Held = false,
+        });
+        Assert.IsFalse(rig.Dev("a").IsHeld, "点了「连接」就撤掉");
     }
 
     [TestMethod]

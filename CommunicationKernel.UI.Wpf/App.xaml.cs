@@ -153,7 +153,17 @@ public partial class App : Application {
         // 5. 启动 Hosting.App 健康轮询。
         //    刻意早于窗口创建：窗口构造时就能拿到已知状态，
         //    且轮询不再依附窗口生命周期（这正是它从 MainWindow 里搬出来的原因）。
-        _host.Services.GetRequiredService<HostingSessionService>().Start();
+        HostingSessionService session = _host.Services.GetRequiredService<HostingSessionService>();
+        session.Start();
+
+        // 5.5 后台自动连接：每 5 秒把「本地有配置、宿主上没有」的设备注册回去，
+        //     连不上的按 10 → 20 → 40 → 60 秒退避；人手动断开的不碰。
+        //     与 Web 端 EngineSession 的对账同一套规则——配好之后打开就能用，
+        //     开机时还没上电的 PLC 上电之后自己会接上，不必有人去设备页点「连接」。
+        //
+        //     排在第 5 步之后：宿主在线与否取自健康轮询，离线的节拍直接跳过
+        //     （那时 QueryRoutes 会返回空清单，看着像宿主上什么都没有）。
+        _host.Services.GetRequiredService<GrpcDeviceService>().StartAutoConnect(() => session.Online);
 
         // 6. 从 DI 取主窗口并显示（必须在 UI 线程）
         MainWindow mainWindow = _host.Services.GetRequiredService<MainWindow>();
@@ -256,15 +266,18 @@ public partial class App : Application {
             new DeviceConfigStore(sp.GetRequiredService<IAppLogger>()));
 
         // 封装 gRPC RegisterRoute / QueryRoutes / WatchRouteStatus / RemoveRoute
-        services.AddSingleton<IDeviceService>(sp =>
+        //
+        // 具体类型也登记一份：启动时要调它的 StartAutoConnect，那不是 IDeviceService 的职责
+        services.AddSingleton<GrpcDeviceService>(sp =>
             new GrpcDeviceService(
                 sp.GetRequiredService<HostingClient>(),
                 sp.GetRequiredService<DeviceConfigStore>(),
                 sp.GetRequiredService<IAppLogger>()));
+        services.AddSingleton<IDeviceService>(sp => sp.GetRequiredService<GrpcDeviceService>());
 
-        // 同一单例再按 IRouteReconciler 取出：两份实例会拆开在途表，合并与限流失效
-        services.AddSingleton<IRouteReconciler>(sp =>
-            (IRouteReconciler)sp.GetRequiredService<IDeviceService>());
+        // 同一单例再按 IRouteReconciler 取出：两份实例会拆开在途表，合并与限流失效；
+        // 「手动断开」的记账也会分成两份，变量轮询会把人刚断开的设备连回去
+        services.AddSingleton<IRouteReconciler>(sp => sp.GetRequiredService<GrpcDeviceService>());
 
         // 供界面绑定的设备集合：订阅 IDeviceService 的事件并切回 UI 线程。
         //

@@ -47,5 +47,17 @@ namespace CommunicationKernel.UI.Wpf.Core.Interfaces
         /// 或重新注册失败均返回 false。
         /// </returns>
         Task<bool> EnsureRouteAsync(string routeId, CancellationToken ct);
+
+        /// <summary>
+        /// 这台设备是不是被人在设备页手动断开了。
+        /// </summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <returns>是则 <see cref="EnsureRouteAsync"/> 一律不替它注册。</returns>
+        /// <remarks>
+        /// 供调用方给出准确的提示：同样是 EnsureRouteAsync 返回 false，
+        /// 「PLC 连不上」要去查现场，「人手动断开了」要去设备页点连接，动作完全不同。
+        /// 默认实现返回 false，只做对账、不管断开的实现（测试替身）不必改。
+        /// </remarks>
+        bool IsManuallyDisconnected(string routeId) => false;
     }
 }

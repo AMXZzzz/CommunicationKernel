@@ -13,6 +13,17 @@
 //   除了分层洁癖，这样做还修掉一个真实故障：Application.Current 在应用退出途中
 //   会变成 null，那几处 InvokeAsync 会被整段跳过且不留任何日志——
 //   表现是关闭过程中最后一批状态更新静默丢失。
+//
+// 连接 / 断开 / 自动连接，与 Web 端（WebDeviceService + EngineSession）同一套规则:
+//   · 连接 = 按本地配置向宿主注册路由，并挂上状态流；
+//   · 断开 = 从宿主<b>注销</b>路由（真的松开串口与 socket），本地配置保留；
+//   · 自动连接 = 每 5 秒对账一次，把「本地有配置、宿主上没有」的设备注册回去，
+//     连不上的按 10 → 20 → 40 → 60 秒退避——配好之后打开就能用，不必逐台点「连接」；
+//   · 人点过「断开」的设备，本次运行期间后台不再去连，直到有人点「连接」。
+//   退避与「手动断开」的记账是两端共用的 RouteAutoConnectTracker（Hosting.Sdk）。
+//
+//   此前桌面版的「断开」只是停掉状态流、路由原样留在宿主上；也没有后台自动连接，
+//   开机时没上电的 PLC 上电之后，得有人去设备页点「连接」才会接上。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -51,8 +62,14 @@ namespace CommunicationKernel.UI.Wpf.Services
         private readonly Dictionary<string, CancellationTokenSource> _watchTasks
             = new Dictionary<string, CancellationTokenSource>();
 
-        /// <summary>用于保护 _watchTasks 字典的同步锁。</summary>
+        /// <summary>用于保护 _watchTasks 与 _manualConnecting 的同步锁。</summary>
         private readonly object _watchLock = new object();
+
+        /// <summary>
+        /// 人点了「连接」、注册还在路上的设备。后台对账见到它们就让过去，
+        /// 不对同一台同时发两次注册（后到的那次只会得到 RouteBusy）。
+        /// </summary>
+        private readonly HashSet<string> _manualConnecting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// 是否已释放。
@@ -87,6 +104,38 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// </summary>
         private readonly RouteReconcileGate _reconcileGate
             = new RouteReconcileGate(TimeSpan.FromSeconds(5));
+
+        /// <summary>
+        /// 自动连接节拍（秒）。与 Web 端健康节拍一致，两边设备上电后接上的快慢相同。
+        /// </summary>
+        private const int AutoConnectIntervalSeconds = 5;
+
+        /// <summary>RouteBusy：宿主上已经有这条路由了。</summary>
+        private const string RouteBusyCode = "RouteBusy";
+
+        /// <summary>
+        /// 自动连接的记账：哪些设备被人手动断开了、连不上的退避到什么时候。
+        /// </summary>
+        /// <remarks>与 Web 端 EngineSession 用的是同一个类，规则不会两边各走各的。</remarks>
+        private readonly RouteAutoConnectTracker _autoConnect = new RouteAutoConnectTracker();
+
+        /// <summary>自动连接循环的取消源；<see cref="Dispose"/> 时触发。</summary>
+        private readonly CancellationTokenSource _loopCts = new CancellationTokenSource();
+
+        /// <summary>自动连接循环是否已启动，0 = 否，1 = 是。防止起第二个循环。</summary>
+        private int _loopStarted;
+
+        /// <summary>
+        /// 对账闸门，0 = 空闲，1 = 进行中。
+        /// </summary>
+        /// <remarks>
+        /// 一拍对账里可能有几台设备在等 TCP 超时，耗时会超过节拍间隔；
+        /// 不拦的话下一拍会对同一批设备再发一轮注册，宿主侧全是 RouteBusy。
+        /// </remarks>
+        private int _reconciling;
+
+        /// <summary>自动连接循环上一次记下的异常消息；同样的异常不重复记，免得每 5 秒刷一条。</summary>
+        private string _lastLoopError;
 
         // ============================================================================
         // 事件
@@ -146,7 +195,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                 .ToList();
 
         /// <summary>把持久化记录还原成界面用的设备对象（状态一律从离线起步）。</summary>
-        private static DeviceInfo ToDeviceInfo(DeviceConfigStore.DeviceRecord record)
+        private DeviceInfo ToDeviceInfo(DeviceConfigStore.DeviceRecord record)
         {
             return new DeviceInfo
             {
@@ -171,7 +220,11 @@ namespace CommunicationKernel.UI.Wpf.Services
 
                 // 运行期状态不持久化：显示一个从未验证过的连接状态比不显示更糟
                 StatusType        = DeviceStatusType.Offline,
-                IsConnected       = false
+                IsConnected       = false,
+
+                // 手动断开也是运行期状态，但列表刷新时不能把它冲掉，
+                // 否则卡片上「已断开 · 不自动重连」一刷新就变回「未连接」
+                IsHeld            = _autoConnect.IsHeld(record.Id),
             };
         }
 
@@ -225,7 +278,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         ///   <item>
         ///     只在本地配置的设备：宿主重启丢了内存路由。此前的实现直接删掉，
         ///     导致宿主一重启界面上的设备全部消失、只能手工重录。
-        ///     现在保留并标 PresentOnHost=false，等下一次读写触发对账自动补注册。
+        ///     现在保留并标 PresentOnHost=false，由后台自动连接（<see cref="ReconcileAllAsync"/>）补注册。
         ///   </item>
         /// </list>
         /// <para>
@@ -270,6 +323,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                         // 订阅方对已存在的条目会保留其当前状态，不会被这里覆盖
                         StatusType    = DeviceStatusType.Offline,
                         IsConnected   = false,
+                        IsHeld        = _autoConnect.IsHeld(r.RouteId),
                     },
                 });
                 seen.Add(r.RouteId);
@@ -321,6 +375,10 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             // 先更新本地配置，即使后续 RPC 失败名称也不会丢
             SaveMeta(info.Id, info);
+
+            // 参数改了，之前的退避作废：一台已经退避到 60 秒的设备改好了 IP，
+            // 不该再干等将近一分钟才按新参数试。手动断开的保持不动——改参数不等于要连
+            _autoConnect.ResetBackoff(info.Id);
 
             // Hosting.App 的 RegisterRoute 拒绝重复 RouteId，因此改参数必须先注销再注册。
             Task.Run(async () =>
@@ -393,6 +451,13 @@ namespace CommunicationKernel.UI.Wpf.Services
                     info.MinIoIntervalMs
                 ).ConfigureAwait(false);
 
+            // RouteBusy = 宿主上已经有这条路由了。有了后台自动连接，这是正常竞态：
+            // 配置先落盘、再发注册，两步之间对账那一拍看见它，先一步注册上了。
+            // 必须按成功处理——RouteBusy 被归在「配置错误」里，走下面的失败分支
+            // 会把刚存下的配置当场删掉，设备凭空消失。
+            if (!success && string.Equals(code, RouteBusyCode, StringComparison.OrdinalIgnoreCase))
+                success = true;
+
             if (!success)
             {
                 // 注册会真的去建连接。PLC 没上电、Modbus RTU 的 TCP 转串口网关
@@ -418,6 +483,9 @@ namespace CommunicationKernel.UI.Wpf.Services
                             "{0}：目标暂时连不上（{1}）。配置已保存，设备以离线显示；可达后在卡片上点「连接」。",
                             actionLabel, string.IsNullOrWhiteSpace(msg) ? code : msg));
 
+                    // 记一次失败：后台自动连接从 10 秒后接着试，而不是紧跟着再撞一次
+                    _autoConnect.NoteFailure(routeId);
+
                     ShowOfflinePlaceholder(routeId);
                     return;
                 }
@@ -435,7 +503,15 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             // 成功后刷新列表，合并服务端路由与本地元数据
             _log?.Info("Device", string.Format("{0}成功: {1}", actionLabel, info.Name ?? routeId));
+            _autoConnect.NoteSuccess(routeId);
             Load();
+
+            // 注册成功就是连上了：挂上状态流，卡片当场亮起来。
+            // 此前这里不挂，新加的设备明明已经连着，卡片却一直写「未连接」，
+            // 要人再点一次「连接」才变绿——那一下点击什么也没做，只是补挂了状态流。
+            // 改参数（更新设备）时路由被注销又重建，旧的状态流也要换新
+            if (!_autoConnect.IsHeld(routeId))
+                StartWatch(routeId);
         }
 
         /// <summary>
@@ -467,9 +543,13 @@ namespace CommunicationKernel.UI.Wpf.Services
         private void RaiseFailure(string message) => OperationFailed?.Invoke(message);
 
         /// <summary>发布一台设备的连接状态变化。</summary>
-        private void RaiseStatus(string routeId, bool connected, DeviceStatusType status)
+        /// <param name="routeId">路由 ID。</param>
+        /// <param name="connected">是否已连接。</param>
+        /// <param name="status">卡片状态。</param>
+        /// <param name="held">是否被人手动断开；null = 不变（状态流推来的更新都不带它）。</param>
+        private void RaiseStatus(string routeId, bool connected, DeviceStatusType status, bool? held = null)
             => DeviceStatusChanged?.Invoke(new DeviceStatusUpdate {
-                RouteId = routeId, IsConnected = connected, Status = status,
+                RouteId = routeId, IsConnected = connected, Status = status, Held = held,
             });
 
         /// <summary>
@@ -502,10 +582,18 @@ namespace CommunicationKernel.UI.Wpf.Services
             if (record == null)
                 return Task.FromResult(false);
 
+            // 分支2：人在设备页点过「断开」。变量轮询、MES 下发都不许替人连回去——
+            // 断开往往是为了检修时让上位机松开串口，后台偷偷抢回去比不能断开更糟
+            if (_autoConnect.IsHeld(routeId))
+                return Task.FromResult(false);
+
             // 并发合并与重试节流都由闸门负责：一台设备上挂几十个变量时，
             // 宿主重启会让它们同时收到 RouteNotFound，逐个发起会打爆宿主。
             return _reconcileGate.RunAsync(routeId, () => ReconcileCoreAsync(routeId, record, ct));
         }
+
+        /// <inheritdoc />
+        public bool IsManuallyDisconnected(string routeId) => _autoConnect.IsHeld(routeId);
 
         /// <summary>实际执行一次重新注册。</summary>
         private async Task<bool> ReconcileCoreAsync(
@@ -513,35 +601,16 @@ namespace CommunicationKernel.UI.Wpf.Services
         {
             try
             {
-                // 空介质按 Tcp；站号优先用字符串，否则回落 StationNo
-                string transportKind = string.IsNullOrWhiteSpace(record.TransportKind)
-                    ? "Tcp"
-                    : record.TransportKind.Trim();
-
-                string station = !string.IsNullOrWhiteSpace(record.Station)
-                    ? record.Station.Trim()
-                    : (record.StationNo > 0 ? record.StationNo.ToString() : string.Empty);
-
                 // 用本地留存的连接参数重新 RegisterRoute。
                 //
                 // ct 必须传到底：注册会真的去建连接，串口打不开或 TCP 握手超时
                 // 时这一步能耗掉数秒。不传的话，应用退出或对账被取消时这里
                 // 仍在阻塞，关停要多等一条路由的建连超时——几十台设备就是几十倍。
-                //
-                // minIoIntervalMs 不传会落到 SDK 默认 100，理由同 RegisterAsync。
-                (bool success, string code, string msg, string _) =
-                    await _client.RegisterRouteAsync(
-                        routeId,
-                        record.Protocol ?? string.Empty,
-                        transportKind,
-                        record.Ip ?? string.Empty,
-                        record.Port,
-                        station,
-                        record.SerialPort ?? string.Empty,
-                        record.BaudRate,
-                        record.MinIoIntervalMs,
-                        ct
-                    ).ConfigureAwait(false);
+                (bool success, string code, string msg) = await RegisterRecordAsync(record, ct).ConfigureAwait(false);
+
+                // RouteBusy：后台自动连接赶在前面把它注册上了。路由已经在，就是想要的结果
+                if (!success && string.Equals(code, RouteBusyCode, StringComparison.OrdinalIgnoreCase))
+                    return true;
 
                 if (!success)
                 {
@@ -551,6 +620,11 @@ namespace CommunicationKernel.UI.Wpf.Services
                     return false;
                 }
 
+                // 注册途中人点了「断开」：那一下注销扑了空，替人撤掉
+                if (await WithdrawIfHeldAsync(routeId).ConfigureAwait(false))
+                    return false;
+
+                _autoConnect.NoteSuccess(routeId);
                 _log?.Info("Device", string.Format(
                     "路由 {0} 已自动重新注册（宿主侧此前不存在该路由）", routeId));
 
@@ -595,29 +669,9 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             try
             {
-                string transportKind = string.IsNullOrWhiteSpace(record.TransportKind)
-                    ? "Tcp"
-                    : record.TransportKind.Trim();
+                (bool success, string code, string msg) = await RegisterRecordAsync(record, ct).ConfigureAwait(false);
 
-                string station = !string.IsNullOrWhiteSpace(record.Station)
-                    ? record.Station.Trim()
-                    : (record.StationNo > 0 ? record.StationNo.ToString() : string.Empty);
-
-                (bool success, string code, string msg, string _) =
-                    await _client.RegisterRouteAsync(
-                        routeId,
-                        record.Protocol ?? string.Empty,
-                        transportKind,
-                        record.Ip ?? string.Empty,
-                        record.Port,
-                        station,
-                        record.SerialPort ?? string.Empty,
-                        record.BaudRate,
-                        record.MinIoIntervalMs,
-                        ct
-                    ).ConfigureAwait(false);
-
-                if (success || string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase))
+                if (success || string.Equals(code, RouteBusyCode, StringComparison.OrdinalIgnoreCase))
                     return (true, null);
 
                 _log?.Warn("Device", string.Format("连接 {0} 失败 [{1}] {2}", routeId, code, msg));
@@ -647,17 +701,25 @@ namespace CommunicationKernel.UI.Wpf.Services
             => string.Equals(errorCode, "RouteNotFound", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// 删除指定路由：
-        /// 1. 停止本地状态监听（取消 WatchRouteStatus 流）；
-        /// 2. 通过 gRPC RemoveRoute 通知 Hosting.App 注销路由并断开 PLC 连接；
-        ///    服务端返回 Unimplemented 时优雅降级，仅执行本地删除；
-        /// 3. 从本地 Devices 集合移除对应条目。
+        /// 删除设备：注销宿主侧路由，成功后清掉本地配置并通知订阅方。
         /// </summary>
         /// <param name="id">要移除的路由 ID。</param>
+        /// <remarks>
+        /// 顺序：保持 → 停状态流 → 注销 → 删配置 → 发事件。
+        /// 先保持住，是为了挡住后台自动连接：注销与删配置之间若赶上一拍对账，
+        /// 它看见「有配置、宿主上没有」，会把刚注销的设备又注册回去——
+        /// 删掉的设备在宿主上复活，还占着串口。
+        /// </remarks>
         public void Remove(string id)
         {
+            if (string.IsNullOrWhiteSpace(id)) return;
+
+            bool wasHeld = _autoConnect.IsHeld(id);
+            _autoConnect.Hold(id);
+
             // 1. 先停止该设备的状态流监听
-            Disconnect(id);
+            StopWatch(id);
+            RaiseStatus(id, connected: false, DeviceStatusType.Offline);
 
             Task.Run(async () =>
             {
@@ -670,6 +732,11 @@ namespace CommunicationKernel.UI.Wpf.Services
                     // 服务端未能注销：绝不本地删除。
                     // 否则界面上设备消失、服务端却仍持有该路由与 PLC 连接，
                     // 两侧状态从此分叉，且该 RouteId 再也无法重新注册。
+                    //
+                    // 设备还在，恢复删之前的样子：原本就手动断开的仍旧保持，
+                    // 否则撤掉保持，下一拍对账会把状态流重新挂上
+                    if (!wasHeld) _autoConnect.Unhold(id);
+
                     _log?.Error("Device",
                         string.Format("删除设备失败 route={0} code={1}: {2}", id, code, msg));
                     RaiseFailure(string.Format("删除设备失败：{0}",
@@ -688,11 +755,15 @@ namespace CommunicationKernel.UI.Wpf.Services
                         "删除设备 {0}：服务端没有这条路由（多半是当初没连上没注册成），按已注销处理", id));
 
                 // 3. 配置随设备一并清除：既避免同 RouteId 复用时残留旧名称，
-                //    也确保 EnsureRouteAsync 不会把操作员刚删掉的设备又注册回去。
+                //    也确保自动连接不会把操作员刚删掉的设备又注册回去。
                 //
                 //    必须排在发事件之前：订阅方收到 DeviceRemoved 后可能立刻
                 //    重新取快照，那时配置若还在，删掉的设备会当场复活
                 _config.Delete(id);
+
+                // 配置已经没了，保持与退避一并忘掉：将来同一个 ID 再建（导入旧配置时会发生）
+                // 不能被当成「人手动断开过」而永远不自动连
+                _autoConnect.Forget(id);
 
                 // 4. 通知订阅方移除界面条目
                 DeviceRemoved?.Invoke(id);
@@ -700,94 +771,471 @@ namespace CommunicationKernel.UI.Wpf.Services
         }
 
         /// <summary>
-        /// 启动对指定设备的状态监听。
-        /// 先将设备状态置为 Connecting，然后在后台任务中调用 WatchRouteStatus 流，
-        /// 收到每个状态事件后切回 UI 线程更新对应 DeviceInfo 的属性。
+        /// 连接一台设备：按本地配置向宿主注册路由，再挂上状态流。
         /// </summary>
         /// <param name="id">目标路由 ID。</param>
         /// <param name="ct">外部取消令牌，取消后停止监听。</param>
         /// <remarks>
-        /// 同步完成：本方法只负责挂起状态流并发一条「连接中」，不等待任何 I/O。
-        /// 去掉 Dispatcher 之后这里已无 await，保留 async 只会得到 CS1998。
+        /// 同步完成：本方法只发一条「连接中」并把工作交给后台，不等待任何 I/O。
         /// 真正的连接结果由 <see cref="DeviceStatusChanged"/> 异步推送。
         /// </remarks>
         public Task ConnectAsync(string id, CancellationToken ct)
         {
-            // 若该路由已有状态流，先取消旧的，避免两条流争相推送同一设备的状态
-            CancellationTokenSource oldCts = null;
-            lock (_watchLock)
-            {
-                if (_watchTasks.TryGetValue(id, out oldCts))
-                {
-                    oldCts.Cancel();
-                    _watchTasks.Remove(id);
-                }
-            }
-            oldCts?.Dispose();
+            if (string.IsNullOrWhiteSpace(id)) return Task.CompletedTask;
 
-            // 把外部取消与本连接生命周期绑在一起
-            CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            lock (_watchLock)
-            {
-                _watchTasks[id] = cts;
-            }
+            // 人亲手点了「连接」：撤掉「断开」留下的保持，也清掉退避。
+            // 这一次连不上的话，后台自动连接会接着按退避去试——人的意图是「要连它」
+            _autoConnect.Resume(id);
+
+            // 若该路由已有状态流，先换掉旧的，避免两条流争相推送同一设备的状态
+            CancellationTokenSource cts = ReplaceWatch(id, ct);
+            CancellationToken token = cts.Token;
+
+            // 这一次注册由人发起，对账这一拍别再对它发一次（见 ReconcileAllAsync）
+            lock (_watchLock) _manualConnecting.Add(id);
 
             // 卡片先显示「连接中」，真正结果由状态流推送
-            RaiseStatus(id, connected: false, DeviceStatusType.Connecting);
+            RaiseStatus(id, connected: false, DeviceStatusType.Connecting, held: false);
 
             // 后台：先确保宿主上有这条路由，再消费 WatchRouteStatus 流
             _ = Task.Run(async () =>
             {
-                // 与 Web 端「连接」同一语义：按本地配置向宿主注册路由。
-                //
-                // 此前这里只挂状态流、不注册——添加时 PLC 没上电、路由没注册成的设备，
-                // 事后点多少次「连接」都只会得到一个红点，永远连不上，
-                // 只能删掉重建。宿主重启后丢了路由的设备也一样。
-                (bool present, string reason) = await RegisterForConnectAsync(id, cts.Token).ConfigureAwait(false);
-                if (!present)
+                try
                 {
-                    RaiseStatus(id, connected: false, DeviceStatusType.Error);
+                    // 与 Web 端「连接」同一语义：按本地配置向宿主注册路由。
+                    //
+                    // 此前这里只挂状态流、不注册——添加时 PLC 没上电、路由没注册成的设备，
+                    // 事后点多少次「连接」都只会得到一个红点，永远连不上，
+                    // 只能删掉重建。宿主重启后丢了路由的设备也一样。
+                    (bool present, string reason) = await RegisterForConnectAsync(id, token).ConfigureAwait(false);
+                    lock (_watchLock) _manualConnecting.Remove(id);
 
-                    // 人亲手点的「连接」，失败必须说原因——那是一次明确的动作，不是后台对账
-                    if (!cts.IsCancellationRequested)
+                    if (!present)
+                    {
+                        // 被取消（人又点了断开，或对账已换上了新的状态流）：不是失败，
+                        // 这时再标红会盖掉新状态流推来的真实状态
+                        if (token.IsCancellationRequested) return;
+
+                        RaiseStatus(id, connected: false, DeviceStatusType.Error);
+
+                        // 人亲手点的「连接」，失败必须说原因——那是一次明确的动作，不是后台对账
                         RaiseFailure("连接失败：" + reason);
-                    return;
+
+                        // 后台从 10 秒后接着试，而不是紧跟着再撞一次
+                        _autoConnect.NoteFailure(id);
+                        return;
+                    }
+
+                    _autoConnect.NoteSuccess(id);
+                    await WatchAsync(id, token).ConfigureAwait(false);
                 }
-
-                await _client.WatchRouteStatusAsync(id, dto =>
+                catch (OperationCanceledException)
                 {
-                    // 在线绿灯；离线时无错误码视为正常断开，有错误码标红
-                    RaiseStatus(
-                        dto.RouteId,
-                        dto.Online,
-                        dto.Online
-                            ? DeviceStatusType.Success
-                            : string.IsNullOrEmpty(dto.ErrorCode)
-                                ? DeviceStatusType.Offline
-                                : DeviceStatusType.Error);
-
-                    return Task.CompletedTask;
-                },
-                // 流中断回调：立刻把设备置为错误态，避免界面残留虚假的"已连接"绿灯。
-                // 客户端会自动退避重连，恢复后状态流会推来真实状态。
-                onDisconnected: () =>
+                    // 人点了断开 / 程序退出：正常收尾
+                }
+                catch (ObjectDisposedException)
                 {
-                    RaiseStatus(id, connected: false, DeviceStatusType.Error);
-                    return Task.CompletedTask;
-                },
-                ct: cts.Token).ConfigureAwait(false);
-            }, cts.Token);
+                    // 退出途中通道已释放：正常收尾
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn("Device", string.Format("连接 {0} 的状态流异常结束: {1}", NameOf(id), ex.Message));
+                }
+                finally
+                {
+                    lock (_watchLock) _manualConnecting.Remove(id);
+                    DropWatch(id, cts);
+                }
+            });
 
             return Task.CompletedTask;
         }
 
         /// <summary>
-        /// 断开对指定设备的状态监听，将其状态置为离线。
+        /// 断开一台设备：从宿主<b>注销</b>路由（真的松开串口与 socket），本地配置保留。
+        /// 此后后台不再自动连它，直到有人点「连接」。
         /// </summary>
         /// <param name="id">目标路由 ID。</param>
+        /// <remarks>
+        /// 与 Web 端「断开」同一语义。此前桌面版只是停掉状态流、把卡片标成离线，
+        /// 路由原样留在宿主上——PLC 连接还开着、串口还占着，别的调试软件照样打不开它。
+        /// </remarks>
         public void Disconnect(string id)
         {
-            // 取出并移除该路由的状态流取消源
+            if (string.IsNullOrWhiteSpace(id)) return;
+
+            // 先记「人手动断开了」，再注销——顺序不能反。
+            // 后台自动连接每 5 秒一拍，会把「有配置、宿主上没有」的设备注册回去；
+            // 先注销后记的话，两步之间赶上一拍，它就又被连回去了。
+            _autoConnect.Hold(id);
+
+            StopWatch(id);
+            RaiseStatus(id, connected: false, DeviceStatusType.Offline, held: true);
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    (bool ok, string code, string msg) =
+                        await _client.RemoveRouteAsync(id).ConfigureAwait(false);
+
+                    // RouteNotFound = 宿主上本来就没有它（没连上过，或正连到一半）。
+                    // 断开要的就是「不在宿主上、也别自己连回去」，保持已经记下，目的达成
+                    if (ok || IsRouteAbsent(code))
+                    {
+                        _log?.Info("Device", "已断开 " + NameOf(id) + "（不再自动重连，点「连接」恢复）");
+                        return;
+                    }
+
+                    _log?.Warn("Device", string.Format("断开 {0} 失败 code={1}: {2}", id, code, msg));
+                    RaiseFailure("断开失败：" + (string.IsNullOrWhiteSpace(msg) ? code : msg));
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn("Device", string.Format("断开 {0} 异常: {1}", id, ex.Message));
+                    RaiseFailure("断开失败：" + ex.Message);
+                }
+
+                // 没断成，路由还在宿主上、连接还开着：把状态流挂回去，卡片如实显示，
+                // 不能停在一个「已断开」的假象上。保持不撤——人的意图仍是断开
+                StartWatch(id);
+            });
+        }
+
+        // ============================================================================
+        // 后台自动连接
+        // ============================================================================
+
+        /// <summary>
+        /// 启动后台自动连接：每 5 秒对账一次。重复调用无副作用。
+        /// </summary>
+        /// <param name="hostOnline">宿主当前是否在线，取自 HostingSessionService。离线的节拍直接跳过。</param>
+        /// <remarks>
+        /// 宿主离线时不对账：那时 QueryRoutes 按 SDK 的约定返回<b>空清单</b>，
+        /// 看上去就像「宿主上一条路由都没有」，对账会对全部设备发起注册，
+        /// 每一条都失败、每一条都记一次退避，宿主回来之后还得等退避走完才接上。
+        /// Web 端只在健康探测成功的节拍里对账，是同一个道理。
+        /// </remarks>
+        public void StartAutoConnect(Func<bool> hostOnline)
+        {
+            if (hostOnline == null) throw new ArgumentNullException(nameof(hostOnline));
+            if (_disposed || Interlocked.Exchange(ref _loopStarted, 1) != 0) return;
+
+            CancellationToken ct = _loopCts.Token;
+            _ = Task.Run(() => AutoConnectLoopAsync(hostOnline, ct), ct);
+        }
+
+        /// <summary>自动连接循环，直到令牌取消。</summary>
+        /// <remarks>
+        /// 任何异常都不退出循环：循环一旦停摆，之后上电的设备再也不会自己接上，
+        /// 而界面上没有任何迹象。同样的异常只记一次，免得每 5 秒刷一条。
+        /// </remarks>
+        private async Task AutoConnectLoopAsync(Func<bool> hostOnline, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    if (hostOnline())
+                    {
+                        await ReconcileAllAsync(ct).ConfigureAwait(false);
+                        _lastLoopError = null;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 退出途中通道已释放
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (!string.Equals(ex.Message, _lastLoopError, StringComparison.Ordinal))
+                    {
+                        _lastLoopError = ex.Message;
+                        _log?.Warn("Device", "自动连接对账出错（稍后重试）: " + ex.Message);
+                    }
+                }
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(AutoConnectIntervalSeconds), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 对账一次：本地配置里、宿主上没有的设备注册回去；宿主上有、但没人盯状态的挂上状态流。
+        /// </summary>
+        /// <param name="ct">取消令牌。</param>
+        /// <remarks>
+        /// <para>
+        /// 与 Web 端 EngineSession.ReconcileAsync 同一套规则：已经在线的跳过并清退避，
+        /// 人手动断开的不碰，连不上的按退避来，真正发起注册的只有「到点该重试的那几台」。
+        /// </para>
+        /// <para>
+        /// 注册是逐台串行的：几十台同时去建连接，宿主侧会有一波并发 I/O；
+        /// 这里不赶时间，串行更稳，日志里的先后也看得懂。
+        /// </para>
+        /// </remarks>
+        internal async Task ReconcileAllAsync(CancellationToken ct)
+        {
+            // 上一拍还没跑完（有设备在等 TCP 超时）：这一拍让过去
+            if (Interlocked.CompareExchange(ref _reconciling, 1, 0) != 0) return;
+            try
+            {
+                IReadOnlyList<RouteDto> live = await _client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
+                var present = new HashSet<string>(live.Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase);
+
+                IReadOnlyList<DeviceConfigStore.DeviceRecord> records = _config.GetAll();
+
+                // 配置里已经没有的设备，保持与退避一并忘掉（删设备、导入替换都走这里兜底）
+                _autoConnect.Prune(records.Select(r => r.Id).Where(id => !string.IsNullOrWhiteSpace(id)));
+
+                bool touched = false;
+
+                foreach (DeviceConfigStore.DeviceRecord record in records)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    string id = record.Id;
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+
+                    // 人手动断开的：不注册，也不挂状态流
+                    if (_autoConnect.IsHeld(id)) continue;
+
+                    if (present.Contains(id))
+                    {
+                        _autoConnect.NoteSuccess(id);
+
+                        // 路由在，但没人盯它的状态：程序刚起而宿主是别的进程带起来的、
+                        // 变量轮询 / MES 下发替它注册的、或上一条状态流已经结束。
+                        // 不挂的话它明明连着，卡片却一直写「未连接」
+                        if (!IsWatching(id)) StartWatch(id);
+                        continue;
+                    }
+
+                    // 人刚点了「连接」、注册还在路上：让它自己完成，这一拍别再发一次
+                    lock (_watchLock)
+                    {
+                        if (_manualConnecting.Contains(id)) continue;
+                    }
+
+                    // 还在退避窗口里的，这一拍不碰
+                    if (!_autoConnect.IsDue(id)) continue;
+
+                    touched = true;
+                    (bool ok, string code, string msg) = await RegisterRecordAsync(record, ct).ConfigureAwait(false);
+
+                    // RouteBusy = 拉清单之后别处刚把它注册上了。路由已经在，不是失败
+                    bool busy = string.Equals(code, RouteBusyCode, StringComparison.OrdinalIgnoreCase);
+
+                    if (ok && await WithdrawIfHeldAsync(id).ConfigureAwait(false))
+                        continue;
+
+                    if (ok || busy)
+                    {
+                        int tries = _autoConnect.NoteSuccess(id);
+                        if (ok)
+                        {
+                            _log?.Info("Device", string.Format("已自动连接 {0}{1}", NameOf(id),
+                                tries > 0 ? "（自动重试第 " + (tries + 1) + " 次）" : string.Empty));
+                        }
+
+                        // 宿主上的路由是新建的，旧的状态流（若有）跟着换新
+                        StartWatch(id);
+                    }
+                    else
+                    {
+                        // 连不上：卡片保持原样（「未连接」），不弹框——这是后台在试，不是人点的。
+                        // 日志只记第一次与之后每 10 次，三台关机的设备不该一夜刷出几千条
+                        int failures = _autoConnect.NoteFailure(id);
+                        if (RouteAutoConnectTracker.ShouldLog(failures))
+                        {
+                            _log?.Warn("Device", string.Format(
+                                "{0} 自动连接失败（第 {1} 次，稍后自动重试）[{2}] {3}",
+                                NameOf(id), failures, code, msg));
+                        }
+                    }
+                }
+
+                // 刚注册上的设备要从「仅本地配置」变成「宿主上有」，刷新一次列表
+                if (touched) Load();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _reconciling, 0);
+            }
+        }
+
+        /// <summary>
+        /// 注册刚成功，但人在注册途中点了「断开」：替人把它撤掉。
+        /// </summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <returns>撤掉了（调用方应按「没连」处理）则 true。</returns>
+        /// <remarks>
+        /// 人点断开时路由还没建好，那一下注销回的是 RouteNotFound，扑了空；
+        /// 等这边注册完成，它又在宿主上了。不撤的话，断开就只断了一半。
+        /// </remarks>
+        private async Task<bool> WithdrawIfHeldAsync(string routeId)
+        {
+            if (!_autoConnect.IsHeld(routeId)) return false;
+
+            await _client.RemoveRouteAsync(routeId).ConfigureAwait(false);
+            _log?.Info("Device", NameOf(routeId) + " 在自动连接途中被手动断开，已撤回");
+            return true;
+        }
+
+        /// <summary>按本地留存的配置注册一条路由。</summary>
+        /// <param name="record">设备配置。</param>
+        /// <param name="ct">取消令牌，必须传到底：注册会真的去建连接，超时能耗掉数秒。</param>
+        /// <returns>(是否成功, 错误码, 错误描述)。</returns>
+        /// <remarks>
+        /// minIoIntervalMs 必须显式传：省略会落到 SDK 签名上的默认值 100，
+        /// TCP 路由也会被塞进 100ms 帧间静默，把链路限死在 10 次 I/O／秒。
+        /// </remarks>
+        private async Task<(bool Ok, string Code, string Message)> RegisterRecordAsync(
+            DeviceConfigStore.DeviceRecord record, CancellationToken ct)
+        {
+            // 空介质按 Tcp；站号优先用字符串，否则回落 StationNo
+            string transportKind = string.IsNullOrWhiteSpace(record.TransportKind)
+                ? "Tcp"
+                : record.TransportKind.Trim();
+
+            string station = !string.IsNullOrWhiteSpace(record.Station)
+                ? record.Station.Trim()
+                : (record.StationNo > 0 ? record.StationNo.ToString() : string.Empty);
+
+            (bool success, string code, string msg, string _) =
+                await _client.RegisterRouteAsync(
+                    record.Id,
+                    record.Protocol ?? string.Empty,
+                    transportKind,
+                    record.Ip ?? string.Empty,
+                    record.Port,
+                    station,
+                    record.SerialPort ?? string.Empty,
+                    record.BaudRate,
+                    record.MinIoIntervalMs,
+                    ct
+                ).ConfigureAwait(false);
+
+            return (success, code, msg);
+        }
+
+        // ============================================================================
+        // 状态流
+        // ============================================================================
+
+        /// <summary>
+        /// 消费一台设备的 WatchRouteStatus 流，直到令牌取消。
+        /// </summary>
+        /// <param name="id">路由 ID。</param>
+        /// <param name="ct">取消令牌。</param>
+        private Task WatchAsync(string id, CancellationToken ct)
+            => _client.WatchRouteStatusAsync(id, dto =>
+            {
+                // 在线绿灯；离线时无错误码视为正常断开，有错误码标红
+                RaiseStatus(
+                    dto.RouteId,
+                    dto.Online,
+                    dto.Online
+                        ? DeviceStatusType.Success
+                        : string.IsNullOrEmpty(dto.ErrorCode)
+                            ? DeviceStatusType.Offline
+                            : DeviceStatusType.Error);
+
+                return Task.CompletedTask;
+            },
+            // 流中断回调：立刻把设备置为错误态，避免界面残留虚假的"已连接"绿灯。
+            // 客户端会自动退避重连，恢复后状态流会推来真实状态。
+            onDisconnected: () =>
+            {
+                RaiseStatus(id, connected: false, DeviceStatusType.Error);
+                return Task.CompletedTask;
+            },
+            ct: ct);
+
+        /// <summary>
+        /// 为一台<b>已在宿主上</b>的设备挂上状态流（旧的若有则换掉）。不注册、不改保持。
+        /// </summary>
+        /// <param name="id">路由 ID。</param>
+        private void StartWatch(string id)
+        {
+            if (_disposed) return;
+
+            CancellationTokenSource cts = ReplaceWatch(id, CancellationToken.None);
+            CancellationToken token = cts.Token;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await WatchAsync(id, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 被换掉、被断开或程序退出：正常收尾
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 退出途中通道已释放：正常收尾
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn("Device", string.Format("{0} 的状态流异常结束: {1}", NameOf(id), ex.Message));
+                }
+                finally
+                {
+                    // 流结束了就从表里摘掉，下一拍对账看见「在宿主上、没人盯」会重新挂
+                    DropWatch(id, cts);
+                }
+            });
+        }
+
+        /// <summary>这台设备眼下有没有状态流在跑。</summary>
+        /// <param name="id">路由 ID。</param>
+        private bool IsWatching(string id)
+        {
+            lock (_watchLock) return _watchTasks.ContainsKey(id);
+        }
+
+        /// <summary>
+        /// 换上一个新的状态流取消源；旧的（若有）取消并释放。
+        /// </summary>
+        /// <param name="id">路由 ID。</param>
+        /// <param name="ct">外部取消令牌，与新取消源绑在一起。</param>
+        /// <returns>新的取消源，已登记在 <see cref="_watchTasks"/> 里。</returns>
+        private CancellationTokenSource ReplaceWatch(string id, CancellationToken ct)
+        {
+            CancellationTokenSource fresh = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            CancellationTokenSource old;
+            lock (_watchLock)
+            {
+                _watchTasks.TryGetValue(id, out old);
+                _watchTasks[id] = fresh;
+            }
+
+            // 在锁外取消：Cancel 会同步跑延续，那些延续可能回头访问 _watchTasks
+            CancelQuietly(old);
+            return fresh;
+        }
+
+        /// <summary>停掉一台设备的状态流（若有）。</summary>
+        /// <param name="id">路由 ID。</param>
+        private void StopWatch(string id)
+        {
             CancellationTokenSource cts = null;
             lock (_watchLock)
             {
@@ -795,28 +1243,70 @@ namespace CommunicationKernel.UI.Wpf.Services
                     _watchTasks.Remove(id);
             }
 
-            if (cts != null)
-            {
-                // 取消 WatchRouteStatus 并释放令牌
-                cts.Cancel();
-                cts.Dispose();
-            }
-
-            // 发布离线状态；落到卡片上由订阅方在 UI 线程完成
-            RaiseStatus(id, connected: false, DeviceStatusType.Offline);
+            CancelQuietly(cts);
         }
 
         /// <summary>
-        /// 取消所有仍在运行的状态流，释放对应的取消令牌源。
+        /// 状态流自己结束了：若表里登记的还是它，摘掉并释放。
+        /// </summary>
+        /// <param name="id">路由 ID。</param>
+        /// <param name="cts">这条流的取消源。</param>
+        /// <remarks>
+        /// 只摘「还是它」的那一条：流在被换掉之后才走到这里时，表里已经是新的那条，
+        /// 摘错了会让新流失去登记，下一拍对账再挂一条，同一台设备两条流。
+        /// 被换掉的旧取消源由换它的人释放，这里不重复释放。
+        /// </remarks>
+        private void DropWatch(string id, CancellationTokenSource cts)
+        {
+            bool mine;
+            lock (_watchLock)
+            {
+                mine = _watchTasks.TryGetValue(id, out CancellationTokenSource current)
+                       && ReferenceEquals(current, cts);
+                if (mine) _watchTasks.Remove(id);
+            }
+
+            if (mine) cts.Dispose();
+        }
+
+        /// <summary>取消并释放一个取消源；已释放的忽略。</summary>
+        /// <param name="cts">取消源，可为 null。</param>
+        private static void CancelQuietly(CancellationTokenSource cts)
+        {
+            if (cts == null) return;
+            try
+            {
+                cts.Cancel();
+                cts.Dispose();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 已释放过：它的流早就结束了
+            }
+        }
+
+        /// <summary>日志里用的设备名：有名字写名字，没有写路由 ID。</summary>
+        /// <param name="id">路由 ID。</param>
+        private string NameOf(string id)
+        {
+            string name = _config.Get(id)?.Name;
+            return string.IsNullOrWhiteSpace(name) ? id : name + "（" + id + "）";
+        }
+
+        /// <summary>
+        /// 停掉自动连接循环，取消所有仍在运行的状态流，释放对应的取消令牌源。
         /// </summary>
         /// <remarks>
-        /// 每调一次 <see cref="ConnectAsync"/> 就会挂起一条 WatchRouteStatus 长流，
-        /// 只有 <see cref="Disconnect"/> 会把它撤下来。用户直接关窗口时没人调 Disconnect，
+        /// 每台连着的设备都挂着一条 WatchRouteStatus 长流（人点的连接、后台自动连接都会挂），
+        /// 只有「断开」会把它撤下来。用户直接关窗口时没人点断开，
         /// 于是有几台设备就剩几条流卡在 gRPC 读取上：
         ///   · 进程要等这些后台任务连同 HTTP/2 连接一起超时，关闭明显拖慢；
         ///   · 流中断回调还会在关闭途中继续 RaiseStatus，订阅方此时可能已经拆了。
         /// 所以这里统一收口。不 Cancel 而只 Dispose 是不够的——Dispose 不会叫醒
         /// 正卡在 await 上的读取。
+        /// <para>
+        /// 自动连接循环要<b>先</b>停：它若在收口之后又跑一拍，会给刚清空的表挂上新的状态流。
+        /// </para>
         /// </remarks>
         public void Dispose()
         {
@@ -824,6 +1314,8 @@ namespace CommunicationKernel.UI.Wpf.Services
                 return;
 
             _disposed = true;
+
+            CancelQuietly(_loopCts);
 
             // 先把字典整个取走再逐个取消：Cancel 会同步跑延续，而那些延续可能回头
             // 访问 _watchTasks，在锁里调用就会自锁
@@ -834,18 +1326,9 @@ namespace CommunicationKernel.UI.Wpf.Services
                 _watchTasks.Clear();
             }
 
+            // 已被「断开」释放过的，CancelQuietly 会忽略
             foreach (CancellationTokenSource cts in pending)
-            {
-                try
-                {
-                    cts.Cancel();
-                    cts.Dispose();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // 已被 Disconnect 释放过，忽略即可
-                }
-            }
+                CancelQuietly(cts);
         }
     }
 }

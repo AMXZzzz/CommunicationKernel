@@ -148,6 +148,20 @@
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.GetHashCode() -> System.Int32
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker..ctor(System.Func<System.DateTime> clock)
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.BackoffFor(System.Int32 failures) -> System.TimeSpan
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Forget(System.String routeId) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Hold(System.String routeId) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.IsDue(System.String routeId) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.IsHeld(System.String routeId) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.NoteFailure(System.String routeId) -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.NoteSuccess(System.String routeId) -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Prune(System.Collections.Generic.IEnumerable<System.String> keep) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ResetBackoff(System.String routeId) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Resume(System.String routeId) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ResumeAll() -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ShouldLog(System.Int32 failures) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Unhold(System.String routeId) -> System.Void
     CommunicationKernel.Hosting.Sdk.RouteDto..ctor(System.String RouteId, System.String ProtocolId, System.String TransportKind, System.String Address, System.Int32 Port, System.String Station, System.String SerialPort, System.Int32 BaudRate)
     CommunicationKernel.Hosting.Sdk.RouteDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteDto
     CommunicationKernel.Hosting.Sdk.RouteDto.Address { get; set; } -> System.String
@@ -220,6 +234,7 @@ class sealed CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
 class sealed CommunicationKernel.Hosting.Sdk.ReadResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto
+class sealed CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker
 class sealed CommunicationKernel.Hosting.Sdk.RouteDto
 class sealed CommunicationKernel.Hosting.Sdk.RouteReconcileGate
 class sealed CommunicationKernel.Hosting.Sdk.RouteStatusDto

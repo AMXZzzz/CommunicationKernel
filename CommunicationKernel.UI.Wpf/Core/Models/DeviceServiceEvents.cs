@@ -41,7 +41,7 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
         /// </summary>
         /// <remarks>
         /// 为 false 表示「本地有配置、宿主没有」——通常是宿主重启丢了内存路由。
-        /// 这种设备必须保留在界面上并标为离线，等下一次读写触发对账自动补注册；
+        /// 这种设备必须保留在界面上并标为离线，由后台自动连接（每 5 秒对账一次）补注册；
         /// 此前的实现是直接删掉，导致宿主一重启界面上的设备全部消失，只能手工重录。
         /// <para>
         /// 订阅方据此决定要不要覆盖已有条目的连接状态：宿主侧有这条路由时，
@@ -66,5 +66,14 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
 
         /// <summary>供卡片显示的状态类型。</summary>
         public DeviceStatusType Status { get; set; }
+
+        /// <summary>
+        /// 是否被人手动断开；null = 这条更新不涉及它，保持原值。
+        /// </summary>
+        /// <remarks>
+        /// 可空而不是 bool：状态流推来的每一条更新都只关心通不通，
+        /// 若默认 false，一条「在线」就会把手动断开的标记悄悄抹掉。
+        /// </remarks>
+        public bool? Held { get; set; }
     }
 }

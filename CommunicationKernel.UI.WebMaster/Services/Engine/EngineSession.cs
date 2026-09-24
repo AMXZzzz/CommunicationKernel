@@ -52,7 +52,7 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     private int _reconcileGate;
 
     /// <summary>
-    /// 连不上的路由各自的重试节奏，按 RouteId 索引。
+    /// 自动连接的记账：哪些设备被人手动断开了、连不上的退避到什么时候。
     /// </summary>
     /// <remarks>
     /// 对账此前<b>只在宿主离线→在线的跃迁时跑一次</b>。本进程自带宿主，
@@ -60,22 +60,17 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// 注册失败之后就再也没有人管它，只能等操作员自己去设备页点「连接」。
     /// 而客户要的是配好之后打开就能用。
     /// <para>
-    /// 现在每个健康节拍都会来对账一次，靠这张表退避：连不上的设备一次比一次
+    /// 现在每个健康节拍都会来对账一次，靠它退避：连不上的设备一次比一次
     /// 等得久（10 → 20 → 40 → 60 秒封顶）。没有退避的话，一台拔了网线的设备
     /// 会让每个节拍都卡在 TCP 连接超时上，健康循环跟着一起停摆。
     /// </para>
+    /// <para>
+    /// 「手动断开」也记在这里。对账常驻之后，点「断开」注销掉的路由
+    /// 下一个节拍（5 秒内）就会被当成「宿主上丢了」注册回去——断开形同虚设。
+    /// 规则与桌面版共用同一个类，两边不会各走各的。
+    /// </para>
     /// </remarks>
-    private readonly Dictionary<string, RouteRetry> _retry = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>一条连不上的路由的重试状态。</summary>
-    private sealed class RouteRetry
-    {
-        /// <summary>连续失败次数，决定退避多久，也决定这一次要不要写日志。</summary>
-        public int Failures;
-
-        /// <summary>下一次可以再试的时刻。</summary>
-        public DateTime NextAt;
-    }
+    private readonly RouteAutoConnectTracker _autoConnect = new();
 
     /// <summary>0 = 存活，1 = 已释放。见 <see cref="DisposeAsync"/> 中关于重复释放的说明。</summary>
     private int _disposed;
@@ -117,6 +112,15 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
 
     /// <summary>最近一次连接失败的原因，显示在底部状态栏；连上后清空。</summary>
     public string LastError { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// 自动连接的记账。「连接 / 断开 / 删除 / 改参数」都要在这里留一笔，
+    /// 对账据此决定哪些设备该由后台去连。
+    /// </summary>
+    public RouteAutoConnectTracker AutoConnect => _autoConnect;
+
+    /// <summary>这台设备是不是被人手动断开了（后台不会去连它）。</summary>
+    public bool IsRouteHeld (string routeId) => _autoConnect.IsHeld(routeId);
 
     /// <summary>最近一次从宿主拉到的路由清单。Host 离线时保留快照，卡片仍能画出来。</summary>
     public IReadOnlyList<RouteDto> Routes {
@@ -236,7 +240,8 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         LastError = ok ? string.Empty : "本进程宿主无响应";
 
         // 每个节拍都对账。看着像"注册风暴"，其实不是：已经在线的设备会被直接跳过，
-        // 连不上的按 _retry 退避，真正发起注册的只有"到点该重试的那几台"。
+        // 连不上的按 _autoConnect 退避，被人手动断开的不碰，
+        // 真正发起注册的只有"到点该重试的那几台"。
         //
         // 从"只在跃迁时对账"改成常驻，是因为本进程自带宿主——那一次跃迁
         // 一辈子只发生在开机，之后哪怕 PLC 上了电、网线插回去了，也没有人再去连它。
@@ -355,8 +360,8 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// </summary>
     /// <remarks>
     /// 这是"配好之后打开就能用"的实现处：设备只要在本地配置里，就由它一直去连，
-    /// 不需要人到设备页点「连接」。连不上的按 <see cref="_retry"/> 退避，
-    /// 上电之后自己会接上。
+    /// 不需要人到设备页点「连接」。连不上的按 <see cref="_autoConnect"/> 退避，
+    /// 上电之后自己会接上。人手动断开的除外，要等人再点「连接」。
     /// </remarks>
     private async Task ReconcileAsync (CancellationToken ct) {
         if (Interlocked.CompareExchange(ref _reconcileGate, 1, 0) != 0)
@@ -364,19 +369,25 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         try {
             IReadOnlyList<RouteDto> live = await Client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
             HashSet<string> present = new(live.Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase);
-            DateTime now = DateTime.UtcNow;
             bool touched = false;
 
-            foreach (WebDeviceRecord rec in _devices.GetAll()) {
+            IReadOnlyList<WebDeviceRecord> records = _devices.GetAll();
+
+            // 配置里已经没有的设备，它的保持与退避一并忘掉。见 Prune 的说明：
+            // 删除流程只保持不忘，由这里兜底
+            _autoConnect.Prune(records.Select(r => r.RouteId));
+
+            foreach (WebDeviceRecord rec in records) {
                 if (string.IsNullOrWhiteSpace(rec.RouteId)) continue;
 
                 // 已经在线：清掉退避记录，下次掉线时从最短间隔重新开始
                 if (present.Contains(rec.RouteId)) {
-                    lock (_routesGate) _retry.Remove(rec.RouteId);
+                    _autoConnect.NoteSuccess(rec.RouteId);
                     continue;
                 }
 
-                if (!DueForRetry(rec.RouteId, now)) continue;
+                // 被人手动断开的、还在退避窗口里的，这一拍都不碰
+                if (!_autoConnect.IsDue(rec.RouteId)) continue;
 
                 touched = true;
                 var (ok, code, msg, _) = await Client.RegisterRouteAsync(
@@ -391,17 +402,29 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
                     rec.MinIoIntervalMs,
                     ct).ConfigureAwait(false);
 
-                if (ok) {
-                    int tries;
-                    lock (_routesGate) {
-                        tries = _retry.TryGetValue(rec.RouteId, out RouteRetry? r) ? r.Failures : 0;
-                        _retry.Remove(rec.RouteId);
+                // RouteBusy = 这一拍拉清单之后，别处（人点了「连接」）刚把它注册上。
+                // 路由已经在了，正是想要的结果，不是失败
+                bool busy = string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase);
+
+                if (ok && _autoConnect.IsHeld(rec.RouteId)) {
+                    // 注册还在路上时人点了「断开」：那一下注销扑了空（路由还没建好），
+                    // 等这里注册完成它又在宿主上了。替人把它撤掉，断开才算数
+                    await Client.RemoveRouteAsync(rec.RouteId, ct).ConfigureAwait(false);
+                    _log.Info("Reconcile", rec.RouteId + " 在自动连接途中被手动断开，已撤回");
+                } else if (ok || busy) {
+                    int tries = _autoConnect.NoteSuccess(rec.RouteId);
+                    if (ok) {
+                        _log.Info(
+                            "Reconcile",
+                            "已连接 " + rec.RouteId + (tries > 0 ? "（自动重试第 " + (tries + 1) + " 次）" : string.Empty));
                     }
-                    _log.Info(
-                        "Reconcile",
-                        "已连接 " + rec.RouteId + (tries > 0 ? "（自动重试第 " + (tries + 1) + " 次）" : string.Empty));
                 } else {
-                    NoteFailure(rec.RouteId, now, code, msg);
+                    int failures = _autoConnect.NoteFailure(rec.RouteId);
+                    if (RouteAutoConnectTracker.ShouldLog(failures)) {
+                        _log.Warn(
+                            "Reconcile",
+                            rec.RouteId + " 连接失败（第 " + failures + " 次，稍后自动重试）: [" + code + "] " + msg);
+                    }
                 }
             }
 
@@ -426,48 +449,6 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         } finally {
             Interlocked.Exchange(ref _reconcileGate, 0);
             RaiseChanged();
-        }
-    }
-
-    /// <summary>这条连不上的路由，现在到点该再试一次了吗。</summary>
-    private bool DueForRetry (string routeId, DateTime now) {
-        lock (_routesGate) {
-            // 没有记录 = 头一回见它不在线，立刻试
-            if (!_retry.TryGetValue(routeId, out RouteRetry? r)) return true;
-            return now >= r.NextAt;
-        }
-    }
-
-    /// <summary>
-    /// 记一次连接失败，并把下次重试往后推。
-    /// </summary>
-    /// <remarks>
-    /// 退避 10 → 20 → 40 → 60 秒封顶。封顶是必要的：现场设备可能整天关着，
-    /// 指数涨上去会变成几小时才试一次，人把它上电之后要等很久才自己接上，
-    /// 那就又回到"得去点连接"了。
-    /// <para>
-    /// 日志只记第一次，以及之后每 10 次一条。每次都记的话，三台关机的设备
-    /// 一夜之间能刷出几千条一模一样的告警，把真正的故障淹掉。
-    /// </para>
-    /// </remarks>
-    private void NoteFailure (string routeId, DateTime now, string code, string message) {
-        int failures;
-        lock (_routesGate) {
-            if (!_retry.TryGetValue(routeId, out RouteRetry? r)) {
-                r = new RouteRetry();
-                _retry[routeId] = r;
-            }
-            r.Failures++;
-            failures = r.Failures;
-
-            int seconds = failures switch { 1 => 10, 2 => 20, 3 => 40, _ => 60 };
-            r.NextAt = now.AddSeconds(seconds);
-        }
-
-        if (failures == 1 || failures % 10 == 0) {
-            _log.Warn(
-                "Reconcile",
-                routeId + " 连接失败（第 " + failures + " 次，稍后自动重试）: [" + code + "] " + message);
         }
     }
 

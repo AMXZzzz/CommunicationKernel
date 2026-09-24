@@ -154,6 +154,10 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
 
                 dev.IsConnected = update.IsConnected;
                 dev.StatusType  = update.Status;
+
+                // 只有「连接 / 断开」这类动作才带它；状态流推来的更新不碰
+                if (update.Held.HasValue)
+                    dev.IsHeld = update.Held.Value;
             });
         }
 
@@ -195,6 +199,9 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
             existing.MinIoIntervalMs   = incoming.MinIoIntervalMs;
             existing.ByteOrder         = incoming.ByteOrder;
             existing.ExtraSettingsJson = incoming.ExtraSettingsJson;
+
+            // 手动断开的标记由服务按当前记账给出，刷新列表时跟着走
+            existing.IsHeld            = incoming.IsHeld;
 
             // 连接状态只在「宿主侧已经没有这条路由」时才由列表刷新改写。
             //

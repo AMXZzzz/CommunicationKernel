@@ -354,11 +354,17 @@ public sealed class DevicePageViewModel : ViewModelBase {
         }
     }
 
-    /// <summary>断开所有已连接 / 连接中的设备。</summary>
+    /// <summary>
+    /// 断开全部设备，并让后台不再自动去连它们。
+    /// </summary>
+    /// <remarks>
+    /// 连着的、没连着的<b>一律</b>断开：一键断开是为了检修、换线时让上位机松开全部串口与 socket。
+    /// 只断连着的那几台的话，眼下没连上、正在后台重试的设备一上电就会被自动连接抢回去。
+    /// 与 Web 端「一键断开」同一规则。没连着的设备断开时宿主回 RouteNotFound，按已断开处理，不报错。
+    /// </remarks>
     private void DisconnectAll() {
         foreach (DeviceInfo d in _list.Devices.ToList()) {
             if (d == null || string.IsNullOrEmpty(d.Id)) continue;
-            if (!d.IsConnected && d.StatusType != DeviceStatusType.Connecting) continue;
             _devices.Disconnect(d.Id);
         }
     }

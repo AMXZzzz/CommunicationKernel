@@ -84,6 +84,7 @@ public interface IWebDeviceService
 
     /// <summary>
     /// 断开一台设备（从宿主注销路由），本地配置保留。
+    /// 此后后台对账不再自动连它，直到有人点「连接」或「一键连接」。
     /// </summary>
     Task<DeviceOperationResult> DisconnectAsync(string routeId, CancellationToken ct = default);
 
@@ -153,6 +154,10 @@ public sealed class WebDeviceService : IWebDeviceService
                 "ConfigNotFound", "本地找不到 " + routeId + " 的配置");
         }
 
+        // 人亲手点了「连接」：撤掉之前「断开」留下的保持，也清掉退避。
+        // 这一次连不上的话，后台对账会接着按退避去试——人的意图是「要连它」
+        _session.AutoConnect.Resume(rec.RouteId);
+
         RegisterRouteResultDto result = await _session.Client.RegisterRouteAsync(
             rec.RouteId, rec.ProtocolId, rec.TransportKind,
             rec.Address, rec.Port, rec.Station,
@@ -164,6 +169,11 @@ public sealed class WebDeviceService : IWebDeviceService
             return DeviceOperationResult.Succeeded();
         }
 
+        // RouteBusy = 宿主上已经有这条路由了：多半是后台对账赶在前面把它连上了。
+        // 「已经连着」正是点「连接」想要的结果，报失败只会让人去查一个不存在的问题
+        if (string.Equals(result.ErrorCode, "RouteBusy", StringComparison.OrdinalIgnoreCase))
+            return DeviceOperationResult.Succeeded();
+
         // 连接失败不动本地配置——设备还在列表里，稍后可重试
         _log.Warn("Devices",
             "连接 " + rec.RouteId + " 失败: [" + result.ErrorCode + "] " + result.ErrorMessage);
@@ -174,12 +184,23 @@ public sealed class WebDeviceService : IWebDeviceService
     public async Task<DeviceOperationResult> DisconnectAsync(
         string routeId, CancellationToken ct = default)
     {
+        // 先记「人手动断开了」，再注销——顺序不能反。
+        // 后台对账每 5 秒一拍，会把「有配置、宿主上没有」的设备注册回去；
+        // 不记下来，断开之后几秒它就自己连回去了，现场检修时串口根本松不开。
+        // 先注销后记的话，两步之间赶上一拍，照样会被连回去。
+        _session.AutoConnect.Hold(routeId);
+
         RemoveRouteResultDto result =
             await _session.Client.RemoveRouteAsync(routeId, ct).ConfigureAwait(false);
 
-        if (result.Success)
+        // RouteNotFound = 宿主上本来就没有它（例如后台正连到一半、还没注册成）。
+        // 断开要的就是「不在宿主上、也别自己连回去」，保持已经记下，目的达成
+        bool alreadyGone = string.Equals(
+            result.ErrorCode, "RouteNotFound", StringComparison.OrdinalIgnoreCase);
+
+        if (result.Success || alreadyGone)
         {
-            _log.Info("Devices", "已断开 " + routeId);
+            _log.Info("Devices", "已断开 " + routeId + "（不再自动重连，点「连接」恢复）");
             return DeviceOperationResult.Succeeded();
         }
 
@@ -192,6 +213,13 @@ public sealed class WebDeviceService : IWebDeviceService
     public async Task<DeviceOperationResult> UnregisterForDeleteAsync(
         string routeId, CancellationToken ct = default)
     {
+        // 先保持住，再注销、再由调用方删配置。
+        // 注销与删配置之间若赶上一拍后台对账，它看见「有配置、宿主上没有」，
+        // 会把这台刚注销的设备又注册回去——删掉的设备在宿主上复活，还占着串口。
+        // 保持不在这里撤：配置删掉之后，对账下一拍的 Prune 会把它清掉
+        bool wasHeld = _session.AutoConnect.IsHeld(routeId);
+        _session.AutoConnect.Hold(routeId);
+
         // 宿主离线时无需注销：本来就没有活动路由，直接放行让调用方删本地配置
         if (!_session.Online)
             return DeviceOperationResult.Succeeded();
@@ -205,6 +233,10 @@ public sealed class WebDeviceService : IWebDeviceService
 
         if (result.Success || alreadyGone)
             return DeviceOperationResult.Succeeded();
+
+        // 没删成，设备还留着：恢复删之前的样子。原本就是手动断开的仍旧保持
+        if (!wasHeld)
+            _session.AutoConnect.Unhold(routeId);
 
         _log.Warn("Devices",
             "注销 " + routeId + " 失败: [" + result.ErrorCode + "] " + result.ErrorMessage);

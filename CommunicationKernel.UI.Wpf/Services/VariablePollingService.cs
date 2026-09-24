@@ -377,6 +377,12 @@ namespace CommunicationKernel.UI.Wpf.Services
                             consecutiveFails = 0;
                             Publish(variableId, value: null, "路由已重新注册，正在恢复读取");
                         }
+                        else if (_reconciler.IsManuallyDisconnected(item.DeviceId))
+                        {
+                            // 人在设备页点了「断开」：不替人连回去，照实说，免得以为在自动恢复
+                            consecutiveFails++;
+                            Publish(variableId, value: null, "设备已手动断开，到设备页点「连接」恢复");
+                        }
                         else
                         {
                             // 仍未恢复（宿主没起来 / PLC 不可达 / 处于节流窗口）：照常退避

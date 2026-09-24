@@ -456,7 +456,13 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
 
             if (!ok)
             {
-                if (!quiet) _log?.Warn(Cat, "自动连接失败：" + t.Name);
+                // 人手动断开的不替人连：那往往是检修时要让上位机松开串口
+                if (!quiet)
+                {
+                    _log?.Warn(Cat, _routes.IsManuallyDisconnected(t.RouteId)
+                        ? "未自动连接：" + t.Name + " 已在设备页手动断开，点「连接」后再下发"
+                        : "自动连接失败：" + t.Name);
+                }
                 return t;
             }
 

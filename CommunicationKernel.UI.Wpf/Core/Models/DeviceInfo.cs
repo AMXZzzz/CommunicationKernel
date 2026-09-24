@@ -96,6 +96,8 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
         private bool   _isConnected;
         /// <summary><see cref="StatusType"/> 的后备字段。默认离线——未验证过的连接不能显示成在线。</summary>
         private DeviceStatusType _statusType = DeviceStatusType.Offline;
+        /// <summary><see cref="IsHeld"/> 的后备字段。</summary>
+        private bool   _isHeld;
 
         // ============================================================================
         // 属性 — 来自 gRPC RouteDto / 本地元数据
@@ -312,6 +314,20 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
                 // 状态变化时同步刷新状态文字绑定
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusText)));
             }
+        }
+
+        /// <summary>
+        /// 是否被人手动断开（本次运行期间后台不会自动连它）。
+        /// </summary>
+        /// <remarks>
+        /// 卡片据此把「未连接 · 点下方「连接」」换成「已断开 · 不自动重连」。
+        /// 两者看着都是灰的，但一个后台在替你试、一个不会——不说清楚，
+        /// 人会以为自动重连坏了。运行期状态，不持久化：程序重启后照常自动连接。
+        /// </remarks>
+        public bool IsHeld
+        {
+            get => _isHeld;
+            set => SetField(ref _isHeld, value);
         }
 
         /// <summary>
