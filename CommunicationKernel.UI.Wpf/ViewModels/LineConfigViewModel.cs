@@ -279,6 +279,30 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     public ObservableCollection<LineParam> LineParams { get; } =
         new ObservableCollection<LineParam>();
 
+    /// <summary>当前产线登记了几个参数（标题右侧的计数）。</summary>
+    public int ParamCount => SelectedLine?.Params.Count ?? 0;
+
+    /// <summary>参数表头：有参数时才显示。</summary>
+    public Visibility ParamHeaderVisibility => ParamCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 有参数一个工站都没选变量时，在「添加参数」旁边提示一句。
+    /// </summary>
+    /// <remarks>
+    /// 与 Web 端同一条提示。这种参数在 MES 页上照样有输入框、照样能点「下发」，
+    /// 只是一个工站都写不到——不提示的话，人会以为下发成功了。
+    /// </remarks>
+    public Visibility ParamUnboundVisibility {
+        get {
+            LineInfo line = SelectedLine;
+            if (line == null || line.Params.Count == 0) return Visibility.Collapsed;
+
+            bool anyUnbound = line.Params.Any(p =>
+                !line.Stations.Any(st => !string.IsNullOrEmpty(st.ParamVariableId(p.Id))));
+            return anyUnbound ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     /// <summary>当前工站的报警规则（已包成可绑定项）。</summary>
     public ObservableCollection<AlarmRuleItem> StationAlarms { get; } =
         new ObservableCollection<AlarmRuleItem>();
@@ -586,19 +610,35 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
 
     /// <summary>把当前工站前后挪一位；工位号就是工艺顺序。</summary>
     /// <param name="delta">-1 前移，+1 后移。</param>
-    private void MoveStation(int delta) {
+    private void MoveStation(int delta) => MoveStationTo(SelectedStationIndex, SelectedStationIndex + delta);
+
+    /// <summary>
+    /// 把第 <paramref name="from"/> 站挪到第 <paramref name="to"/> 站的位置（拖动工站卡片，与 Web 端一致）。
+    /// </summary>
+    /// <param name="from">被拖的那一站的序号（从 0 起）。</param>
+    /// <param name="to">放下处的序号（从 0 起）。</param>
+    /// <remarks>
+    /// 选中的<b>那一台</b>拖完后仍然选中，而不是「原来那个序号」仍然选中：
+    /// 把第 1 站拖到第 3 站之后，原来的第 2、3 站都往前挪了一位，
+    /// 按序号记的话，右侧面板会悄悄换成另一台设备，而人正对着它改点位。
+    /// （Web 端只处理了「被拖的正好是选中的那一站」这一种情况。）
+    /// </remarks>
+    public void MoveStationTo(int from, int to) {
         LineInfo line = SelectedLine;
-        int from = SelectedStationIndex;
-        if (line == null || from < 0) return;
+        if (line == null) return;
 
-        int to = from + delta;
-        if (to < 0 || to >= line.Stations.Count) return;
+        int n = line.Stations.Count;
+        if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
 
-        StationInfo st = line.Stations[from];
+        StationInfo selected = SelectedStation;
+
+        StationInfo moving = line.Stations[from];
         line.Stations.RemoveAt(from);
-        line.Stations.Insert(to, st);
+        line.Stations.Insert(to, moving);
 
-        _selectedStationIndex = to;
+        if (selected != null)
+            _selectedStationIndex = line.Stations.IndexOf(selected);
+
         Rebuild("已调整工艺顺序");
     }
 
@@ -735,6 +775,9 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     /// <summary>只重算摘要文本与可见性，不动任何集合。</summary>
     private void RefreshSummaries() {
         OnPropertyChanged(nameof(SelectedStation));
+        OnPropertyChanged(nameof(ParamCount));
+        OnPropertyChanged(nameof(ParamHeaderVisibility));
+        OnPropertyChanged(nameof(ParamUnboundVisibility));
         OnPropertyChanged(nameof(LineSummary));
         OnPropertyChanged(nameof(UnboundWarning));
         OnPropertyChanged(nameof(UnboundWarningVisibility));

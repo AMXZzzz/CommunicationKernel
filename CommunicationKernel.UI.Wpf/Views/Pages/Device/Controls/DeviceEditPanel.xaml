@@ -122,6 +122,21 @@
                     <TextBox x:Name="txtModel"
                              Style="{StaticResource SF.Style.DialogTextBox}"/>
 
+                    <!-- 路由 ID（只读）。与 Web 端一致：新增时是「保存后自动分配」，
+                         编辑时显示真实 Id。它是设备在宿主侧的身份，变量、产线编排
+                         都按它挂——排查「变量挂在哪台设备名下」时要对的就是这一串 -->
+                    <TextBlock Text="路由 ID"
+                               FontSize="12"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"
+                               Margin="0,12,0,4"/>
+                    <TextBox x:Name="txtRouteId"
+                             Style="{StaticResource SF.Style.DialogTextBox}"
+                             FontFamily="{StaticResource SF.Font.Mono}"
+                             FontSize="12"
+                             IsReadOnly="True"
+                             Foreground="{StaticResource SF.Brush.Text.Secondary}"
+                             ToolTip="设备身份，不可修改；要换只能删掉重建。变量与产线编排都按它挂"/>
+
                     <!-- 协议 -->
                     <TextBlock Margin="0,12,0,4">
                         <Run Text="协议"
@@ -229,12 +244,36 @@
                                          Foreground="{StaticResource SF.Brush.Status.Error}"
                                          FontSize="12"/>
                                 </TextBlock>
-                                <TextBox x:Name="txtBaudRate"
-                                         Style="{StaticResource SF.Style.DialogTextBox}"
-                                         FontFamily="Consolas"
-                                         ToolTip="例如 9600 / 19200 / 115200"/>
+                                <ComboBox x:Name="cmbBaudRate"
+                                          Style="{StaticResource SF.Style.ComboBox.Editable}"
+                                          Height="32"
+                                          FontFamily="{StaticResource SF.Font.Mono}"
+                                          ToolTip="常用值在下拉里；非标速率直接输入">
+                                    <ComboBoxItem>9600</ComboBoxItem>
+                                    <ComboBoxItem>19200</ComboBoxItem>
+                                    <ComboBoxItem>38400</ComboBoxItem>
+                                    <ComboBoxItem>57600</ComboBoxItem>
+                                    <ComboBoxItem>115200</ComboBoxItem>
+                                </ComboBox>
                             </StackPanel>
                         </Grid>
+
+                        <!-- 最小 I/O 间隔：串口才有意义。
+                             一条 RS-485 总线上挂着多个从站时，两次收发之间要留够帧间静默，
+                             否则从站还没来得及释放总线，下一帧就压上去了——现场表现是
+                             随机的超时与 CRC 错，而每台设备单独测都正常。
+                             与 Web 端同名字段一致；留 0 表示按介质取引擎默认值。 -->
+                        <TextBlock Text="最小 I/O 间隔 (ms)"
+                                   FontSize="12"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"
+                                   Margin="0,12,0,4"/>
+                        <TextBox x:Name="txtMinIo"
+                                 Style="{StaticResource SF.Style.DialogTextBox}"
+                                 FontFamily="{StaticResource SF.Font.Mono}"
+                                 ToolTip="同一条总线上两次读写之间至少间隔多久。0 = 按介质取引擎默认（串口 15ms）"/>
+                        <TextBlock Text="多个从站共用一条 RS-485 时调大它：间隔不够会出现随机超时与 CRC 错，而单台设备单独测都正常。"
+                                   FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                     </StackPanel>
 
                     <!-- 站号：仅需要站号的协议显示；提示文案来自协议描述符 -->

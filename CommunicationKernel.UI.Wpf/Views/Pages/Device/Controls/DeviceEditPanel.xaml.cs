@@ -534,8 +534,16 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 cmbSerialPort.Text = info.SerialPort ?? "";
                 _ = LoadSerialPortsAsync(cmbSerialPort.Text);
             }
-            if (txtBaudRate != null)
-                txtBaudRate.Text = info.BaudRate > 0 ? info.BaudRate.ToString() : "9600";
+            if (cmbBaudRate != null)
+                cmbBaudRate.Text = info.BaudRate > 0 ? info.BaudRate.ToString() : "9600";
+
+            // 留 0 表示「按介质取引擎默认」，界面上就显示 0，不替人填一个像模像样的数字
+            if (txtMinIo != null)
+                txtMinIo.Text = info.MinIoIntervalMs > 0 ? info.MinIoIntervalMs.ToString() : "0";
+
+            // 路由 ID 只读：新增时还没有，写明它是保存时自动分配的
+            if (txtRouteId != null)
+                txtRouteId.Text = isNew ? "（保存后自动分配）" : (info.Id ?? "");
 
             // 站号：设备级配置。变量地址因此可以保持干净（DT100 而非 01:DT100）
             if (txtStationNo != null)
@@ -586,9 +594,17 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 d.SerialPort = cmbSerialPort != null ? (cmbSerialPort.Text ?? "").Trim() : "";
 
                 int baud;
-                d.BaudRate = (txtBaudRate != null && int.TryParse(txtBaudRate.Text.Trim(), out baud) && baud > 0)
+                d.BaudRate = (cmbBaudRate != null && int.TryParse((cmbBaudRate.Text ?? "").Trim(), out baud) && baud > 0)
                     ? baud
                     : 9600;
+
+                // 帧间静默：负数与空都按 0 处理，0 的含义是「按介质取引擎默认」。
+                // 不能悄悄替人填 15——现场若是单台设备直连，15ms 会白白压掉三分之一的轮询速度
+                int minIo;
+                d.MinIoIntervalMs =
+                    txtMinIo != null && int.TryParse((txtMinIo.Text ?? "").Trim(), out minIo) && minIo > 0
+                        ? minIo
+                        : 0;
 
                 d.Ip   = "";
                 d.Port = 0;
@@ -603,6 +619,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
 
                 d.SerialPort = "";
                 d.BaudRate   = 0;
+
+                // 以太网路由不该带帧间静默：传给引擎的正数会被原样采用，
+                // 把一条 TCP 链路限死在每秒十来次 I/O（与 Web 端一致）
+                d.MinIoIntervalMs = 0;
             }
 
             // 站号：不需要站号的协议（如 S7）统一写 0，Station 字符串留空

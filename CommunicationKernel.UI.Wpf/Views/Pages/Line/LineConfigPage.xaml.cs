@@ -4,7 +4,8 @@
 // 文件: Views/Pages/Line/LineConfigPage.xaml.cs
 // 层级: UI 层 — 产线配置页 code-behind
 // 作用: 接受 LineConfigViewModel 注入，设置 DataContext；
-//       把界面上的编辑动作转成 ViewModel 的一次 Touch()，并承担两处确认弹窗。
+//       把界面上的编辑动作转成 ViewModel 的一次 Touch()，承担确认弹窗，
+//       以及拖动工站卡片调整工艺顺序（WPF 没有 HTML 那种 draggable，只能在这里做）。
 // 调用链:
 //   App.xaml.cs → DI → LineConfigPage(LineConfigViewModel)
 //     → DataContext = vm
@@ -17,9 +18,12 @@
 //   详见 LineConfigViewModel 头部的「关于绑定」。
 // -----------------------------------------------------------------------------
 
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Controls;
@@ -120,6 +124,96 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Line {
             if (!SelectorEdits.IsUserChange(sender)) return;
 
             _vm.ChangeController();
+        }
+
+        // ---------------------------------------------------------------------
+        // 拖动工站卡片调整工艺顺序（与 Web 端一致）
+        // ---------------------------------------------------------------------
+
+        /// <summary>拖动数据的格式名。只在本页内部流转，起个不会与别的程序撞名的名字。</summary>
+        private const string StationDragFormat = "CommunicationKernel.StationIndex";
+
+        /// <summary>按下时的鼠标位置；没按下时为 null。</summary>
+        private Point? _dragStart;
+
+        /// <summary>按下的是哪张卡。</summary>
+        private StationCardItem _dragCard;
+
+        /// <summary>记下按下的位置：要等挪出一段距离才算拖，否则单击也会被当成拖。</summary>
+        private void StationCard_PreviewMouseLeftButtonDown (object sender, MouseButtonEventArgs e) {
+            _dragStart = e.GetPosition(this);
+            _dragCard = (sender as FrameworkElement)?.DataContext as StationCardItem;
+        }
+
+        /// <summary>
+        /// 挪出系统拖动阈值后开始拖。
+        /// </summary>
+        /// <remarks>
+        /// 阈值用系统值（通常 4 像素）而不是自己定：手抖一下就开始拖的话，
+        /// 单击选中工站这件最常做的事会时灵时不灵。
+        /// </remarks>
+        private void StationCard_PreviewMouseMove (object sender, MouseEventArgs e) {
+            if (e.LeftButton != MouseButtonState.Pressed || _dragStart == null || _dragCard == null) return;
+
+            Vector moved = e.GetPosition(this) - _dragStart.Value;
+            if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+            FrameworkElement source = (FrameworkElement)sender;
+            int from = _dragCard.Index;
+            _dragStart = null;
+            _dragCard = null;
+
+            // 被拖的卡片调淡，看得出「拿起来的是哪一张」
+            source.Opacity = 0.45;
+            try {
+                DragDrop.DoDragDrop(source, new DataObject(StationDragFormat, from), DragDropEffects.Move);
+            } finally {
+                source.Opacity = 1;
+            }
+        }
+
+        /// <summary>拖进某张卡：描边提示「放在这里」。</summary>
+        private void StationCard_DragEnter (object sender, DragEventArgs e) {
+            if (!e.Data.GetDataPresent(StationDragFormat)) return;
+            MarkDropTarget(sender, on: true);
+        }
+
+        /// <summary>拖动经过：只接本页的工站，别的东西（文件等）一律不收。</summary>
+        private void StationCard_DragOver (object sender, DragEventArgs e) {
+            e.Effects = e.Data.GetDataPresent(StationDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>拖离：去掉描边。</summary>
+        private void StationCard_DragLeave (object sender, DragEventArgs e) => MarkDropTarget(sender, on: false);
+
+        /// <summary>放下：把被拖的那一站挪到这张卡的位置。</summary>
+        private void StationCard_Drop (object sender, DragEventArgs e) {
+            MarkDropTarget(sender, on: false);
+            if (!e.Data.GetDataPresent(StationDragFormat)) return;
+
+            int from = (int)e.Data.GetData(StationDragFormat);
+            if ((sender as FrameworkElement)?.DataContext is StationCardItem target)
+                _vm.MoveStationTo(from, target.Index);
+
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 给放置目标描一圈强调色边，或者去掉。
+        /// </summary>
+        /// <param name="sender">卡片外层的按钮。</param>
+        /// <param name="on">true 描边，false 还原。</param>
+        /// <remarks>
+        /// 还原用 ClearValue 而不是设回某个颜色：卡片的边框色由样式按「选中 / 点位没配全」
+        /// 两个触发器决定，清掉本地值才能回到那两个触发器给出的颜色。
+        /// </remarks>
+        private void MarkDropTarget (object sender, bool on) {
+            if ((sender as ContentControl)?.Content is not Border card) return;
+
+            if (on) card.BorderBrush = (Brush)FindResource("SF.Brush.Accent.Default");
+            else card.ClearValue(Border.BorderBrushProperty);
         }
 
         // ---------------------------------------------------------------------

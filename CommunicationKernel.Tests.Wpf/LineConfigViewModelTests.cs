@@ -245,6 +245,103 @@ public class LineConfigViewModelTests
         Assert.AreSame(moved, r.Vm.SelectedStation);
     }
 
+    /// <summary>拖动：第 1 站拖到第 3 站的位置，工艺顺序跟着变。</summary>
+    [TestMethod]
+    public void MoveStationTo_ReordersLikeDragAndDrop()
+    {
+        using Rig r = new();
+        LineInfo line = r.NewLine(3);
+        StationInfo first = line.Stations[0], second = line.Stations[1], third = line.Stations[2];
+
+        r.Vm.MoveStationTo(0, 2);
+
+        CollectionAssert.AreEqual(new[] { second, third, first }, line.Stations);
+        Assert.AreEqual("1", r.Vm.StationCards[0].Seq, "工位号按新顺序重排");
+        Assert.IsTrue(r.Vm.Dirty, "拖动改的是配置，要提示保存");
+    }
+
+    /// <summary>
+    /// 拖的不是选中的那一站：选中仍然是<b>那一台</b>，而不是原来那个序号。
+    /// </summary>
+    /// <remarks>
+    /// 选中第 2 站、把第 1 站拖到最后——原来的第 2 站往前挪成了第 1 站。
+    /// 按序号记选中的话，右侧面板会悄悄换成另一台设备，而人正对着它改点位。
+    /// </remarks>
+    [TestMethod]
+    public void MoveStationTo_KeepsTheSameDeviceSelected_WhenAnotherOneIsDragged()
+    {
+        using Rig r = new();
+        LineInfo line = r.NewLine(3);
+
+        r.Vm.SelectStationCommand.Execute(r.Vm.StationCards[1]);
+        StationInfo selected = r.Vm.SelectedStation;
+
+        r.Vm.MoveStationTo(0, 2);
+
+        Assert.AreSame(selected, r.Vm.SelectedStation, "选中换成了另一台设备");
+        Assert.AreEqual(0, r.Vm.SelectedStationIndex);
+    }
+
+    /// <summary>越界、原地放下都不算一次修改。</summary>
+    [TestMethod]
+    public void MoveStationTo_IgnoresNoOpsAndOutOfRange()
+    {
+        using Rig r = new();
+        LineInfo line = r.NewLine(2);
+        r.Vm.SaveCommand.Execute(null);
+        StationInfo[] before = line.Stations.ToArray();
+
+        r.Vm.MoveStationTo(1, 1);
+        r.Vm.MoveStationTo(-1, 0);
+        r.Vm.MoveStationTo(0, 5);
+
+        CollectionAssert.AreEqual(before, line.Stations);
+        Assert.IsFalse(r.Vm.Dirty, "什么都没变，不该显示有未保存的修改");
+    }
+
+    // =========================================================================
+    // 可下发参数
+    // =========================================================================
+
+    /// <summary>
+    /// 点一次「添加参数」界面就多一行——此前绑的是普通 List，加了也不显示。
+    /// </summary>
+    [TestMethod]
+    public void AddParam_ShowsUpInTheBoundCollectionImmediately()
+    {
+        using Rig r = new();
+        r.NewLine(1);
+
+        r.Vm.AddParamCommand.Execute(null);
+        r.Vm.AddParamCommand.Execute(null);
+
+        Assert.HasCount(2, r.Vm.LineParams);
+        Assert.AreEqual(2, r.Vm.ParamCount);
+        Assert.AreEqual(System.Windows.Visibility.Visible, r.Vm.ParamHeaderVisibility);
+
+        r.Vm.RemoveParamCommand.Execute(r.Vm.LineParams[0]);
+        Assert.HasCount(1, r.Vm.LineParams);
+    }
+
+    /// <summary>有参数一个工站都没选变量时要提示：那个参数在 MES 页下发不了。</summary>
+    [TestMethod]
+    public void ParamUnboundWarning_ShowsUntilSomeStationPicksAVariable()
+    {
+        using Rig r = new();
+        LineInfo line = r.NewLine(2);
+
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.ParamUnboundVisibility, "没有参数时不提示");
+
+        r.Vm.AddParamCommand.Execute(null);
+        LineParam p = line.Params[0];
+        Assert.AreEqual(System.Windows.Visibility.Visible, r.Vm.ParamUnboundVisibility);
+
+        line.Stations[1].Params.Add(new ParamBind { ParamId = p.Id, VariableId = "dev2-state" });
+        r.Vm.Touch();
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, r.Vm.ParamUnboundVisibility,
+            "有一站选了变量，这个参数就能下发了");
+    }
+
     /// <summary>第一站不能再往前，最后一站不能再往后。</summary>
     [TestMethod]
     public void MoveStation_StopsAtBothEnds()

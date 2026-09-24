@@ -17,6 +17,7 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:vm="clr-namespace:CommunicationKernel.UI.Wpf.ViewModels"
       xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls"
+      xmlns:sys="clr-namespace:System;assembly=mscorlib"
       FontFamily="{StaticResource SF.Font.Ui}"
       FontSize="13"
       Foreground="{StaticResource SF.Brush.Text.Primary}"
@@ -173,12 +174,23 @@
                                  Width="90" Height="26" FontSize="12" Margin="0 0 10 0"
                                  ToolTip="设备手册上的报警代码，便于现场对照"
                                  LostFocus="Edit_Committed"/>
-                        <CheckBox Content="严重"
-                                  Style="{StaticResource SF.Style.DarkCheckBox}"
-                                  VerticalAlignment="Center" FontSize="11" Margin="0 0 10 0"
-                                  ToolTip="严重报警会挡住该站的启动，清除后需人工确认"
-                                  IsChecked="{Binding Rule.Critical, Mode=TwoWay}"
-                                  Click="Edit_Committed"/>
+                        <!-- 级别是个二选一，用下拉而不是复选框，与 Web 端一致。
+                             复选框只写了「严重」，不勾的那一档叫什么、意味着什么，
+                             界面上没有任何地方说——人会以为不勾就是「不报警」 -->
+                        <TextBlock Text="级别" Style="{StaticResource LC.FieldLabel}"/>
+                        <ComboBox Width="76" Height="26" FontSize="12" Margin="0 0 10 0"
+                                  Style="{StaticResource SF.Style.ComboBox}"
+                                  SelectedValuePath="Tag"
+                                  SelectedValue="{Binding Rule.Critical, Mode=TwoWay}"
+                                  ToolTip="严重：挡住该站的启动，清除后需人工确认。预警：只提示，不影响启停"
+                                  SelectionChanged="Edit_Changed">
+                            <ComboBoxItem Content="严重">
+                                <ComboBoxItem.Tag><sys:Boolean>True</sys:Boolean></ComboBoxItem.Tag>
+                            </ComboBoxItem>
+                            <ComboBoxItem Content="预警">
+                                <ComboBoxItem.Tag><sys:Boolean>False</sys:Boolean></ComboBoxItem.Tag>
+                            </ComboBoxItem>
+                        </ComboBox>
                     </DockPanel>
 
                     <StackPanel Orientation="Horizontal">
@@ -416,7 +428,16 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
+                                        <!-- 按住拖动可调整工艺顺序（与 Web 端一致）；单击仍是选中。
+                                             拖动由后置代码处理：WPF 没有 HTML 那种 draggable 属性 -->
                                         <Button Style="{StaticResource SF.Style.BareButton}"
+                                                AllowDrop="True"
+                                                PreviewMouseLeftButtonDown="StationCard_PreviewMouseLeftButtonDown"
+                                                PreviewMouseMove="StationCard_PreviewMouseMove"
+                                                DragEnter="StationCard_DragEnter"
+                                                DragOver="StationCard_DragOver"
+                                                DragLeave="StationCard_DragLeave"
+                                                Drop="StationCard_Drop"
                                                 Command="{Binding DataContext.SelectStationCommand,
                                                           RelativeSource={RelativeSource AncestorType=Page}}"
                                                 CommandParameter="{Binding}">
@@ -426,6 +447,12 @@
                                                         <!-- 工位号。这个数字是真的有含义的——它就是工艺顺序。
                                                              不给号的话，一排卡片看上去是并列关系，
                                                              而它们其实是有先后的一条流水线。 -->
+                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                                            <!-- 拖动手柄：告诉人这张卡能拖 -->
+                                                            <TextBlock Text="⋮⋮" FontSize="11" Margin="0 0 4 0"
+                                                                       VerticalAlignment="Center" Cursor="SizeAll"
+                                                                       ToolTip="按住拖动可调整工艺顺序"
+                                                                       Foreground="{StaticResource SF.Brush.Text.Dim}"/>
                                                         <Border Background="{StaticResource SF.Brush.Bg.App}"
                                                                 CornerRadius="9" Width="18" Height="18"
                                                                 HorizontalAlignment="Left">
@@ -434,6 +461,7 @@
                                                                        VerticalAlignment="Center"
                                                                        Foreground="{StaticResource SF.Brush.Text.Primary}"/>
                                                         </Border>
+                                                        </StackPanel>
                                                         <TextBlock HorizontalAlignment="Right" FontSize="10"
                                                                    VerticalAlignment="Center"
                                                                    ToolTip="该站报警定义数"
@@ -484,7 +512,7 @@
                                     CornerRadius="4" Padding="9 6" Margin="0 10 0 0">
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource LC.Hint}"
-                                               Text="圆圈里的数字 = 工位号，即工艺顺序 · 启/停/复/态 = 四个点位，琥珀色为未选 · 卡片名称与连接继承设备管理"/>
+                                               Text="圆圈里的数字 = 工位号，即工艺顺序（按住卡片拖动可调整）· 启/停/复/态 = 四个点位，琥珀色为未选 · 卡片名称与连接继承设备管理"/>
                                     <TextBlock Style="{StaticResource LC.Hint}"
                                                Margin="0 4 0 0"
                                                Visibility="{Binding UnboundWarningVisibility}"
@@ -577,52 +605,93 @@
                         <!-- 可下发参数。这里只登记「这条线有哪些参数」。
                              和启停一样，没有「整线参数寄存器」这种东西——
                              真正写下去的是每台工站自己的那条变量。 -->
+                        <!-- 版式对齐 Web：标题右侧是计数；表头 + 行；「添加」放在列表<b>下面</b>——
+                             新的一行就长在按钮上方，点了哪儿、出现在哪儿，一眼对得上。 -->
                         <Border Style="{StaticResource LC.Block}">
                             <StackPanel>
-                                <Grid Margin="0 0 0 6">
-                                    <TextBlock Text="可下发参数（可选）" Style="{StaticResource LC.SectionTitle}" Margin="0"/>
-                                    <Button Content="＋ 登记参数"
-                                            Style="{StaticResource SF.Style.DarkButton}"
-                                            Height="26" Width="90" FontSize="11"
-                                            HorizontalAlignment="Right"
-                                            Command="{Binding AddParamCommand}"/>
+                                <DockPanel Margin="0 0 0 6" LastChildFill="False">
+                                    <TextBlock Text="可下发参数（可选）" Style="{StaticResource LC.SectionTitle}" Margin="0"
+                                               VerticalAlignment="Center"/>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource SF.Style.Count}">
+                                        <TextBlock FontSize="11" Foreground="{StaticResource SF.Brush.Text.Secondary}">
+                                            <Run Text="{Binding ParamCount, Mode=OneWay}"/><Run Text=" 个"/>
+                                        </TextBlock>
+                                    </Border>
+                                </DockPanel>
+                                <Border Style="{StaticResource LC.Notice}">
+                                    <TextBlock Style="{StaticResource LC.Hint}" TextWrapping="Wrap">
+                                        <Run Text="配好之后，MES 页这条线的头部会出现输入框，填个值按「下发」就"/><Run Text="一次写给全线" FontWeight="SemiBold"/><Run Text="。在这里起个名字，再到上面工艺流的工站卡片里为每一站选一条变量——同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样。某一站没有这个参数就不用选，下发时自动跳过。"/>
+                                    </TextBlock>
+                                </Border>
+
+                                <!-- 表头：只在有参数时出现 -->
+                                <Grid Margin="8 2 8 4" Visibility="{Binding ParamHeaderVisibility}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="170"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="参数名" Style="{StaticResource LC.FieldLabel}"/>
+                                    <TextBlock Grid.Column="1" Text="单位" Style="{StaticResource LC.FieldLabel}"/>
+                                    <TextBlock Grid.Column="2" Text="小数位" Style="{StaticResource LC.FieldLabel}"
+                                               ToolTip="只管 MES 页回显保留几位；写下去的换算仍按各工站那条变量自己的小数位"/>
                                 </Grid>
-                                <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
-                                           Text="登记之后，每个工站可以像选状态点位一样，指定这个参数落在该站哪条变量上。MES 页填一次值，向所有已指定的工站一次性写入。"/>
 
                                 <ItemsControl ItemsSource="{Binding LineParams}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border Background="{StaticResource SF.Brush.Bg.App}"
                                                     CornerRadius="4" Padding="8 6" Margin="0 0 0 6">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="名称" Style="{StaticResource LC.FieldLabel}"/>
-                                                    <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="170"/>
+                                                        <ColumnDefinition Width="90"/>
+                                                        <ColumnDefinition Width="70"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox Grid.Column="0" Margin="0 0 10 0"
+                                                             Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                              Style="{StaticResource SF.Style.DialogTextBox}"
-                                                             Width="130" Height="26" FontSize="12" Margin="0 0 12 0"
+                                                             Tag="例如 节拍设定"
+                                                             Height="26" FontSize="12"
                                                              LostFocus="Edit_Committed"/>
-                                                    <TextBlock Text="单位" Style="{StaticResource LC.FieldLabel}"/>
-                                                    <TextBox Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                    <TextBox Grid.Column="1" Margin="0 0 10 0"
+                                                             Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                              Style="{StaticResource SF.Style.DialogTextBox}"
-                                                             Width="60" Height="26" FontSize="12" Margin="0 0 12 0"
+                                                             Tag="s / ℃"
+                                                             Height="26" FontSize="12" FontFamily="{StaticResource SF.Font.Mono}"
                                                              LostFocus="Edit_Committed"/>
-                                                    <TextBlock Text="小数位" Style="{StaticResource LC.FieldLabel}"/>
-                                                    <TextBox Text="{Binding Decimals, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                    <TextBox Grid.Column="2" Margin="0 0 10 0"
+                                                             Text="{Binding Decimals, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                              Style="{StaticResource SF.Style.DialogTextBox}"
-                                                             Width="44" Height="26" FontSize="12" Margin="0 0 12 0"
-                                                             ToolTip="MES 页上这个参数显示几位小数"
+                                                             Height="26" FontSize="12" FontFamily="{StaticResource SF.Font.Mono}"
+                                                             ToolTip="MES 页上这个参数显示几位小数（0–6）"
                                                              LostFocus="Edit_Committed"/>
-                                                    <Button Content="删除"
+                                                    <!-- 与报警行一致：删除贴在行尾 -->
+                                                    <Button Grid.Column="3" HorizontalAlignment="Right"
+                                                            Content="删除"
                                                             Style="{StaticResource SF.Style.DangerButton}"
-                                                            Height="26" Width="52" FontSize="11" Padding="0"
+                                                            Height="26" Width="52" FontSize="11" Padding="0" Margin="0"
+                                                            ToolTip="删除这个参数，各工站上对它的指定也一并清掉"
                                                             Command="{Binding DataContext.RemoveParamCommand,
                                                                       RelativeSource={RelativeSource AncestorType=Page}}"
                                                             CommandParameter="{Binding}"/>
-                                                </StackPanel>
+                                                </Grid>
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+
+                                <StackPanel Orientation="Horizontal" Margin="0 2 0 0">
+                                    <Button Content="＋ 添加参数"
+                                            Style="{StaticResource SF.Style.SmallButton}"
+                                            Command="{Binding AddParamCommand}"/>
+                                    <TextBlock VerticalAlignment="Center" FontSize="11" Margin="10 0 0 0"
+                                               Foreground="{StaticResource SF.Brush.Status.WarningInk}"
+                                               Visibility="{Binding ParamUnboundVisibility}"
+                                               Text="有参数还没有任何工站选变量，那个参数在 MES 页下发不了"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -812,7 +881,7 @@
                                             Command="{Binding AddStationAlarmCommand}"/>
                                 </Grid>
                                 <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
-                                           Text="标为「严重」的报警会挡住该站的启动。MES 页清除报警后仍需人工按启动——这是故意的，报警刚消失就自动复产等于没人确认过现场。"/>
+                                           Text="级别为「严重」的报警会挡住该站的启动，「预警」只提示。MES 页清除报警后仍需人工按启动——这是故意的，报警刚消失就自动复产等于没人确认过现场。"/>
                                 <ItemsControl ItemsSource="{Binding StationAlarms}"
                                               ItemTemplate="{StaticResource LC.AlarmRowTemplate}"/>
                             </StackPanel>
