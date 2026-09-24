@@ -151,13 +151,54 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             foreach (LineInfo line in lines)
                 views.Add(BuildLine(line, vars, devices, alarms));
 
+            List<VariableItem> used = UsedVariables(vars, lines);
+
             return new MesSnapshot
             {
                 Lines = views,
                 Alarms = alarms,
-                PollText = PollText(vars, lines),
+                PollText = PollText(used),
                 LastUpdate = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                Feed = FeedOf(used),
+                // 取读成功的时刻；空集合上 Max 得 null，正是「一次都没读到过」
+                LastDataAt = used.Where(v => v.IsPollingEnabled).Select(v => v.LastGoodAt).Max(),
             };
+        }
+
+        /// <summary>
+        /// 本页数据有没有在流进来。
+        /// </summary>
+        /// <param name="used">本页用到的点位。</param>
+        /// <returns>没开轮询的点位为 None；有一条新鲜即 Live；否则 Stale。</returns>
+        /// <remarks>
+        /// <para>
+        /// 「新鲜」= 上一次<b>读成功</b>在时限之内、且眼下没在报错。时限与工站判陈旧同一把尺子
+        /// （<see cref="StaleFloorSeconds"/> 与 <see cref="StaleScanCycles"/>）。
+        /// </para>
+        /// <para>
+        /// 不能用 <see cref="IsStale"/>：它看的是 LastReadAt，读失败也会盖——设备掉线后
+        /// 轮询每秒读、每秒失败，那个时刻一直在走，指示就会一直写「实时」（实测踩过）。
+        /// </para>
+        /// <para>
+        /// 一条新鲜就算 Live：掉线的那几台在各自卡片上已经标了，
+        /// 这里回答的是「这一页还有没有数据在进来」。
+        /// </para>
+        /// </remarks>
+        internal static MesFeed FeedOf(IReadOnlyList<VariableItem> used)
+        {
+            List<VariableItem> polled = used.Where(v => v.IsPollingEnabled).ToList();
+            if (polled.Count == 0) return MesFeed.None;
+
+            return polled.Any(IsFreshGood) ? MesFeed.Live : MesFeed.Stale;
+        }
+
+        /// <summary>这条变量最近一次读成功还在时限内、且眼下没在报错。</summary>
+        private static bool IsFreshGood(VariableItem v)
+        {
+            if (IsError(v) || v.LastGoodAt == null) return false;
+
+            double limit = Math.Max(StaleFloorSeconds, v.ScanRateMs / 1000.0 * StaleScanCycles);
+            return (DateTime.Now - v.LastGoodAt.Value).TotalSeconds <= limit;
         }
 
         /// <inheritdoc />
@@ -823,8 +864,9 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             return (DateTime.Now - v.LastReadAt.Value).TotalSeconds > limit;
         }
 
-        /// <summary>整页顶部那个采集周期：取全部在用点位里最快的那个。</summary>
-        private static string PollText(Dictionary<string, VariableItem> vars, IReadOnlyList<LineInfo> lines)
+        /// <summary>本页用到的全部点位：整线、工站、报警判据、卡片副值与离散设备字段。</summary>
+        /// <remarks>整页的采集周期与数据新鲜度都按这一份算，两处口径一致。</remarks>
+        private static List<VariableItem> UsedVariables(Dictionary<string, VariableItem> vars, IReadOnlyList<LineInfo> lines)
         {
             HashSet<string> used = new HashSet<string>(StringComparer.Ordinal);
 
@@ -846,12 +888,10 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 }
             }
 
-            List<VariableItem> picked = used
+            return used
                 .Select(id => Lookup(id, vars))
                 .Where(v => v != null)
                 .ToList();
-
-            return PollText(picked);
         }
 
         /// <summary>把一个变量 Id 收进集合；空串忽略。</summary>

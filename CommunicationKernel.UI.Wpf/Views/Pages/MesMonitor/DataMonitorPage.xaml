@@ -242,29 +242,57 @@
                             <Run Text="报警记录 "/><Run Text="{Binding AlarmCount, Mode=OneWay}"/>
                         </TextBlock>
                     </Button>
-                    <!-- 暂停时必须显著标出来：一屏冻住的读数和实时的长得一模一样——
-                         不标的话，操作员会拿着十分钟前的状态去下判断 -->
-                    <Border Style="{StaticResource SF.Style.Pill}" Margin="0,0,10,0"
-                            Background="#1AF59E0B" BorderBrush="#73F59E0B"
-                            ToolTip="显示已冻结，后台轮询照常"
-                            Visibility="{Binding PausedVisibility}">
-                        <TextBlock Text="⏸ 已暂停" FontSize="11" Foreground="{StaticResource SF.Brush.Status.WarningInk}"/>
-                    </Border>
-                    <!-- 「实时」胶囊。刷新周期按变量各自的 ScanRateMs，没有统一数字可写；
-                         这里报的是「这一页上次重算的时刻」，那是确定的 -->
-                    <Border Style="{StaticResource SF.Style.Pill.Online}" Margin="0,0,10,0"
-                            Visibility="{Binding LiveVisibility}">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="6" Height="6" Fill="{StaticResource SF.Brush.Status.Success}"
-                                     VerticalAlignment="Center" Margin="0,0,5,0"/>
-                            <TextBlock Text="实时" FontSize="11" Foreground="{StaticResource SF.Brush.Status.SuccessInk}"/>
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Style="{StaticResource SF.Style.ToolbarHint}" Margin="0">
-                        <Run Text="上次 "/><Run Text="{Binding UpdatedAt, Mode=OneWay}"
-                                              FontFamily="{StaticResource SF.Font.Mono}"
-                                              Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                    </TextBlock>
+                    <!-- 数据指示：点 + 字，只按数据本身说话（见 MesFeed / FeedLabel）。
+                         不做胶囊——它是状态，不是按钮；和标题栏「● Host 已连接」同一种样子。
+                         时刻是本页最新一次真实读值，不是页面重算的时刻。
+                         暂停同样放在这里、琥珀色：一屏冻住的读数和实时的长得一模一样 -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                Background="Transparent"
+                                ToolTip="{Binding FeedTip}"
+                                Visibility="{Binding FeedVisibility}">
+                        <Ellipse Width="7" Height="7" Margin="0,0,6,0"
+                                 VerticalAlignment="Center" StrokeThickness="1">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="Transparent"/>
+                                    <Setter Property="Stroke" Value="{StaticResource SF.Brush.Text.Dim}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding FeedTone}" Value="ok">
+                                            <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Success}"/>
+                                            <Setter Property="Stroke" Value="{StaticResource SF.Brush.Status.Success}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding FeedTone}" Value="warn">
+                                            <Setter Property="Fill" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                                            <Setter Property="Stroke" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                                        </DataTrigger>
+                                        <!-- 暂停不画点：「⏸」本身就是记号 -->
+                                        <DataTrigger Binding="{Binding Live}" Value="False">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding FeedLabel}" FontSize="11" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding FeedTone}" Value="warn">
+                                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.WarningInk}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Live}" Value="False">
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding FeedTime}" FontSize="11" Margin="6,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontFamily="{StaticResource SF.Font.Mono}"
+                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                    </StackPanel>
                 </StackPanel>
 
                 <Border/>

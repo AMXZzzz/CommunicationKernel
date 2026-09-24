@@ -117,9 +117,25 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// </para>
     /// <para>
     /// 不落盘：它描述的是本次运行期的采集情况，重启后一切从头开始。
+    /// 此前注释这么写、却没标 JsonIgnore，上一次运行的时刻会被写进 variables.json 又读回来。
     /// </para>
     /// </remarks>
+    [System.Text.Json.Serialization.JsonIgnore]
     public DateTime? LastReadAt { get => _lastReadAt; set { _lastReadAt = value; Notify(); } }
+
+    private DateTime? _lastGoodAt;
+
+    /// <summary>
+    /// 最近一次<b>读成功</b>的时刻；从没读成功过时为 null。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="LastReadAt"/> 分开：那个读失败也记，回答「还有没有人在读」；
+    /// 这个只在读成功时记，回答「数据是什么时候的」。
+    /// MES 页工具条的数据指示用它——设备掉线后轮询还在每秒读、每秒失败，
+    /// 拿 <see cref="LastReadAt"/> 判的话，指示会一直写「实时」、时刻照走。不落盘。
+    /// </remarks>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? LastGoodAt { get => _lastGoodAt; set { _lastGoodAt = value; Notify(); } }
 
     private int _decimals;
 

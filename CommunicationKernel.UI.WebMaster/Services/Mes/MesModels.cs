@@ -39,6 +39,27 @@ public enum MesState
     Offline,
 }
 
+/// <summary>
+/// 本页的数据有没有在流进来。工具栏右端那个指示只按它说话。
+/// </summary>
+/// <remarks>
+/// 此前那里是一个呼吸的「实时」胶囊：只要没点「停止」、引擎在线就亮，
+/// 哪怕本页一个点位都没开轮询、旁边写着「周期 未轮询」，
+/// 或者设备全掉线、读数已经停了半分钟。它说的不是数据的状态，而是按钮的状态。
+/// 与桌面版同名枚举同一套含义。
+/// </remarks>
+public enum MesFeed
+{
+    /// <summary>本页用到的点位一个都没开轮询——没有东西可「实时」。</summary>
+    None,
+
+    /// <summary>至少有一个点位的读值是新鲜的。</summary>
+    Live,
+
+    /// <summary>有开轮询的点位，但全部超过陈旧判据没有新读值（设备或引擎断了）。</summary>
+    Stale,
+}
+
 /// <summary>报警严重度。</summary>
 public enum MesSeverity
 {
@@ -340,11 +361,19 @@ public sealed record MesLine(
 /// <param name="Alarms">全部活动报警，跨产线。</param>
 /// <param name="PollText">采集周期文案。</param>
 /// <param name="LastUpdate">上次更新时刻，形如 <c>08:30:59</c>。</param>
+/// <param name="Feed">本页数据有没有在流进来，见 <see cref="MesFeed"/>。</param>
+/// <param name="LastDataAt">
+/// 本页点位里最新那次读值的时刻；一次都没读到过时为 null。
+/// 工具栏显示的是它而不是 <paramref name="LastUpdate"/>——后者是页面重算的时刻，
+/// 每秒都在走，设备断了它也照走，看着像数据还在来。
+/// </param>
 public sealed record MesSnapshot(
     IReadOnlyList<MesLine> Lines,
     IReadOnlyList<MesAlarm> Alarms,
     string PollText,
-    string LastUpdate)
+    string LastUpdate,
+    MesFeed Feed = MesFeed.None,
+    DateTime? LastDataAt = null)
 {
     /// <summary>产线条数。</summary>
     public int LineCount => Lines.Count;

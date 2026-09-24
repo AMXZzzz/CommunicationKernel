@@ -126,6 +126,18 @@ public sealed class WebVariable
     [System.Text.Json.Serialization.JsonIgnore]
     public DateTime? LastReadAt { get; set; }
 
+    /// <summary>
+    /// 最近一次<b>读成功</b>的时刻；从没读成功过时为 null。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="LastReadAt"/> 分开：那个读失败也记，回答「还有没有人在读」；
+    /// 这个只在读成功时记，回答「数据是什么时候的」。
+    /// MES 页工具栏的数据指示用它——设备掉线后轮询还在每秒读、每秒失败，
+    /// 拿 <see cref="LastReadAt"/> 判的话，指示会一直写「实时」、时刻照走。与桌面版同名字段一致。
+    /// </remarks>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? LastGoodAt { get; set; }
+
     /// <summary>最近一次读取时刻（HH:mm:ss），作为值单元格的 tooltip。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string LastUpdated =>
@@ -529,6 +541,9 @@ public sealed class WebVariableStore
 
             // 只记时分秒：表格那一列是 tooltip，日期对"这个值是不是刚读的"没有帮助
             v.LastReadAt = DateTime.Now;
+
+            // 读成功才记：「数据是什么时候的」只能由成功的那一次回答
+            if (!error) v.LastGoodAt = v.LastReadAt;
         }
 
         Changed?.Invoke();

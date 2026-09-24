@@ -351,16 +351,66 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     }
 
     // =========================================================================
-    // 刷新时刻
+    // 数据指示（工具条右端）
     // =========================================================================
+    //
+    // 此前这里是一个常亮的「实时」胶囊加一行「上次 hh:mm:ss」：
+    //   · 胶囊只看有没有点「停止」——本页一个点位都没开轮询、设备全掉线，它照样亮着；
+    //   · 「上次」是这一页上次重算的时刻，每秒都在走，数据停了它也走。
+    // 两样加起来，人会以为数据正在进来。现在只按数据本身说话（见 MesFeed），
+    // 时刻取本页点位里最新那次真实读值。
+    // 样子也从胶囊改成「点 + 字」：它是状态，不是按钮——长得像按钮的东西人会去点。
 
-    /// <summary>上次刷新时刻。</summary>
-    private string _updatedAt = "—";
+    /// <summary>最近一次快照里的数据状态。</summary>
+    private MesFeed _feed = MesFeed.None;
 
-    /// <summary>上次刷新时刻。</summary>
-    public string UpdatedAt {
-        get => _updatedAt;
-        private set => SetProperty(ref _updatedAt, value);
+    /// <summary>最近一次快照里最新那次读值的时刻。</summary>
+    private DateTime? _lastDataAt;
+
+    /// <summary>最近一次快照里的采集周期文案。</summary>
+    private string _pollText = "—";
+
+    /// <summary>
+    /// 指示的语气：<c>ok</c> 绿、<c>warn</c> 琥珀、<c>idle</c> 灰（空心点）。
+    /// </summary>
+    /// <remarks>暂停也是琥珀：一屏冻住的读数和实时的长得一模一样，必须显著标出来。</remarks>
+    public string FeedTone =>
+        !Live ? "warn"
+        : _feed == MesFeed.Live ? "ok"
+        : _feed == MesFeed.Stale ? "warn"
+        : "idle";
+
+    /// <summary>指示的文字。</summary>
+    public string FeedLabel =>
+        !Live ? "⏸ 已暂停"
+        : _feed == MesFeed.Live ? "实时"
+        : _feed == MesFeed.Stale ? "数据停更 · 最后"
+        : "未采集";
+
+    /// <summary>指示后面的时刻：最新那次真实读值；暂停或从没读到过时为空。</summary>
+    public string FeedTime =>
+        Live && _lastDataAt != null ? _lastDataAt.Value.ToString("HH:mm:ss") : "";
+
+    /// <summary>悬停说明：只放「为什么 / 怎么办」，常驻的文字只留一个词。</summary>
+    public string FeedTip =>
+        !Live ? "本页显示已冻结，后台轮询照常。点「开始监控」恢复。"
+        : _feed == MesFeed.Live ? "采集周期 " + _pollText + "，时刻是本页最新一次读值。"
+        : _feed == MesFeed.Stale ? "本页的点位都超过时限没有新读值：设备掉线，或通讯引擎断开。时刻是最后一次读值。"
+        : "本页用到的点位都没开轮询，数值不会自动更新。到「变量配置」为它们打开轮询。";
+
+    /// <summary>
+    /// 指示显不显示：一条产线都没有时收起——那时页面正中是「还没有产线」，
+    /// 右上角再挂一个「未采集」只是噪音。暂停时始终显示。
+    /// </summary>
+    public Visibility FeedVisibility => !Live || HasLine ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>数据指示的几个属性一起通知。</summary>
+    private void RaiseFeed() {
+        OnPropertyChanged(nameof(FeedTone));
+        OnPropertyChanged(nameof(FeedLabel));
+        OnPropertyChanged(nameof(FeedTime));
+        OnPropertyChanged(nameof(FeedTip));
+        OnPropertyChanged(nameof(FeedVisibility));
     }
 
     // =========================================================================
@@ -428,16 +478,10 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <remarks>
     /// 管的是<b>本页的刷新</b>，不碰设备——要启停产线用产线头部那三个按钮。
     /// 留着它的用处是排查：读数一直在跳时，先冻住屏幕才看得清刚才那一眼。
-    /// 暂停期间工具条上必须显著标出来（见 <see cref="PausedVisibility"/>）：
+    /// 暂停期间工具条上必须显著标出来（见 <see cref="FeedLabel"/>）：
     /// 一屏冻住的读数和实时的长得一模一样，不标的话，操作员会拿着十分钟前的状态去下判断。
     /// </remarks>
     public bool Live { get; private set; } = true;
-
-    /// <summary>「实时」胶囊：刷新中才显示。</summary>
-    public Visibility LiveVisibility => Live ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>「⏸ 已暂停」标记：暂停时才显示。</summary>
-    public Visibility PausedVisibility => Live ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>开始 / 暂停实时刷新。</summary>
     /// <param name="on">true 为开始。</param>
@@ -447,8 +491,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
 
         Live = on;
         OnPropertyChanged(nameof(Live));
-        OnPropertyChanged(nameof(LiveVisibility));
-        OnPropertyChanged(nameof(PausedVisibility));
+        RaiseFeed();
         StartLiveCommand.RaiseCanExecuteChanged();
         StopLiveCommand.RaiseCanExecuteChanged();
 
@@ -538,7 +581,9 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         OfflineCount = snap.OfflineCount;
         ActiveAlarmCount = snap.ActiveAlarmCount;
 
-        UpdatedAt = DateTime.Now.ToString("HH:mm:ss");
+        _feed = snap.Feed;
+        _lastDataAt = snap.LastDataAt;
+        _pollText = snap.PollText;
 
         OnPropertyChanged(nameof(LineCount));
         OnPropertyChanged(nameof(SoloCount));
@@ -550,6 +595,7 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         OnPropertyChanged(nameof(HasLine));
         OnPropertyChanged(nameof(EmptyVisibility));
         OnPropertyChanged(nameof(BodyVisibility));
+        RaiseFeed();
 
         RaiseCanExecuteChanged();
     }

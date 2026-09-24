@@ -573,12 +573,32 @@ public class LineConfigViewModelTests
         Assert.AreEqual(System.Windows.Visibility.Visible, item.OperandVisibility);
     }
 
+    /// <summary>
+    /// 没选线主控时不能加产线报警：加出来的那一行变量下拉永远是空的。与 Web 端一致。
+    /// </summary>
+    [TestMethod]
+    public void AddLineAlarm_RequiresController()
+    {
+        using Rig r = new();
+        LineInfo line = r.NewLine(1);
+
+        Assert.IsFalse(r.Vm.AddLineAlarmCommand.CanExecute(null), "没有线主控，按钮应当不可用");
+        r.Vm.AddLineAlarmCommand.Execute(null);
+        Assert.IsEmpty(line.Alarms, "绕过按钮直接执行也不能加出一条选不了变量的规则");
+
+        line.ControllerRouteId = "dev1";
+        Assert.IsTrue(r.Vm.AddLineAlarmCommand.CanExecute(null));
+        r.Vm.AddLineAlarmCommand.Execute(null);
+        Assert.HasCount(1, line.Alarms);
+    }
+
     /// <summary>删报警时产线级与工站级都要能删掉。</summary>
     [TestMethod]
     public void RemoveAlarm_HandlesBothLevels()
     {
         using Rig r = new();
         LineInfo line = r.NewLine(1);
+        line.ControllerRouteId = "dev1";   // 产线报警判的是线主控上的变量，先选线主控
 
         r.Vm.AddLineAlarmCommand.Execute(null);
         r.Vm.SelectStationCommand.Execute(r.Vm.StationCards[0]);

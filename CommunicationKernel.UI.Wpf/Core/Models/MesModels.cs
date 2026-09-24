@@ -22,6 +22,7 @@
 //   模型不认识服务，服务认识模型。
 // -----------------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -110,6 +111,26 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
 
         /// <summary>离线。通讯不通，此时其余数值一律是陈旧的。</summary>
         Offline,
+    }
+
+    /// <summary>
+    /// 本页的数据有没有在流进来。工具条右端那个指示只按它说话。
+    /// </summary>
+    /// <remarks>
+    /// 此前那里是一个常亮的「实时」胶囊：只要没点「停止」就亮，
+    /// 哪怕本页一个点位都没开轮询、页面上写着「周期 未轮询」，
+    /// 或者设备全掉线、读数已经停了半分钟。它说的不是数据的状态，而是按钮的状态。
+    /// </remarks>
+    public enum MesFeed
+    {
+        /// <summary>本页用到的点位一个都没开轮询——没有东西可「实时」。</summary>
+        None,
+
+        /// <summary>至少有一个点位的读值是新鲜的。</summary>
+        Live,
+
+        /// <summary>有开轮询的点位，但全部超过陈旧判据没有新读值（设备或引擎断了）。</summary>
+        Stale,
     }
 
     /// <summary>报警严重度。</summary>
@@ -469,6 +490,18 @@ namespace CommunicationKernel.UI.Wpf.Core.Models
 
         /// <summary>上次更新时刻，形如 <c>08:30:59</c>。</summary>
         public string LastUpdate { get; set; } = "—";
+
+        /// <summary>本页数据有没有在流进来，见 <see cref="MesFeed"/>。</summary>
+        public MesFeed Feed { get; set; } = MesFeed.None;
+
+        /// <summary>
+        /// 本页点位里最新那次读值的时刻；一次都没读到过时为 null。
+        /// </summary>
+        /// <remarks>
+        /// 工具条上显示的是它，而不是「这一页上次重算的时刻」——
+        /// 后者每秒都在走，设备断了它也照走，看着像数据还在来。
+        /// </remarks>
+        public DateTime? LastDataAt { get; set; }
 
         /// <summary>产线条数。</summary>
         public int LineCount => Lines.Count;

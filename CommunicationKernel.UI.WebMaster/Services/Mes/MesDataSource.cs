@@ -130,11 +130,16 @@ public sealed class MesDataSource : IMesDataSource
         foreach (WebLine line in lines)
             views.Add(BuildLine(line, vars, devices, alarms));
 
+        List<WebVariable> used = UsedVariables(vars, lines);
+
         return new MesSnapshot(
             views,
             alarms,
-            PollText(vars, lines),
-            DateTime.Now.ToString("HH:mm:ss"));
+            PollText(used),
+            DateTime.Now.ToString("HH:mm:ss"),
+            FeedOf(used),
+            // 取读成功的时刻；空集合上 Max 得 null，正是「一次都没读到过」
+            used.Where(v => v.Polling).Select(v => v.LastGoodAt).Max());
     }
 
     /// <inheritdoc />
@@ -744,28 +749,69 @@ public sealed class MesDataSource : IMesDataSource
         return devices.GetValueOrDefault(routeId);
     }
 
-    /// <summary>整页顶部那个采集周期：全部被引用点位里最快的那个。</summary>
+    /// <summary>本页用到的全部点位：整线、工站、报警判据、卡片副值与离散设备字段。</summary>
     /// <remarks>
-    /// 页面刷新的快慢由最快的那条决定——各点位周期不一，
-    /// 但人看到的是「这一屏多久动一次」。
+    /// 整页的采集周期与数据新鲜度都按这一份算，两处口径一致；与桌面版同一取法。
+    /// 此前这里漏了报警判据——一条线只靠报警点位开了轮询时，页面会写「未轮询」。
     /// </remarks>
-    private string PollText(Dictionary<string, WebVariable> vars, IReadOnlyList<WebLine> lines)
+    private List<WebVariable> UsedVariables(Dictionary<string, WebVariable> vars, IReadOnlyList<WebLine> lines)
     {
-        List<WebVariable> used = new();
+        HashSet<string> ids = new(StringComparer.Ordinal);
         foreach (WebLine l in lines)
         {
             Add(l.State.VariableId);
-            foreach (WebStation s in l.Stations) { Add(s.State.VariableId); Add(s.SubValueVariableId); }
+            foreach (WebAlarmRule r in l.Alarms) Add(r.VariableId);
+            foreach (WebStation s in l.Stations)
+            {
+                Add(s.State.VariableId);
+                Add(s.SubValueVariableId);
+                foreach (WebAlarmRule r in s.Alarms) Add(r.VariableId);
+            }
             foreach (WebSoloDevice d in l.Solo) foreach (string id in d.FieldVariableIds) Add(id);
         }
 
-        return PollText(used);
+        return ids.Select(id => Lookup(id, vars)).OfType<WebVariable>().ToList();
 
         void Add(string id)
         {
-            WebVariable? v = Lookup(id, vars);
-            if (v is not null && v.Polling) used.Add(v);
+            if (!string.IsNullOrWhiteSpace(id)) ids.Add(id);
         }
+    }
+
+    /// <summary>
+    /// 本页数据有没有在流进来。
+    /// </summary>
+    /// <param name="used">本页用到的点位。</param>
+    /// <returns>没开轮询的点位为 None；有一条新鲜即 Live；否则 Stale。</returns>
+    /// <remarks>
+    /// <para>
+    /// 「新鲜」= 上一次<b>读成功</b>在时限之内、且眼下没在报错。时限与工站判陈旧同一把尺子
+    /// （<see cref="StaleFloorSeconds"/> 与 <see cref="StaleScanCycles"/>）。与桌面版同一取法。
+    /// </para>
+    /// <para>
+    /// 不能用 <see cref="IsStale"/>：它看的是 LastReadAt，读失败也会盖——设备掉线后
+    /// 轮询每秒读、每秒失败，那个时刻一直在走，指示就会一直写「实时」。
+    /// </para>
+    /// <para>
+    /// 一条新鲜就算 Live：掉线的那几台在各自卡片上已经标了，
+    /// 这里回答的是「这一页还有没有数据在进来」。
+    /// </para>
+    /// </remarks>
+    internal static MesFeed FeedOf(IReadOnlyList<WebVariable> used)
+    {
+        List<WebVariable> polled = used.Where(v => v.Polling).ToList();
+        if (polled.Count == 0) return MesFeed.None;
+
+        return polled.Any(IsFreshGood) ? MesFeed.Live : MesFeed.Stale;
+    }
+
+    /// <summary>这条变量最近一次读成功还在时限内、且眼下没在报错。</summary>
+    private static bool IsFreshGood(WebVariable v)
+    {
+        if (v.IsError || v.LastGoodAt is null) return false;
+
+        double limit = Math.Max(StaleFloorSeconds, v.ScanRateMs / 1000.0 * StaleScanCycles);
+        return (DateTime.Now - v.LastGoodAt.Value).TotalSeconds <= limit;
     }
 
     /// <summary>一组变量里最快的扫描周期。</summary>

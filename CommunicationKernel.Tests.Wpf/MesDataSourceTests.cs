@@ -106,6 +106,7 @@ public class MesDataSourceTests
         LastValue = value,
         LastError = "",
         LastReadAt = DateTime.Now,
+        LastGoodAt = DateTime.Now,
     };
 
     /// <summary>临时的产线配置文件，用完即删。</summary>
@@ -552,5 +553,63 @@ public class MesDataSourceTests
             Assert.AreEqual(MesState.Alarm, line.State, "有工站报警，整线却不报警");
         }
         finally { System.IO.File.Delete(file); }
+    }
+
+    // =========================================================================
+    // 工具条的数据指示
+    // =========================================================================
+
+    /// <summary>
+    /// 页面上一个点位都没开轮询时不能说「实时」——此前那个胶囊照亮，
+    /// 旁边却写着「周期 未轮询」。
+    /// </summary>
+    [TestMethod]
+    public void Feed_没有开轮询的点位_是未采集()
+    {
+        VariableItem manual = Fresh("v1", "1");
+        manual.IsPollingEnabled = false;
+
+        Assert.AreEqual(MesFeed.None, MesDataSource.FeedOf(new List<VariableItem>()));
+        Assert.AreEqual(MesFeed.None, MesDataSource.FeedOf(new[] { manual }));
+    }
+
+    /// <summary>有一条新鲜就是实时：掉线的那几台在各自卡片上另有标记。</summary>
+    [TestMethod]
+    public void Feed_有一条新鲜读值_就是实时()
+    {
+        VariableItem old = Fresh("v1", "1");
+        old.LastGoodAt = DateTime.Now.AddMinutes(-5);
+
+        Assert.AreEqual(MesFeed.Live, MesDataSource.FeedOf(new[] { old, Fresh("v2", "2") }));
+    }
+
+    /// <summary>
+    /// 开着轮询却全都读不上来（设备或引擎断了）：必须说停更，
+    /// 不能再挂着一个「实时」让人以为数据还在来。从没读成功过也算停更。
+    /// </summary>
+    [TestMethod]
+    public void Feed_全部超时或从没读成功_是停更()
+    {
+        VariableItem old = Fresh("v1", "1");
+        old.LastGoodAt = DateTime.Now.AddMinutes(-5);
+        VariableItem never = Fresh("v2", "2");
+        never.LastGoodAt = null;
+
+        Assert.AreEqual(MesFeed.Stale, MesDataSource.FeedOf(new[] { old, never }));
+    }
+
+    /// <summary>
+    /// 设备掉线后轮询还在每秒读、每秒失败，LastReadAt 一直在走——
+    /// 那不是数据在进来。实测踩过：拔掉 PLC 十几秒后指示仍写「实时」。
+    /// </summary>
+    [TestMethod]
+    public void Feed_一直在读但一直失败_是停更()
+    {
+        VariableItem failing = Fresh("v1", "1");
+        failing.LastGoodAt = DateTime.Now.AddMinutes(-1);
+        failing.LastReadAt = DateTime.Now;
+        failing.LastError = "TransportIoError";
+
+        Assert.AreEqual(MesFeed.Stale, MesDataSource.FeedOf(new[] { failing }));
     }
 }

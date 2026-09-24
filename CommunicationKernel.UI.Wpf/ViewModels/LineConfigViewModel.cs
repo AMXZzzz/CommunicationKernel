@@ -120,7 +120,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         AddParamCommand = new RelayCommand(AddParam, () => SelectedLine != null);
         RemoveParamCommand = new RelayCommand<LineParam>(RemoveParam);
 
-        AddLineAlarmCommand = new RelayCommand(AddLineAlarm, () => SelectedLine != null);
+        AddLineAlarmCommand = new RelayCommand(AddLineAlarm, () => HasController);
         AddStationAlarmCommand = new RelayCommand(AddStationAlarm, () => SelectedStation != null);
         RemoveAlarmCommand = new RelayCommand<AlarmRule>(RemoveAlarm);
 
@@ -386,11 +386,12 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         }
     }
 
+    /// <summary>当前产线选了线主控。</summary>
+    public bool HasController => SelectedLine != null && SelectedLine.ControllerRouteId.Length > 0;
+
     /// <summary>没有线主控时，整线状态点位那一块要收起来。</summary>
     public Visibility ControllerStateVisibility =>
-        SelectedLine != null && SelectedLine.ControllerRouteId.Length > 0
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        HasController ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>没有线主控时显示「由工站推导」的说明。</summary>
     public Visibility NoControllerHintVisibility =>
@@ -668,8 +669,12 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     }
 
     /// <summary>加一条产线级报警规则。</summary>
+    /// <remarks>
+    /// 要先选线主控：产线报警判的是线主控上的变量。此前没选也能加，
+    /// 加出来的一行变量下拉是空的、永远选不上——与 Web 端一致，改为先选线主控。
+    /// </remarks>
     private void AddLineAlarm() {
-        if (SelectedLine == null) return;
+        if (!HasController) return;
 
         SelectedLine.Alarms.Add(new AlarmRule { Title = "产线报警" });
         Rebuild("已加一条产线报警");
@@ -782,6 +787,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         OnPropertyChanged(nameof(UnboundWarning));
         OnPropertyChanged(nameof(UnboundWarningVisibility));
         OnPropertyChanged(nameof(ControllerText));
+        OnPropertyChanged(nameof(HasController));
         OnPropertyChanged(nameof(ControllerStateVisibility));
         OnPropertyChanged(nameof(NoControllerHintVisibility));
         OnPropertyChanged(nameof(LinePanelVisibility));

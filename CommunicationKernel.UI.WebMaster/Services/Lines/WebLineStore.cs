@@ -406,23 +406,20 @@ public sealed class WebLine
     /// <summary>节拍。</summary>
     public WebKpiItem Cycle { get; set; } = new() { Unit = "s" };
 
-    /// <summary>还有几处点位没选（整线四个 + 各站四个）。</summary>
+    /// <summary>还有几处点位没选：只数各工站的四个（状态 / 启动 / 停止 / 复位）。</summary>
     /// <remarks>
-    /// 供左栏显示「1 未选择 / 完整」。没选完不算错——设备可能确实没有复位点位；
+    /// <para>
+    /// 供左栏显示「N 未选择 / 完整」。没选完不算错——设备可能确实没有复位点位；
     /// 但要让人看得见，免得到了 MES 页才发现按钮是灰的却不知道为什么。
+    /// </para>
+    /// <para>
+    /// 整线状态点位<b>不数</b>，与桌面版同一口径：它是可选的（没有线主控时由工站推导），
+    /// 而且没选线主控时那一格根本不出现。此前把它数进来，一条不需要线主控的线
+    /// 永远显示「还差 1 处」，同一条线在桌面版写 7、这里写 8。它空着时整线状态块自己会标 0/1。
+    /// </para>
     /// </remarks>
     [JsonIgnore]
-    public int UnboundCount
-    {
-        get
-        {
-            // 整线只剩状态一个点位——启停复位归各工站，见 ControllerRouteId 的说明
-            int n = State.Bound ? 0 : 1;
-            foreach (WebStation s in Stations)
-                n += 4 - s.BoundCount;
-            return n;
-        }
-    }
+    public int UnboundCount => Stations.Sum(s => 4 - s.BoundCount);
 
     /// <summary>报警规则总数（产线级 + 各工站）。</summary>
     /// <remarks>派生量，不落盘。</remarks>

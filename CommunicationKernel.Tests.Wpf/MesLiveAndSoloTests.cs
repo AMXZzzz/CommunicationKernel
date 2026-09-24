@@ -104,21 +104,59 @@ public class MesLiveAndSoloTests
     }
 
     [TestMethod]
-    public void 两个按钮与两个标记随状态互斥()
+    public void 两个按钮互斥_暂停时指示显著标出()
     {
-        (_, MesMonitorViewModel vm) = NewVm(Snap(0, "L1"));
+        MesSnapshot live = Snap(0, "L1");
+        live.Feed = MesFeed.Live;
+        live.LastDataAt = new DateTime(2026, 9, 25, 8, 30, 59);
+        (_, MesMonitorViewModel vm) = NewVm(live);
 
         Assert.IsFalse(vm.StartLiveCommand.CanExecute(null));
         Assert.IsTrue(vm.StopLiveCommand.CanExecute(null));
-        Assert.AreEqual(System.Windows.Visibility.Visible, vm.LiveVisibility);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, vm.PausedVisibility);
+        Assert.AreEqual("实时", vm.FeedLabel);
+        Assert.AreEqual("ok", vm.FeedTone);
+        Assert.AreEqual("08:30:59", vm.FeedTime, "时刻是最新读值，不是页面重算的时刻");
 
         vm.StopLiveCommand.Execute(null);
 
         Assert.IsTrue(vm.StartLiveCommand.CanExecute(null));
         Assert.IsFalse(vm.StopLiveCommand.CanExecute(null));
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, vm.LiveVisibility);
-        Assert.AreEqual(System.Windows.Visibility.Visible, vm.PausedVisibility, "暂停必须显著标出来");
+        Assert.AreEqual("⏸ 已暂停", vm.FeedLabel, "暂停必须显著标出来");
+        Assert.AreEqual("warn", vm.FeedTone);
+        Assert.AreEqual("", vm.FeedTime, "冻住的画面不再报时刻");
+    }
+
+    [TestMethod]
+    public void 指示只按数据说话_没开轮询不叫实时_数据停了说停更()
+    {
+        // 此前的「实时」只看有没有点停止：一个点位都没开轮询时它也亮着
+        MesSnapshot none = Snap(0, "L1");
+        none.Feed = MesFeed.None;
+        (FakeSource src, MesMonitorViewModel vm) = NewVm(none);
+
+        Assert.AreEqual("未采集", vm.FeedLabel);
+        Assert.AreEqual("idle", vm.FeedTone);
+
+        MesSnapshot stale = Snap(0, "L1");
+        stale.Feed = MesFeed.Stale;
+        stale.LastDataAt = new DateTime(2026, 9, 25, 8, 29, 40);
+        src.Next = stale;
+        vm.Refresh();
+
+        Assert.AreEqual("数据停更 · 最后", vm.FeedLabel);
+        Assert.AreEqual("warn", vm.FeedTone);
+        Assert.AreEqual("08:29:40", vm.FeedTime);
+    }
+
+    [TestMethod]
+    public void 一条产线都没有时收起指示_暂停时照样显示()
+    {
+        (_, MesMonitorViewModel vm) = NewVm(new MesSnapshot());
+
+        Assert.AreEqual(System.Windows.Visibility.Collapsed, vm.FeedVisibility, "页面正中已经是「还没有产线」");
+
+        vm.StopLiveCommand.Execute(null);
+        Assert.AreEqual(System.Windows.Visibility.Visible, vm.FeedVisibility);
     }
 
     [TestMethod]

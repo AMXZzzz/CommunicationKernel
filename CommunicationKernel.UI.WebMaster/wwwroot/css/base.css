@@ -335,32 +335,7 @@ button:disabled { cursor: not-allowed; }
     max-width: 180px;
 }
 
-/* 实时脉冲徽标 */
-.live {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: var(--success-bg);
-    color: var(--success-ink);
-    padding: 2px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    white-space: nowrap;
-}
-/* 「实时」徽标的圆点在呼吸：它说的是「数据正在进来」，一个不动的绿点
-   说不出这件事——页面卡死时它也照样绿着。
-
-   呼吸必须和报警的闪<b>长得不一样</b>：这里是一个小圆点的透明度缓慢起伏，
-   报警（.page-mes .state.alarm）是整枚徽标红底硬切。两者都叫「闪」的话，
-   真出报警那一下就被常态的动静淹掉了。 */
-.live::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--success-ink);
-    animation: pulse 1.2s infinite;
-}
+/* 标题栏在线灯的呼吸（见 .status-dot.online）。 */
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 /* 桌面按钮最低 32px：带手套或在触摸一体机上，30px 以下的按钮点不准。
    手机断点里再抬到 40px。 */
@@ -1078,8 +1053,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 .confirm-box p { color: var(--text-muted); margin: 8px 0 4px; line-height: 1.5; }
 
-/* 顶栏在线灯同样在呼吸，理由同 .live。比「实时」慢一拍（1.6s 对 1.2s）：
-   两个绿点同频同相地一起闪，会被眼睛读成一个节拍器，反而更扎眼。 */
+/* 顶栏在线灯在呼吸：它说的是「引擎这会儿还在应答」。
+   MES 页工具栏的数据指示（.page-mes .feed）刻意不呼吸——它后面跟着最新读值的时刻，
+   时刻在走就说明数据在进来；两个绿点一起闪反而像节拍器。 */
 .status-dot.online { animation: pulse 1.6s infinite; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -1869,9 +1845,33 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
    而串起来的表现是「某一页的某个角落忽然错位」，最难查。
    ============================================================================ */
 
-/* 工具栏右侧的周期 / 上次更新 */
-.page-mes .meta { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
-.page-mes .meta b { font-family: var(--font-mono); color: var(--text-muted); font-weight: 500; }
+/* 工具栏右端的数据指示：点 + 字 + 最新读值时刻。
+   不做胶囊：它是状态，不是按钮——一枚带底色的胶囊夹在按钮中间，人会去点它。
+   点的颜色就是全部语义：绿 = 有数据在进来，琥珀 = 停更或已暂停，空心灰 = 没有可采集的点位。 */
+.page-mes .feed {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.page-mes .feed::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    box-sizing: border-box;
+}
+.page-mes .feed b { font-family: var(--font-mono); color: var(--text); font-weight: 500; }
+.page-mes .feed.is-live::before  { background: var(--success-ink); }
+.page-mes .feed.is-stale         { color: var(--warning-ink); }
+.page-mes .feed.is-stale::before { background: var(--warning-ink); }
+.page-mes .feed.is-none::before  { border: 1px solid var(--text-dim); }
+/* 暂停：「⏸」本身就是记号，不再画点；加粗琥珀——冻住的读数和实时的长得一样，必须一眼看出来 */
+.page-mes .feed.is-paused         { color: var(--warning-ink); font-weight: 600; }
+.page-mes .feed.is-paused::before { display: none; }
 
 /* 语义色按钮。启 / 停 / 复三个动作在设备面板上本来就是绿红黄，
    沿用这套颜色，操作员不用重新学一遍。都是描边不是实底——
@@ -2579,23 +2579,6 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     .page-mes .retry-strip .spin { animation: none; border-top-color: var(--warning-ink); }
 }
 
-/* -------------------------------------------------- 暂停徽标 */
-/* 与 .live 同一个位置、同一个尺寸，但不脉动也不用强调色：
-   它表达的是「这里停了」，不该比运行中的状态更抢眼。
-   用琥珀而不是灰——灰会被读成「没启用」，而这是一个需要被注意到的状态。 */
-.page-mes .paused {
-    flex: none;
-    padding: 2px 9px;
-    border: 1px solid rgba(245, 158, 11, .5);
-    border-radius: 999px;
-    background: rgba(245, 158, 11, .12);
-    color: var(--warning-ink);
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: .02em;
-    white-space: nowrap;
-}
-
 /* ============================================================================
    下发确认弹窗
    ----------------------------------------------------------------------------
@@ -3216,6 +3199,15 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-lines .notice { padding: 8px 12px; border-radius: 4px; font-size: 12px; line-height: 1.6; border: 1px solid var(--border); background: var(--bg); color: var(--text-muted); }
 .page-lines .notice.warn { color: var(--warning-ink); border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .1); }
 .page-lines .notice.info { color: var(--text-muted); border-color: rgba(61, 139, 253, .35); background: rgba(61, 139, 253, .06); }
+
+/* 一行说明：常驻的只写「该怎么做」，一行说完；「为什么」放进 title，行尾的 ⓘ 提示那里还有话。
+   此前整线面板里是四段带边框的 .notice，真正要填的输入框被淹在字里。
+   带边框的说明框只留给「做不了、要先去别处」的那一种（.notice.warn）。与桌面版 LC.HintWhy 同一套句子。 */
+.page-lines .hint-line { margin: 0 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.page-lines .hint-line.warn { color: var(--warning-ink); }
+.page-lines .hint-line[title],
+.page-lines .help[title] { cursor: help; }
+.page-lines .why { margin-left: 4px; color: var(--text-dim); }
 
 /* 状态标签 */
 .page-lines .tag {

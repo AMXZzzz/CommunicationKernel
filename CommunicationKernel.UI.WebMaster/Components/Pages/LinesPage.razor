@@ -157,12 +157,12 @@
                                 </div>
 
                                 @* 图例。卡片上那几个记号原先只有 title，要悬停才看得见——
-                                   而「一眼过去这是什么」恰恰不允许悬停。 *@
+                                   而「一眼过去这是什么」恰恰不允许悬停。
+                                   只画记号、每项几个字；「名称与连接继承设备管理」页头已经说过，不再重复。 *@
                                 <div class="pv-ft">
-                                    <span><b class="lg-seq">1</b> = 工位号，即工艺顺序</span>
-                                    <span><b class="lg-n">0</b> = 该站报警定义数</span>
-                                    <span><i class="lg-i">启</i><i class="lg-i off">停</i> = 启停复位点位，虚框为未选</span>
-                                    <span>卡片名称与连接继承设备管理</span>
+                                    <span><b class="lg-seq">1</b> 工位号，拖动卡片调顺序</span>
+                                    <span><b class="lg-n">0</b> 报警条数</span>
+                                    <span><i class="lg-i">启</i><i class="lg-i off">停</i> 点位：实框已选，虚框未选</span>
                                     @if (UnboundText(line) is { Length: > 0 } warn) {
                                         <span class="warn">⚠ @warn</span>
                                     }
@@ -193,7 +193,7 @@
                                                 <option value="@d.RouteId">@DeviceLabel(d)</option>
                                             }
                                         </select>
-                                        <span class="help"><b>不参与启停</b>，只用来提供整线状态点位、产线级报警与 KPI 取值。现场没有单独的线主控 PLC 就留空。更换后下方点位要重新指定——旧选择指向的是另一台设备的变量</span>
+                                        <span class="help" title="只提供整线状态点位、产线报警与 KPI 的取值来源，启停复位照旧按工站下发。换了线主控，下方的整线状态点位与产线报警要重新选——旧的选择指向另一台设备的变量。">不参与启停；没有单独的线主控 PLC 就留空。<span class="why">ⓘ</span></span>
                                     </div>
                                 </div>
 
@@ -204,16 +204,15 @@
                                     </div>
                                     @* 整线的启停复位不在这里配，也不该在这里配：
                                        一条产线由一个个工站控制器组成，整线启动是把启动挨个写给
-                                       每一台工站。此处只剩一个可选的状态点位。 *@
-                                    <div class="notice info">
-                                        <b>整线启停不在这里配。</b>MES 页的「启动 / 停止 / 复位」会把指令
-                                        挨个下发到<b>下面每一个工站</b>的对应点位，连不上的那台自动跳过。
-                                        要改启停点位，点工艺流里的工站卡片。
+                                       每一台工站。此处只剩一个可选的状态点位。
+                                       来这里找启停的人只需要知道「去哪配」，一行指路就够了——
+                                       此前是两段带边框的说明，真正要填的只有下面那一格。 *@
+                                    <div class="hint-line" title="MES 页的「启动 / 停止 / 复位」会挨个写给每个工站的对应点位，连不上的那台自动跳过。">
+                                        启停复位按工站逐台下发，点位在上面的工站卡片里选。<span class="why">ⓘ</span>
                                     </div>
                                     @if (line.ControllerRouteId.Length == 0) {
-                                        <div class="notice">
-                                            没有线主控时整线状态由工站推导：有一站报警即报警，全部离线即离线，
-                                            有人在跑即运行。够用就不必选线主控。
+                                        <div class="hint-line" title="任一站报警即报警，全部离线即离线，有站在运行即运行。够用就不必选线主控。">
+                                            未选线主控：整线状态由各工站推导。<span class="why">ⓘ</span>
                                         </div>
                                     } else {
                                         <div class="bind">
@@ -226,9 +225,10 @@
                                         <div><span class="stx run">RUN</span>=<input class="mono" value="@line.StateMap.Run" @onchange="e => Set(() => line.StateMap.Run = e.Value?.ToString() ?? string.Empty)" /></div>
                                         <div><span class="stx stop">STOP</span>=<input class="mono" value="@line.StateMap.Stop" @onchange="e => Set(() => line.StateMap.Stop = e.Value?.ToString() ?? string.Empty)" /></div>
                                         <div><span class="stx alarm">ALARM</span>=<input class="mono" value="@line.StateMap.Alarm" @onchange="e => Set(() => line.StateMap.Alarm = e.Value?.ToString() ?? string.Empty)" /></div>
-                                        <div><span class="stx off">OFFLINE</span><span class="tag">路由离线时</span></div>
+                                        <div><span class="stx off">OFFLINE</span><span class="tag">设备连不上时</span></div>
                                     </div>
-                                    <div class="notice">「脉冲」= 写入后按设定时长自动写 0。PLC 侧多用上升沿触发，一直保持 1 会让下一次触发丢失，而人手动写 0 又常常忘。</div>
+                                    @* 原先这里还有一段「脉冲」说明——整线这一块只有一个只读的状态点位，
+                                       根本没有可写的点，那段话属于工站面板，已挪过去。 *@
                                 </div>
 
                                 @* ============ 可下发参数 ============ *@
@@ -241,11 +241,8 @@
                                         <span class="r"><span class="tag @(line.Params.Count > 0 ? "ok" : null)">@line.Params.Count 个</span></span>
                                     </div>
 
-                                    <div class="notice info">
-                                        配好之后，MES 页这条线的头部会出现输入框，填个值按「下发」就<b>一次写给全线</b>。
-                                        在这里起个名字，再到下面工艺流的<b>工站卡片</b>里为每一站选一条变量——
-                                        同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样。
-                                        某一站没有这个参数就不用选，下发时自动跳过。
+                                    <div class="hint-line" title="配好之后 MES 页这条线的头部会出现输入框，填个值按「下发」就一次写给全线。同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样，所以要按站各选一条变量；某一站没有这个参数就留空，下发时自动跳过。">
+                                        在这里起名，再到各工站卡片里为它选变量；MES 页可一次写给全线。<span class="why">ⓘ</span>
                                     </div>
 
                                     @if (line.Params.Count > 0) {
@@ -284,7 +281,7 @@
                                     </div>
                                 </div>
 
-                                @AlarmBlock("产线报警", line.ControllerRouteId, line.Alarms)
+                                @AlarmBlock("产线报警", line.ControllerRouteId, line.Alarms, station: false)
 
                                 <div class="blk view">
                                     <div class="blk-t">产线 KPI（可选）</div>
@@ -318,7 +315,9 @@
                                         控制与状态
                                         <span class="r"><span class="tag @(st.BoundCount == 4 ? "ok" : "warn")">@st.BoundCount/4</span></span>
                                     </div>
-                                    <div class="notice info">下拉只列出这台设备在「变量配置」里已有的变量。缺什么变量，先去那边加，再回来选。</div>
+                                    <div class="hint-line" title="下拉只列出这台设备在「变量配置」里已有的变量，缺的先去那边加。PLC 侧多用上升沿触发：一直保持 1，下一次触发就丢了；而人手动写 0 又常常忘，所以启停复位默认用脉冲。">
+                                        变量来自这台设备的变量配置 · 「脉冲」= 写入后按时长自动写回 0<span class="why">ⓘ</span>
+                                    </div>
                                     <div class="bind">
                                         <span class="h">用途</span><span class="h">该设备变量</span><span class="h">写入值 / 方式</span>
                                         @PointRow("状态", st.RouteId, st.State, readOnly: true)
@@ -350,7 +349,7 @@
                                     </div>
                                 </div>
 
-                                @AlarmBlock("工站报警", st.RouteId, st.Alarms)
+                                @AlarmBlock("工站报警", st.RouteId, st.Alarms, station: true)
 
                                 <div class="blk view">
                                     <div class="blk-t">
@@ -617,18 +616,32 @@
     /// <param name="title">块标题。</param>
     /// <param name="routeId">规则所属设备，决定变量下拉的范围。</param>
     /// <param name="rules">被编辑的规则列表。</param>
-    private RenderFragment AlarmBlock(string title, string routeId, List<WebAlarmRule> rules) =>
+    /// <param name="station">工站报警为 true；决定块顶那一行说明写什么。</param>
+    private RenderFragment AlarmBlock(string title, string routeId, List<WebAlarmRule> rules, bool station) =>
         @<div class="blk alarm">
             <div class="blk-t">
                 @title
                 <span class="r"><span class="tag @(rules.Count > 0 ? "sev-c" : null)">@rules.Count 条</span></span>
             </div>
 
+            @* 一行说「这里判的是什么 / 会怎样」，与桌面版同一句。
+               没有设备可判（只会发生在产线报警、没选线主控时）就说该怎么办，不给添加按钮。 *@
             @if (routeId.Length == 0)
             {
-                <div class="notice warn">先选好设备，才能从它的变量里挑判断依据。</div>
+                <div class="hint-line warn">先选线主控才能添加；也可以把报警配在对应的工站上。</div>
+            }
+            else if (station)
+            {
+                <div class="hint-line" title="MES 页清除报警后仍需人工按启动——这是故意的：报警刚消失就自动复产，等于没人确认过现场。">
+                    「严重」会挡住本站启动，「预警」只提示；报警清除后要人工再启动。<span class="why">ⓘ</span>
+                </div>
             }
             else
+            {
+                <div class="hint-line">判断的是线主控上的变量。</div>
+            }
+
+            @if (routeId.Length > 0)
             {
                 <div class="alm">
                     <span class="h">该设备变量</span><span class="h">触发条件</span>
@@ -691,11 +704,12 @@
                     }
                 </div>
 
+                @* 「比较方式随变量类型变」原先是按钮旁一段常驻的话——选了变量之后下拉自己就只剩能用的几项，
+                   看的人用不着先读这句；挪进按钮的悬停说明。 *@
                 <div class="alm-add">
                     <button class="btn-sm dashed" type="button"
+                            title="比较方式随所选变量的类型变：线圈只有通断，整数才有「第 N 位」，浮点只能比大小。"
                             @onclick="() => Set(() => rules.Add(new WebAlarmRule()))">＋ 添加@(title)</button>
-                    可选的比较方式随变量类型变：线圈只有通断，整数才有「第 N 位」，
-                    浮点只能比大小
                 </div>
             }
         </div>;

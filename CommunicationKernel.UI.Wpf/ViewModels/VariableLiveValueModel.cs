@@ -71,6 +71,10 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
                 // 只在成功时记的话，一条一直读失败的变量看起来会像「很久没读了」，
                 // 而它其实每个周期都在读——两种情况的处置完全不同。
                 item.LastReadAt = DateTime.Now;
+
+                // 读成功才记：「数据是什么时候的」只能由成功的那一次回答
+                if (string.IsNullOrWhiteSpace(update.Error))
+                    item.LastGoodAt = item.LastReadAt;
             });
         }
 

@@ -129,15 +129,16 @@
             <Setter Property="Margin" Value="0 0 0 10"/>
         </Style>
 
-        <!-- 说明条。配置项旁边那些「为什么」必须常驻，不能靠悬停：
-             现场配线的人手上往往还拿着别的东西，腾不出手去悬停。 -->
-        <Style x:Key="LC.Notice" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.App}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
-            <Setter Property="Padding" Value="9 7"/>
+        <!-- 一行说明：常驻的只写「该怎么做」，一行说完；「为什么」放进悬停，行尾的 ⓘ 提示那里还有话。
+             此前这些是一段段带边框的说明框——整线面板里就有四个，真正要填的输入框反而被淹在字里，
+             人不读，读了也记不住哪句对应哪个框。
+             「该怎么做」仍然常驻而不是全塞进悬停：现场配线的人手上常拿着别的东西，腾不出手去悬停。
+             Web 端产线配置页用的是同一套句子（.hint-line）。 -->
+        <Style x:Key="LC.HintWhy" TargetType="TextBlock" BasedOn="{StaticResource LC.Hint}">
+            <Setter Property="Cursor" Value="Help"/>
             <Setter Property="Margin" Value="0 0 0 8"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="30000"/>
         </Style>
 
         <!-- 一条报警规则。
@@ -506,21 +507,34 @@
                                     HorizontalAlignment="Left" Margin="0 2 0 0"
                                     Command="{Binding ShowAddStationCommand}"/>
 
-                            <!-- 图例。卡片上那几个记号不能只靠悬停——
-                                 「一眼过去这是什么」恰恰不允许悬停。 -->
-                            <Border Background="{StaticResource SF.Brush.Bg.App}"
-                                    CornerRadius="4" Padding="9 6" Margin="0 10 0 0">
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource LC.Hint}"
-                                               Text="圆圈里的数字 = 工位号，即工艺顺序（按住卡片拖动可调整）· 启/停/复/态 = 四个点位，琥珀色为未选 · 卡片名称与连接继承设备管理"/>
-                                    <TextBlock Style="{StaticResource LC.Hint}"
-                                               Margin="0 4 0 0"
-                                               Visibility="{Binding UnboundWarningVisibility}"
-                                               Foreground="{StaticResource SF.Brush.Status.Warning}">
-                                        <Run Text="⚠ "/><Run Text="{Binding UnboundWarning, Mode=OneWay}"/>
-                                    </TextBlock>
-                                </StackPanel>
-                            </Border>
+                            <!-- 图例。卡片上那几个记号不能只靠悬停——「一眼过去这是什么」恰恰不允许悬停。
+                                 但图例画的是记号本身，不写成一整句话：此前是一行
+                                 「圆圈里的数字 = 工位号……琥珀色为未选……」的长句，要从头读到尾才对得上号。
+                                 「名称与连接继承设备管理」已经在页头说过，这里不再重复。 -->
+                            <WrapPanel Margin="0 10 0 0">
+                                <Border Background="{StaticResource SF.Brush.Bg.App}"
+                                        CornerRadius="8" Width="16" Height="16" VerticalAlignment="Center">
+                                    <TextBlock Text="1" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                </Border>
+                                <TextBlock Style="{StaticResource LC.Hint}" Text="工位号，拖动卡片调顺序"
+                                           VerticalAlignment="Center" Margin="6 0 18 0"/>
+                                <Border Style="{StaticResource LC.PointChip}" VerticalAlignment="Center">
+                                    <TextBlock Text="启" FontSize="10"/>
+                                </Border>
+                                <Border Style="{StaticResource LC.PointChip}" VerticalAlignment="Center"
+                                        BorderBrush="{StaticResource SF.Brush.Status.Warning}" Opacity="0.7">
+                                    <TextBlock Text="停" FontSize="10"/>
+                                </Border>
+                                <TextBlock Style="{StaticResource LC.Hint}" Text="点位：绿框已选，琥珀框未选"
+                                           VerticalAlignment="Center" Margin="2 0 0 0"/>
+                            </WrapPanel>
+                            <TextBlock Style="{StaticResource LC.Hint}"
+                                       Margin="0 6 0 0"
+                                       Visibility="{Binding UnboundWarningVisibility}"
+                                       Foreground="{StaticResource SF.Brush.Status.Warning}">
+                                <Run Text="⚠ "/><Run Text="{Binding UnboundWarning, Mode=OneWay}"/>
+                            </TextBlock>
                         </StackPanel>
                     </Border>
 
@@ -540,8 +554,10 @@
                                               SelectedValue="{Binding SelectedLine.ControllerRouteId, Mode=TwoWay}"
                                               SelectionChanged="Controller_Changed"/>
                                 </StackPanel>
-                                <TextBlock Style="{StaticResource LC.Hint}"
-                                           Text="不参与启停，只用来提供整线状态点位、产线级报警与 KPI 取值。现场没有单独的线主控 PLC 就留空。更换后下方点位要重新指定——旧选择指向的是另一台设备的变量。"/>
+                                <TextBlock Style="{StaticResource LC.HintWhy}" Margin="0"
+                                           ToolTip="只提供整线状态点位、产线报警与 KPI 的取值来源，启停复位照旧按工站下发。换了线主控，下方的整线状态点位与产线报警要重新选——旧的选择指向另一台设备的变量。">
+                                    <Run Text="不参与启停；没有单独的线主控 PLC 就留空。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
                             </StackPanel>
                         </Border>
 
@@ -550,19 +566,18 @@
                                 <TextBlock Text="整线状态" Style="{StaticResource LC.SectionTitle}"/>
 
                                 <!-- 整线的启停复位不在这里配，也不该在这里配：
-                                     一条产线由一个个工站控制器组成，整线启动是把启动挨个写给每一台工站。 -->
-                                <Border Style="{StaticResource LC.Notice}">
-                                    <TextBlock Style="{StaticResource LC.Hint}">
-                                        <Run Text="整线启停不在这里配。" FontWeight="Bold"/>
-                                        <Run Text="MES 页的「启动 / 停止 / 复位」会把指令挨个下发到下面每一个工站的对应点位，连不上的那台自动跳过。要改启停点位，点工艺流里的工站卡片。"/>
-                                    </TextBlock>
-                                </Border>
+                                     一条产线由一个个工站控制器组成，整线启动是把启动挨个写给每一台工站。
+                                     来这里找启停的人只需要知道「去哪配」，一行指路就够了。 -->
+                                <TextBlock Style="{StaticResource LC.HintWhy}"
+                                           ToolTip="MES 页的「启动 / 停止 / 复位」会挨个写给每个工站的对应点位，连不上的那台自动跳过。">
+                                    <Run Text="启停复位按工站逐台下发，点位在上面的工站卡片里选。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
 
-                                <Border Style="{StaticResource LC.Notice}"
-                                        Visibility="{Binding NoControllerHintVisibility}">
-                                    <TextBlock Style="{StaticResource LC.Hint}"
-                                               Text="没有线主控时整线状态由工站推导：有一站报警即报警，全部离线即离线，有人在跑即运行。够用就不必选线主控。"/>
-                                </Border>
+                                <TextBlock Style="{StaticResource LC.HintWhy}"
+                                           Visibility="{Binding NoControllerHintVisibility}"
+                                           ToolTip="任一站报警即报警，全部离线即离线，有站在运行即运行。够用就不必选线主控。">
+                                    <Run Text="未选线主控：整线状态由各工站推导。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
 
                                 <StackPanel Visibility="{Binding ControllerStateVisibility}">
                                     <StackPanel Orientation="Horizontal" Margin="0 0 0 6">
@@ -596,7 +611,7 @@
                                              Style="{StaticResource SF.Style.DialogTextBox}"
                                              Width="56" Height="26" FontSize="12" Margin="0 0 14 0"
                                              LostFocus="Edit_Committed"/>
-                                    <TextBlock Text="OFFLINE = 路由离线时"
+                                    <TextBlock Text="OFFLINE = 设备连不上时"
                                                Style="{StaticResource LC.FieldLabel}"/>
                                 </StackPanel>
                             </StackPanel>
@@ -618,11 +633,10 @@
                                         </TextBlock>
                                     </Border>
                                 </DockPanel>
-                                <Border Style="{StaticResource LC.Notice}">
-                                    <TextBlock Style="{StaticResource LC.Hint}" TextWrapping="Wrap">
-                                        <Run Text="配好之后，MES 页这条线的头部会出现输入框，填个值按「下发」就"/><Run Text="一次写给全线" FontWeight="SemiBold"/><Run Text="。在这里起个名字，再到上面工艺流的工站卡片里为每一站选一条变量——同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样。某一站没有这个参数就不用选，下发时自动跳过。"/>
-                                    </TextBlock>
-                                </Border>
+                                <TextBlock Style="{StaticResource LC.HintWhy}"
+                                           ToolTip="配好之后 MES 页这条线的头部会出现输入框，填个值按「下发」就一次写给全线。同一个「节拍设定」在不同品牌的 PLC 上地址和数据类型都不一样，所以要按站各选一条变量；某一站没有这个参数就留空，下发时自动跳过。">
+                                    <Run Text="在这里起名，再到各工站卡片里为它选变量；MES 页可一次写给全线。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
 
                                 <!-- 表头：只在有参数时出现 -->
                                 <Grid Margin="8 2 8 4" Visibility="{Binding ParamHeaderVisibility}">
@@ -706,8 +720,14 @@
                                             HorizontalAlignment="Right"
                                             Command="{Binding AddLineAlarmCommand}"/>
                                 </Grid>
+                                <!-- 没选线主控时「＋ 加一条」不可用（见 AddLineAlarmCommand），这里说为什么、该怎么办 -->
                                 <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
-                                           Text="判的是线主控上的变量。没选线主控时这里没有可选变量——整线报警请改配在对应的工站上。"/>
+                                           Visibility="{Binding ControllerStateVisibility}"
+                                           Text="判断的是线主控上的变量。"/>
+                                <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
+                                           Visibility="{Binding NoControllerHintVisibility}"
+                                           Foreground="{StaticResource SF.Brush.Status.WarningInk}"
+                                           Text="先选线主控才能添加；也可以把报警配在对应的工站上。"/>
                                 <ItemsControl ItemsSource="{Binding LineAlarms}"
                                               ItemTemplate="{StaticResource LC.AlarmRowTemplate}"/>
                             </StackPanel>
@@ -747,12 +767,10 @@
                                 </Grid>
 
                                 <TextBlock Text="点位" Style="{StaticResource LC.SectionTitle}"/>
-                                <Border Style="{StaticResource LC.Notice}">
-                                    <TextBlock Style="{StaticResource LC.Hint}">
-                                        <Run Text="「脉冲」= 写入后按设定时长自动写 0。" FontWeight="Bold"/>
-                                        <Run Text="PLC 侧多用上升沿触发，一直保持 1 会让下一次触发丢失，而人手动写 0 又常常忘。"/>
-                                    </TextBlock>
-                                </Border>
+                                <TextBlock Style="{StaticResource LC.HintWhy}"
+                                           ToolTip="下拉只列出这台设备在「变量配置」里已有的变量，缺的先去那边加。PLC 侧多用上升沿触发：一直保持 1，下一次触发就丢了；而人手动写 0 又常常忘，所以启停复位默认用脉冲。">
+                                    <Run Text="变量来自这台设备的变量配置 · 「脉冲」= 写入后按时长自动写回 0"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
 
                                 <!-- 状态点位没有写入值和脉冲：它是读的 -->
                                 <Grid Margin="0 0 0 6">
@@ -880,8 +898,10 @@
                                             HorizontalAlignment="Right"
                                             Command="{Binding AddStationAlarmCommand}"/>
                                 </Grid>
-                                <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
-                                           Text="级别为「严重」的报警会挡住该站的启动，「预警」只提示。MES 页清除报警后仍需人工按启动——这是故意的，报警刚消失就自动复产等于没人确认过现场。"/>
+                                <TextBlock Style="{StaticResource LC.HintWhy}"
+                                           ToolTip="MES 页清除报警后仍需人工按启动——这是故意的：报警刚消失就自动复产，等于没人确认过现场。">
+                                    <Run Text="「严重」会挡住本站启动，「预警」只提示；报警清除后要人工再启动。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                </TextBlock>
                                 <ItemsControl ItemsSource="{Binding StationAlarms}"
                                               ItemTemplate="{StaticResource LC.AlarmRowTemplate}"/>
                             </StackPanel>
@@ -893,8 +913,10 @@
                             Visibility="{Binding AddStationPanelVisibility}">
                         <StackPanel>
                             <TextBlock Text="添加工站" Style="{StaticResource LC.SectionTitle}"/>
-                            <TextBlock Style="{StaticResource LC.Hint}" Margin="0 0 0 8"
-                                       Text="从设备管理里挑一台设备加到工艺流末尾。同一台设备在一条线上只能出现一次——出现两次的话，整线启停会给它发两遍，脉冲点位上第二帧可能落在第一帧的复位之后。"/>
+                            <TextBlock Style="{StaticResource LC.HintWhy}"
+                                       ToolTip="出现两次的话，整线启停会给它发两遍，脉冲点位上第二帧可能落在第一帧的复位之后。">
+                                <Run Text="从设备管理挑一台加到末尾；同一台设备在一条线上只能出现一次。"/><Run Text=" ⓘ" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                            </TextBlock>
                             <StackPanel Orientation="Horizontal">
                                 <ComboBox Width="320" Height="28" FontSize="12" Margin="0 0 8 0"
                                           Style="{StaticResource SF.Style.ComboBox}"

@@ -63,15 +63,22 @@
             @(snap.ActiveAlarmCount > 0 ? "! 活动报警 " + snap.ActiveAlarmCount : "报警记录 " + snap.Alarms.Count)
         </button>
 
-        @* 暂停时必须显著标出来。一屏冻住的读数，和实时的长得一模一样——
-           不标的话，操作员会拿着十分钟前的状态去下判断 *@
+        @* 数据指示：点 + 字，只按数据本身说话（见 MesFeed）。
+           此前是一个呼吸的「实时」胶囊加「周期 · 上次」：没点停止就亮，
+           哪怕旁边写着「周期 未轮询」；「上次」是页面重算的时刻，数据停了它也照走。
+           不做胶囊——它是状态，不是按钮。时刻取本页最新一次真实读值。
+           暂停同样在这里、琥珀色：一屏冻住的读数和实时的长得一模一样，必须显著标出来。
+           一条产线都没有时收起：页面正中已经是「还没有产线」，再挂一个「未采集」只是噪音。 *@
         @if (!_live) {
-            <span class="paused" title="显示已冻结，后台轮询照常">⏸ 已暂停</span>
-        } else if (Session.Online) {
-            @* 脉冲徽标只在真的连着 Host 时出现——离线还闪「实时」是假信号 *@
-            <span class="live">实时</span>
+            <span class="feed is-paused" title="本页显示已冻结，后台轮询照常。点「开始监控」恢复。">⏸ 已暂停</span>
+        } else if (snap.LineCount > 0) {
+            <span class="feed @FeedClass(snap.Feed)" title="@FeedTip(snap)">
+                @FeedLabel(snap.Feed)
+                @if (snap.LastDataAt is DateTime at) {
+                    <b>@at.ToString("HH:mm:ss")</b>
+                }
+            </span>
         }
-        <span class="meta">周期 <b>@snap.PollText</b> · 上次 <b>@snap.LastUpdate</b></span>
     </div>
 
     @* 有指令在保持。这一条<b>必须常驻可见</b>：后台每几秒就核一次，掉出目标状态的
@@ -799,6 +806,34 @@
         _live = on;
         StateHasChanged();
     }
+
+    // ------------------------------------------------------------------------
+    // 数据指示（工具栏右端）。三处文案与桌面版 MesMonitorViewModel.Feed* 一致。
+    // ------------------------------------------------------------------------
+
+    /// <summary>指示的样式类：决定点的颜色。</summary>
+    private static string FeedClass(MesFeed feed) => feed switch
+    {
+        MesFeed.Live  => "is-live",
+        MesFeed.Stale => "is-stale",
+        _             => "is-none",
+    };
+
+    /// <summary>指示的文字：常驻的只留一个词，原因放进 title。</summary>
+    private static string FeedLabel(MesFeed feed) => feed switch
+    {
+        MesFeed.Live  => "实时",
+        MesFeed.Stale => "数据停更 · 最后",
+        _             => "未采集",
+    };
+
+    /// <summary>悬停说明：「为什么 / 怎么办」。</summary>
+    private static string FeedTip(MesSnapshot snap) => snap.Feed switch
+    {
+        MesFeed.Live  => "采集周期 " + snap.PollText + "，时刻是本页最新一次读值。",
+        MesFeed.Stale => "本页的点位都超过时限没有新读值：设备掉线，或通讯引擎断开。时刻是最后一次读值。",
+        _             => "本页用到的点位都没开轮询，数值不会自动更新。到「变量配置」为它们打开轮询。",
+    };
 
     /// <summary>退订两个事件；两个 Store 都是单例，漏退会泄漏本组件。</summary>
     public void Dispose()
