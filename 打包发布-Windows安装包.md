@@ -33,7 +33,7 @@ Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓�
 - [桌面版（WPF）安装包做了什么](#桌面版wpf安装包做了什么)
   - [装完先看这四样](#装完先看这四样)
   - [桌面版的发布优化](#桌面版的发布优化)
-  - [打包前的六道校验](#打包前的六道校验)
+  - [打包前的七道校验](#打包前的七道校验)
 - [自包含还是框架依赖](#自包含还是框架依赖)
 - [版本号：打包时刻](#版本号打包时刻)
 - [文件清单](#文件清单)
@@ -237,12 +237,18 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
   这个条件不能去掉：`PublishReadyToRun` 要求有 `RuntimeIdentifier`，不带 `-r` 的 `dotnet publish` 会直接报错。
   开发机上省下的那几十毫秒不算什么，现场工控机比开发机慢得多，JIT 省下的是人盯着屏幕等的时间。
 
-**WinForms 的那 18 MB 去不掉。** 产物里有 `System.Windows.Forms.dll`（12.9 MB）与
-`System.Windows.Forms.Design.dll`（5.3 MB），程序一行都没用到——它们来自 Windows Desktop 运行时包，
-自包含发布是整包复制，而 WPF 不支持裁剪（trimming）。手工删这几个文件能让包变小，
-但没有任何官方保证，别这么干。
+**WinForms 的那 18 MB 去不掉，也不能删。** 产物里有 `System.Windows.Forms.dll`（12.9 MB）与
+`System.Windows.Forms.Design.dll`（5.3 MB）。它们来自 Windows Desktop 运行时包，自包含发布是整包复制，
+而 WPF 不支持裁剪（trimming）。而且桌面版的**托盘图标**用的就是 WinForms 的 `NotifyIcon`
+（WPF 自身没有托盘 API），手工删掉这几个文件，托盘就起不来了。
 
-### 打包前的六道校验
+**串口库由宿主提供。** 三个宿主（桌面版、Web 版、Hosting.App）都直接引用了 `System.IO.Ports`，
+插件加载器对 `System.*` 一律优先用宿主那一份。此前宿主不带、只由串口插件自带时，同一个程序集
+在两个加载上下文里各有一份，桌面版里枚举串口会抛 `FileLoadException` 而被静默吞掉——
+现场表现是「串口号」下拉永远是空的。桌面版打包时会校验根目录有没有 `System.IO.Ports.dll`，
+缺了直接中止（Web 版是单文件发布，这个库打进了 exe 里，查不到文件，靠同一个引用保证）。
+
+### 打包前的七道校验
 
 `build-installer.ps1` 在编译安装包**之前**逐项检查发布产物，任何一项不过就中止。
 这几道不是走过场——下面每一条都对应一种「安装包能正常打出来、也能正常装完，
@@ -255,6 +261,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 | **不能**混进 `CommunicationKernel.Hosting.App.exe` | 它是框架依赖的 apphost，还会和本程序抢宿主互斥量 |
 | `coreclr.dll`、`hostfxr.dll`、`PresentationFramework.dll`、`Kestrel.Core.dll` 都在 | 自包含没生效。装到没有 .NET 的机器上双击「什么都不发生」（WinExe 无控制台） |
 | `plugins\` 里正好 5 个插件 DLL | 插件缺失时程序不报错，只是一个协议都用不了 |
+| 根目录有 `System.IO.Ports.dll` | 宿主没带串口库时，插件自带的那份会撞程序集身份，「串口号」下拉永远为空，只有配串口设备时才发现 |
 | 安装包文件确实生成了 | Inno 编译中途失败也可能返回 0 |
 
 ---

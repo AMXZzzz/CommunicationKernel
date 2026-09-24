@@ -217,6 +217,13 @@ function Publish-Wpf {
                      'CommunicationKernel.Hosting.App.dll')) {
         if (-not (Test-Path (Join-Path $publishIn $p))) { throw "Wpf 发布产物缺少: $p" }
     }
+
+    # 串口库必须由宿主提供（在根目录），而不只是插件自带那一份。
+    # 缺了它，插件自带的那份会与宿主撞程序集身份，枚举串口时抛异常，
+    # 现场表现是「串口号」下拉永远为空——安装、启动都正常，只有配串口设备时才发现
+    if (-not (Test-Path (Join-Path $publishIn 'System.IO.Ports.dll'))) {
+        throw "Wpf 发布产物根目录缺少 System.IO.Ports.dll：宿主必须自带串口库，见 PluginLoadContext 与 UI.Wpf.csproj 的同名引用。"
+    }
     $plugins = Assert-Plugins $publishIn
 
     # 带出来的 appsettings.json 必须是本项目那份。此前它被随项目引用带来的
