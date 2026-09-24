@@ -39,6 +39,17 @@
     <RootNamespace>CommunicationKernel.UI.Wpf</RootNamespace>
 
     <!--
+      程序图标：exe 文件、任务栏、Alt+Tab、托盘都用它（托盘从 exe 里取，见 WpfTrayIcon）。
+      与 Web 版同一个图标——是同一个产品。不设的话是 Windows 默认的空白窗口图标，
+      现场在一排程序里找不到它。
+
+      必须放在这个<b>不带条件</b>的组里。此前它在下面那个「指定了 RuntimeIdentifier 才生效」
+      的组里，只有打安装包那条路径带图标；dotnet build / dotnet run / VS 里 F5 出来的 exe
+      没有图标，托盘右下角显示的是系统默认图标——而发布产物是好的，很难联想到原因。
+    -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
+
+    <!--
       只带中文（与 en 兜底）的本地化资源。
 
       自包含产物默认会把运行时的 13 份语言资源全带上——cs/de/es/fr/it/ja/ko/pl/
@@ -75,10 +86,6 @@
       Hosting.App 的 Main 从不执行。
     -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
-
-    <!-- 程序图标：exe 文件、任务栏、Alt+Tab 都用它。与 Web 版同一个图标——是同一个产品。
-         不设的话任务栏上是 Windows 默认的空白窗口图标，现场在一排程序里找不到它。 -->
-    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
