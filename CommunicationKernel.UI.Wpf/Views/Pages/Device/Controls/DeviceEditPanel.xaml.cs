@@ -545,6 +545,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             if (txtRouteId != null)
                 txtRouteId.Text = isNew ? "（保存后自动分配）" : (info.Id ?? "");
 
+            // 标题与删除按钮按「新增 / 编辑」切换（与 Web 端一致）。
+            // 此前标题一律是「编辑设备」，新增时还摆着一个「删除设备」——
+            // 删一台还没存下来的设备没有意义，点了只会报一句莫名其妙的错
+            if (txtTitle != null)
+                txtTitle.Text = isNew ? "添加设备" : "编辑设备";
+            if (btnDelete != null)
+                btnDelete.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
+
             // 站号：设备级配置。变量地址因此可以保持干净（DT100 而非 01:DT100）
             if (txtStationNo != null)
                 txtStationNo.Text = info.StationNo > 0 ? info.StationNo.ToString() : "1";

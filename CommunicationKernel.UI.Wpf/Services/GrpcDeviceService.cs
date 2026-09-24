@@ -328,6 +328,17 @@ namespace CommunicationKernel.UI.Wpf.Services
                 (bool removed, string rmCode, string rmMsg) =
                     await _client.RemoveRouteAsync(info.Id).ConfigureAwait(false);
 
+                // 宿主上本来就没有这条路由：这台设备当前没连着（添加时没连上、
+                // 被断开过、或宿主重启后还没对账）。配置上面已经存好了，这就够了——
+                // 与 Web 端「编辑只存配置」一致，不替人去连，也不报错。
+                // 此前这里一律按「注销失败」处理，改个名字保存就弹一句
+                // 「无法注销原有连接（route not found）」，而配置其实早已存下。
+                if (!removed && IsRouteAbsent(rmCode))
+                {
+                    ShowOfflinePlaceholder(info.Id);
+                    return;
+                }
+
                 if (!removed)
                 {
                     // 注销失败则不再尝试注册，否则必然撞上 "route_id already registered"
@@ -394,11 +405,19 @@ namespace CommunicationKernel.UI.Wpf.Services
                 if (RegisterFailure.ShouldKeepConfiguration(code))
                 {
                     _log?.Warn("Device", string.Format(
-                        "{0}：{1} 暂时连不上，配置已保留，将由对账自动补注册 [{2}] {3}",
+                        "{0}：{1} 暂时连不上，配置已保留 [{2}] {3}",
                         actionLabel, routeId, code, msg));
-                    RaiseFailure(string.Format(
-                        "{0}：目标暂时连不上（{1}）。配置已保存，设备以离线显示，可达后自动接入。",
-                        actionLabel, string.IsNullOrWhiteSpace(msg) ? code : msg));
+
+                    // 新增设备连不上时<b>不弹框</b>，与 Web 端「保存只写配置」一致：
+                    // 在办公室里先把现场的设备配好是常态，那时 PLC 本来就不在线。
+                    // 弹一个「目标计算机积极拒绝」，人第一反应是「添加失败了」，
+                    // 而配置其实已经存下，卡片上写着「未连接 · 点下方「连接」」。
+                    // 改参数（更新设备）照旧弹：那是在改一台原本连着的设备，改完连不上值得说一声
+                    if (actionLabel != "添加设备")
+                        RaiseFailure(string.Format(
+                            "{0}：目标暂时连不上（{1}）。配置已保存，设备以离线显示；可达后在卡片上点「连接」。",
+                            actionLabel, string.IsNullOrWhiteSpace(msg) ? code : msg));
+
                     ShowOfflinePlaceholder(routeId);
                     return;
                 }
@@ -555,6 +574,67 @@ namespace CommunicationKernel.UI.Wpf.Services
         }
 
         /// <summary>
+        /// 为「连接」按本地配置注册路由。
+        /// </summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <param name="ct">取消令牌。</param>
+        /// <returns>
+        /// (宿主上是否已有这条路由, 失败原因)。已经注册过的路由也算成功——
+        /// 宿主拒绝重复注册（RouteBusy），而「已经在」正是连接想要的结果。
+        /// </returns>
+        /// <remarks>
+        /// 不走 <see cref="EnsureRouteAsync"/>：那是后台对账用的，失败只记日志、
+        /// 并按闸门限流（5 秒内重复请求直接合并成失败）。人亲手点「连接」时，
+        /// 要的是这一次的真实结果和原因，不能被上一次对账的节流挡掉。
+        /// </remarks>
+        private async Task<(bool Present, string Reason)> RegisterForConnectAsync(string routeId, CancellationToken ct)
+        {
+            DeviceConfigStore.DeviceRecord record = _config.Get(routeId);
+            if (record == null)
+                return (false, "本地找不到这台设备的配置");
+
+            try
+            {
+                string transportKind = string.IsNullOrWhiteSpace(record.TransportKind)
+                    ? "Tcp"
+                    : record.TransportKind.Trim();
+
+                string station = !string.IsNullOrWhiteSpace(record.Station)
+                    ? record.Station.Trim()
+                    : (record.StationNo > 0 ? record.StationNo.ToString() : string.Empty);
+
+                (bool success, string code, string msg, string _) =
+                    await _client.RegisterRouteAsync(
+                        routeId,
+                        record.Protocol ?? string.Empty,
+                        transportKind,
+                        record.Ip ?? string.Empty,
+                        record.Port,
+                        station,
+                        record.SerialPort ?? string.Empty,
+                        record.BaudRate,
+                        record.MinIoIntervalMs,
+                        ct
+                    ).ConfigureAwait(false);
+
+                if (success || string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase))
+                    return (true, null);
+
+                _log?.Warn("Device", string.Format("连接 {0} 失败 [{1}] {2}", routeId, code, msg));
+                return (false, string.IsNullOrWhiteSpace(msg) ? code : msg);
+            }
+            catch (OperationCanceledException)
+            {
+                return (false, "已取消");
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn("Device", string.Format("连接 {0} 异常: {1}", routeId, ex.Message));
+                return (false, ex.Message);
+            }
+        }
+
+        /// <summary>
         /// 服务端是不是「本来就没有这条路由」。
         /// </summary>
         /// <param name="errorCode">RemoveRoute 返回的错误码字面量。</param>
@@ -655,9 +735,25 @@ namespace CommunicationKernel.UI.Wpf.Services
             // 卡片先显示「连接中」，真正结果由状态流推送
             RaiseStatus(id, connected: false, DeviceStatusType.Connecting);
 
-            // 后台消费 WatchRouteStatus 流
+            // 后台：先确保宿主上有这条路由，再消费 WatchRouteStatus 流
             _ = Task.Run(async () =>
             {
+                // 与 Web 端「连接」同一语义：按本地配置向宿主注册路由。
+                //
+                // 此前这里只挂状态流、不注册——添加时 PLC 没上电、路由没注册成的设备，
+                // 事后点多少次「连接」都只会得到一个红点，永远连不上，
+                // 只能删掉重建。宿主重启后丢了路由的设备也一样。
+                (bool present, string reason) = await RegisterForConnectAsync(id, cts.Token).ConfigureAwait(false);
+                if (!present)
+                {
+                    RaiseStatus(id, connected: false, DeviceStatusType.Error);
+
+                    // 人亲手点的「连接」，失败必须说原因——那是一次明确的动作，不是后台对账
+                    if (!cts.IsCancellationRequested)
+                        RaiseFailure("连接失败：" + reason);
+                    return;
+                }
+
                 await _client.WatchRouteStatusAsync(id, dto =>
                 {
                     // 在线绿灯；离线时无错误码视为正常断开，有错误码标红
