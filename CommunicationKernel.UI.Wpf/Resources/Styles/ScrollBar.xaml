@@ -123,32 +123,6 @@
         </Setter>
     </Style>
 
-    <Style x:Key="SF.Style.ScrollBar.Horizontal" TargetType="ScrollBar">
-        <Setter Property="Height" Value="8"/>
-        <Setter Property="MinHeight" Value="8"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ScrollBar">
-                    <Grid Background="Transparent" Height="8">
-                        <Track x:Name="PART_Track">
-                            <Track.DecreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageLeftCommand"
-                                              Style="{StaticResource SF.Style.ScrollBar.TrackButton}"/>
-                            </Track.DecreaseRepeatButton>
-                            <Track.Thumb>
-                                <Thumb Style="{StaticResource SF.Style.ScrollBar.Thumb.Horizontal}"/>
-                            </Track.Thumb>
-                            <Track.IncreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageRightCommand"
-                                              Style="{StaticResource SF.Style.ScrollBar.TrackButton}"/>
-                            </Track.IncreaseRepeatButton>
-                        </Track>
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
     <!--
       全局隐式样式：凡是没显式指定样式的 ScrollBar 都用深色这套。
 

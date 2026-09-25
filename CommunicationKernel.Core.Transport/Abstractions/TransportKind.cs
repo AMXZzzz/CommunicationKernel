@@ -12,6 +12,13 @@ namespace CommunicationKernel.Core.Transport.Abstractions;
 /// <summary>
 /// 传输介质分类。协议层与介质层分离：同一协议可跑在多种介质上。
 /// </summary>
+/// <remarks>
+/// 本仓库自带的传输插件只实现了 <see cref="Tcp"/> 与 <see cref="Serial"/>。
+/// <see cref="Wifi"/>、<see cref="Bluetooth"/>、<see cref="Custom"/> 是留给第三方传输插件的
+/// <b>扩展点</b>，不是游离值：RouteAssembler 按注册命令里的介质名解析出这个枚举，
+/// 再去找 <c>Kind</c> 与之相同的传输工厂——谁实现了、谁就接得住；没人实现时注册得到
+/// TransportUnavailable。测试里的自定义传输走的正是 <see cref="Custom"/>。
+/// </remarks>
 public enum TransportKind {
     /// <summary>
     /// TCP 传输（以太网直连 PLC，或经 TCP 转串口网关透传）。

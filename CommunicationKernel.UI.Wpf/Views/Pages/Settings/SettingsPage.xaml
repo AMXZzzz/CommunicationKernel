@@ -253,6 +253,21 @@
                                             <TextBlock Text="路由" Style="{StaticResource ST.KvKey}"/>
                                             <TextBlock Text="{Binding RouteCount}" Style="{StaticResource ST.KvVal}"
                                                        FontSize="20" FontWeight="SemiBold" Margin="0,0,0,0"/>
+                                            <!-- 装配中的路由：只在有的时候出现。持续不消失说明有建连卡住 -->
+                                            <TextBlock Text="{Binding PendingRouteText}" FontSize="11" Margin="0,2,0,0"
+                                                       Cursor="Help"
+                                                       ToolTip="已经占位、但还没装配完的路由。持续不消失说明有路由卡在建连上：多半是目标 IP 不通、正在等 TCP 超时，或串口被别的程序占着。"
+                                                       Foreground="{StaticResource SF.Brush.Status.WarningInk}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasPendingRoutes}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="3" Style="{StaticResource ST.KvCell}" BorderThickness="0">

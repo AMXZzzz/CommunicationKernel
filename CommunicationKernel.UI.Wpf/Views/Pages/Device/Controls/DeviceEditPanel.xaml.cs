@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -112,6 +113,38 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             // 带中文说明是刻意的：只写 "CDAB" 现场根本判断不出该选哪个。
             cmbByteOrder.ItemsSource = ByteOrderOptions;
             cmbByteOrder.SelectedIndex = 0;
+
+            // 协议清单变了（引擎晚于面板就绪、宿主恢复后重新拉到）要重填下拉框。
+            // 订阅挂在 Loaded / Unloaded 上：解析器是单例，面板随页面一次次新建，
+            // 只订不退的话每进一次设备页就多泄漏一个面板，关掉的面板还在收事件。
+            Loaded   += (_, __) => { if (ProtocolResolver != null) ProtocolResolver.ProtocolsChanged += OnProtocolsChanged; };
+            Unloaded += (_, __) => { if (ProtocolResolver != null) ProtocolResolver.ProtocolsChanged -= OnProtocolsChanged; };
+        }
+
+        /// <summary>
+        /// 协议清单变化：切回 UI 线程重填下拉框，原来选中的协议保持不变。
+        /// </summary>
+        /// <remarks>
+        /// 此前没有人订这个事件——面板只在打开时读一次清单。引擎比面板晚就绪
+        /// （连的是别处后起的引擎、或宿主刚重启）时，下拉框一直是空的或停在旧缓存，
+        /// 要关掉面板重开才有。事件可能在任意线程触发，见 IProtocolResolver。
+        /// </remarks>
+        private void OnProtocolsChanged () => Dispatcher.InvokeAsync(ReloadProtocolList);
+
+        /// <summary>重填协议下拉框；已选中的协议仍选中，不因重填而把字节序套回协议默认值。</summary>
+        private void ReloadProtocolList () {
+            string selected = GetSelectedDescriptor()?.ProtocolId;
+
+            // 原来有选中项：重填只是换了清单，不是人换了协议，字节序等不能被重置。
+            // 原来是空的（清单刚到）：照新增设备的规矩套协议默认值
+            _suppressProtocolDefaults = !string.IsNullOrEmpty(selected);
+            try {
+                LoadProtocolList();
+                if (!string.IsNullOrEmpty(selected))
+                    SelectProtocol(selected);
+            } finally {
+                _suppressProtocolDefaults = false;
+            }
         }
 
         /// <summary>把下拉项文本还原成存盘用的四字母代码。</summary>
@@ -516,6 +549,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             } finally {
                 _suppressProtocolDefaults = false;
             }
+
+            // 手上的清单不是实时的（来自离线缓存，或压根没拿到）：借打开面板这一下再拉一次。
+            // 拉到之后经 ProtocolsChanged 重填（见 OnProtocolsChanged），不用关掉面板重开
+            if (ProtocolResolver != null && ProtocolResolver.SourceState != ProtocolSourceState.Live)
+                _ = ProtocolResolver.RefreshAsync(CancellationToken.None);
 
             if (txtName != null)
                 txtName.Text = info.Name ?? "";

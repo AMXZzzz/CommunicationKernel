@@ -90,6 +90,15 @@ namespace CommunicationKernel.UI.Wpf.Services
         public int RouteCount { get; private set; }
 
         /// <summary>
+        /// 已占位但还没装配完的路由数；离线时为 0。
+        /// </summary>
+        /// <remarks>
+        /// 持续大于 0 说明有路由卡在建连上（多半在等 TCP 超时，或串口被占）。
+        /// 取自诊断 RPC——服务端早有这个接口，此前客户端从没调用过。
+        /// </remarks>
+        public int PendingRouteCount { get; private set; }
+
+        /// <summary>
         /// 会话状态发生变化时触发。
         /// </summary>
         /// <remarks>
@@ -155,7 +164,16 @@ namespace CommunicationKernel.UI.Wpf.Services
                 {
                     // HealthAsync 内部已设 5 秒截止时间，且不会因网络问题抛出
                     HealthResultDto health = await _client.HealthAsync(ct).ConfigureAwait(false);
-                    Apply(health.Ok, health.HostVersion, health.RouteCount);
+
+                    // 在线时顺带取诊断：只多一个装配中的路由数，同样只读快照、不碰 PLC
+                    int pending = 0;
+                    if (health.Ok)
+                    {
+                        DiagnosticsResultDto diag = await _client.GetDiagnosticsAsync(ct).ConfigureAwait(false);
+                        pending = diag.Ok ? diag.PendingRouteCount : 0;
+                    }
+
+                    Apply(health.Ok, health.HostVersion, health.RouteCount, pending);
                 }
                 catch (OperationCanceledException)
                 {
@@ -171,7 +189,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                 {
                     // 其余异常标记离线但不中断轮询——宿主可能稍后恢复
                     _log?.Warn("Host", "健康检查失败: " + ex.Message);
-                    Apply(false, string.Empty, 0);
+                    Apply(false, string.Empty, 0, 0);
                 }
 
                 try
@@ -198,20 +216,22 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// 过滤掉无变化的探测结果很重要：轮询每 10 秒一次，
         /// 若每次都触发事件，视图会被无意义的重绘刷屏。
         /// </remarks>
-        private void Apply(bool online, string version, int routeCount)
+        private void Apply(bool online, string version, int routeCount, int pendingRouteCount)
         {
             string normalizedVersion = version ?? string.Empty;
 
-            // 三个字段全部相同则本次探测无新信息
-            bool unchanged = Online      == online
-                          && HostVersion == normalizedVersion
-                          && RouteCount  == routeCount;
+            // 字段全部相同则本次探测无新信息
+            bool unchanged = Online            == online
+                          && HostVersion       == normalizedVersion
+                          && RouteCount        == routeCount
+                          && PendingRouteCount == pendingRouteCount;
             if (unchanged)
                 return;
 
-            Online      = online;
-            HostVersion = normalizedVersion;
-            RouteCount  = routeCount;
+            Online            = online;
+            HostVersion       = normalizedVersion;
+            RouteCount        = routeCount;
+            PendingRouteCount = pendingRouteCount;
 
             // 事件在后台线程上触发，订阅方负责切线程
             Changed?.Invoke();

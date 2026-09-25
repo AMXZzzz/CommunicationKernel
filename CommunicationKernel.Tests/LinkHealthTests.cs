@@ -111,7 +111,12 @@ public class LinkHealthTests
         Assert.AreEqual(LinkVerdict.Down, LinkHealth.Judge(KernelErrorCode.Unknown));
         Assert.AreEqual(LinkVerdict.Down, LinkHealth.Judge(KernelErrorCode.ProtocolNotFound));
         Assert.AreEqual(LinkVerdict.Down, LinkHealth.Judge(KernelErrorCode.RouteNotFound));
+
+        // 插件类错误码已标 Obsolete（内核从不产出，2.0 移除）。移除之前它们仍在枚举里，
+        // 外部代码仍可能传进来，判定必须照旧——所以这里刻意继续覆盖
+#pragma warning disable CS0618
         Assert.AreEqual(LinkVerdict.Down, LinkHealth.Judge(KernelErrorCode.PluginLoadFailed));
+#pragma warning restore CS0618
     }
 
     /// <summary>

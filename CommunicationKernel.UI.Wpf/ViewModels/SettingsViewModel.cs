@@ -223,6 +223,12 @@ public sealed class SettingsViewModel : ViewModelBase {
     /// <summary>引擎登记的路由数。</summary>
     public int RouteCount => _session.RouteCount;
 
+    /// <summary>有没有装配中的路由（建连还没完成）。</summary>
+    public bool HasPendingRoutes => _session.Online && _session.PendingRouteCount > 0;
+
+    /// <summary>路由数下面那行小字，形如「另有 2 条装配中」；没有时为空。</summary>
+    public string PendingRouteText => HasPendingRoutes ? "另有 " + _session.PendingRouteCount + " 条装配中" : "";
+
     /// <summary>这次在连的地址，去掉协议头，形如 <c>localhost:5000</c>。</summary>
     public string ConnectedText => Short(_engine.Address);
 
@@ -450,6 +456,8 @@ public sealed class SettingsViewModel : ViewModelBase {
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(VersionText));
         OnPropertyChanged(nameof(RouteCount));
+        OnPropertyChanged(nameof(HasPendingRoutes));
+        OnPropertyChanged(nameof(PendingRouteText));
         OnPropertyChanged(nameof(EngineBadge));
 
         SettingsSection engine = Sections[0];

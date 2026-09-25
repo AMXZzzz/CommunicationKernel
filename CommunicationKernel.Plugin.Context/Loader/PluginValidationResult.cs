@@ -24,6 +24,11 @@ namespace CommunicationKernel.Plugin.Context;
 /// - Descriptor 在校验成功或部分失败（如版本不匹配）时可携带上下文。
 /// -----------------------------------------------------------------------------
 /// </summary>
+/// <remarks>
+/// 属于一个设计过、但从未实现的「插件校验阶段」：没有任何 API 返回或接收它，
+/// 与 KernelErrorCode 的 400–403 是同一批残留。引擎库对外发布，先标 Obsolete，2.0 移除。
+/// </remarks>
+[Obsolete("插件校验阶段从未实现，没有任何 API 返回或接收此类型；将在 2.0 移除。")]
 public sealed class PluginValidationResult {
     /// <summary>
     /// 被校验的插件程序集路径。

@@ -74,12 +74,23 @@
                                     <div class="v small"><span class="led @(Session.Online ? "on" : null)"></span>@(Session.Online ? "在线" : "未就绪")</div>
                                 </div>
                                 <div><div class="k">版本</div><div class="v small">@Session.HostVersion</div></div>
-                                <div><div class="k">路由</div><div class="v">@Session.RouteCount</div></div>
-                                <div><div class="k">gRPC</div><div class="v small">127.0.0.1:5000</div></div>
+                                <div>
+                                    <div class="k">路由</div>
+                                    <div class="v">@Session.RouteCount</div>
+                                    @* 装配中的路由：只在有的时候出现。持续不消失说明有建连卡住 *@
+                                    @if (Session.Online && Session.PendingRouteCount > 0) {
+                                        <div class="pending" title="已经占位、但还没装配完的路由。持续不消失说明有路由卡在建连上：多半是目标 IP 不通、正在等 TCP 超时，或串口被别的程序占着。">
+                                            另有 @Session.PendingRouteCount 条装配中
+                                        </div>
+                                    }
+                                </div>
+                                @* 取会话里的实际地址：gRPC 端口与 Web 口撞车时引擎会改用 5001（见 Main.cs），
+                                   此前这里写死 127.0.0.1:5000，那种情况下显示的是错的 *@
+                                <div><div class="k">gRPC</div><div class="v small">@ShortAddress</div></div>
                             </div>
                             <div class="notice info">
                                 协议插件放在 exe 旁的 <span class="mono">plugins</span> 目录；
-                                WPF 上位机连本机 <span class="mono">http://127.0.0.1:5000</span> 即可，
+                                WPF 上位机连本机 <span class="mono">@Session.Address</span> 即可，
                                 <b>不需要</b>另外启动 Hosting.App。
                             </div>
                             <div class="actions">
@@ -414,6 +425,12 @@
 </div>
 
 @code {
+    /// <summary>gRPC 地址去掉协议头，形如 <c>127.0.0.1:5000</c>；与顶栏同一取法。</summary>
+    private string ShortAddress =>
+        (Session.Address ?? string.Empty)
+            .Replace("http://", "", StringComparison.OrdinalIgnoreCase)
+            .Replace("https://", "", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// 当前显示的设置节。
     /// </summary>

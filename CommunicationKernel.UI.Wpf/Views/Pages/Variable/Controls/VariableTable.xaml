@@ -196,6 +196,8 @@
                                                  Visibility="{Binding WriteEditorVisibility}"
                                                  Style="{StaticResource SF.Style.DialogTextBox}"
                                                  Tag="新值"
+                                                 GotKeyboardFocus="WriteTextBox_FocusChanged"
+                                                 LostKeyboardFocus="WriteTextBox_FocusChanged"
                                                  PreviewKeyDown="WriteTextBox_PreviewKeyDown"/>
                                         <Button Content="写入"
                                                 Margin="6,0,0,0"

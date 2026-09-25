@@ -385,21 +385,6 @@ public class MesMonitorViewModelTests
         Assert.IsNull(r.Vm.Detail, "详情还停在一条已经清除的报警上");
     }
 
-    /// <summary>报警入口说的是最严重的那条，不是最早的那条。</summary>
-    [TestMethod]
-    public void TheAlarmHeadline_ShowsTheMostSevereOne()
-    {
-        MesAlarm warn = Alarm("a1", "line1", "飞达缺料预警");
-        warn.Severity = MesSeverity.Warning;
-
-        using Rig r = new(new MesSnapshot {
-            Lines = new[] { Line("line1", 2) },
-            Alarms = new[] { warn, Alarm("a2", "line1", "AOI NG报警") },
-        });
-
-        Assert.AreEqual("AOI NG报警", r.Vm.AlarmHeadline);
-    }
-
     /// <summary>工站按下标对齐——第 N 站永远是第 N 站，卡片对象不随刷新重建。</summary>
     [TestMethod]
     public void StationsKeepTheirTilesAcrossRefreshes()

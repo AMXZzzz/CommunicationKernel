@@ -110,6 +110,15 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// <summary>宿主当前登记的路由条数；离线时保留最后一次的值。</summary>
     public int RouteCount { get; private set; }
 
+    /// <summary>
+    /// 已占位但还没装配完的路由数；离线时为 0。
+    /// </summary>
+    /// <remarks>
+    /// 持续大于 0 说明有路由卡在建连上（多半在等 TCP 超时，或串口被占）。
+    /// 取自诊断 RPC——服务端早有这个接口，此前客户端从没调用过。
+    /// </remarks>
+    public int PendingRouteCount { get; private set; }
+
     /// <summary>最近一次连接失败的原因，显示在底部状态栏；连上后清空。</summary>
     public string LastError { get; private set; } = string.Empty;
 
@@ -219,12 +228,12 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>离线 → 在线的跃迁要触发对账</b>，而持续在线只需刷新路由清单。
-    /// 区分这两者很重要：对账会按本地配置重新注册全部设备，
-    /// 每个节拍都做一次会对宿主造成持续的注册风暴。
+    /// 在线时<b>每个节拍都对账</b>（见下方注释与 <see cref="ReconcileAsync"/>）。
+    /// 此前这里写的是「只在离线 → 在线的跃迁时对账」，那是改成常驻对账之前的设计，
+    /// 留下的 <c>wasOnline</c> 已经没人读了，一并删掉。
     /// </para>
     /// <para>
-    /// 对账与刷新都用弃元不等待：本方法在健康循环的节拍里调用，
+    /// 对账用弃元不等待：本方法在健康循环的节拍里调用，
     /// 等待对账完成（可能涉及几十台设备的建链）会让健康探测停摆，
     /// 界面上表现为宿主状态灯长时间不更新。
     /// </para>
@@ -233,10 +242,17 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         IHostingClient client = Client;
         var (ok, version, count) = await client.HealthAsync(ct).ConfigureAwait(false);
 
-        bool wasOnline = Online;
+        // 在线时顺带取诊断：只多一个装配中的路由数，同样只读快照、不碰 PLC
+        int pending = 0;
+        if (ok) {
+            DiagnosticsResultDto diag = await client.GetDiagnosticsAsync(ct).ConfigureAwait(false);
+            pending = diag.Ok ? diag.PendingRouteCount : 0;
+        }
+
         Online = ok;
         HostVersion = ok ? version : "--";
         RouteCount = count;
+        PendingRouteCount = pending;
         LastError = ok ? string.Empty : "本进程宿主无响应";
 
         // 每个节拍都对账。看着像"注册风暴"，其实不是：已经在线的设备会被直接跳过，

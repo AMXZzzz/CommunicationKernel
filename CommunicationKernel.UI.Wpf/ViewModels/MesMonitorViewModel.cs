@@ -267,23 +267,6 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         }
     }
 
-    /// <summary>
-    /// 报警入口上的一句话；无报警时说无报警。
-    /// </summary>
-    /// <remarks>
-    /// 挑<b>最严重</b>的那条，不是最早的那条。报警按配置顺序产出，而配置顺序
-    /// 和轻重没有关系：一条预警配在前面时，后来发生的严重报警会被压在下面——
-    /// 而入口这一行往往是操作员唯一会看的地方。
-    /// </remarks>
-    public string AlarmHeadline {
-        get {
-            if (Alarms.Count == 0) return "暂无活动报警";
-
-            AlarmTile worst = Alarms.FirstOrDefault(a => a.Severity == MesSeverity.Critical);
-            return (worst ?? Alarms[0]).Title;
-        }
-    }
-
     /// <summary>有没有报警，供界面换色。</summary>
     public bool HasAlarm => Alarms.Count > 0;
 
@@ -666,7 +649,6 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
 
         OnPropertyChanged(nameof(AlarmCount));
         OnPropertyChanged(nameof(AlarmSummary));
-        OnPropertyChanged(nameof(AlarmHeadline));
         OnPropertyChanged(nameof(HasAlarm));
     }
 

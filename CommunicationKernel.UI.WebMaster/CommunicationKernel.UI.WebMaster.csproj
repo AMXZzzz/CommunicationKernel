@@ -108,76 +108,10 @@
     <Content Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- 插件只建立构建顺序，不产生编译期引用，UI 不得使用插件类型。 -->
-  <ItemGroup>
-    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Modbus\CommunicationKernel.Plugins.Protocol.Modbus.csproj" />
-    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Panasonic\CommunicationKernel.Plugins.Protocol.Panasonic.csproj" />
-    <PluginProject Include="..\CommunicationKernel.Plugins.Protocol.Siemens.S7\CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" />
-    <PluginProject Include="..\CommunicationKernel.Plugins.Transport.Tcp\CommunicationKernel.Plugins.Transport.Tcp.csproj" />
-    <PluginProject Include="..\CommunicationKernel.Plugins.Transport.SerialPort\CommunicationKernel.Plugins.Transport.SerialPort.csproj" />
-    <ProjectReference Include="@(PluginProject)"
-                      ReferenceOutputAssembly="false"
-                      Private="false"
-                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun" />
-  </ItemGroup>
+  <!-- 插件部署（插件清单 + 复制到 plugins / 发布目录）：规则只有一份，归 Hosting.App 所有，
+       宿主与两个内嵌引擎的界面都导入它。见该文件头部说明。 -->
+  <Import Project="$(MSBuildThisFileDirectory)..\CommunicationKernel.Hosting.App\build\PluginDeployment.targets" />
 
-  <Target Name="CopyPluginsToOutput" AfterTargets="Build">
-    <MSBuild Projects="@(PluginProject)"
-             Targets="GetTargetPath"
-             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun">
-      <Output TaskParameter="TargetOutputs" ItemName="_PluginAssembly" />
-    </MSBuild>
-    <Copy SourceFiles="@(_PluginAssembly)"
-          DestinationFolder="$(OutDir)plugins"
-          SkipUnchangedFiles="true" />
-    <Message Importance="high"
-             Text="已部署 @(_PluginAssembly->Count()) 个插件到 $(OutDir)plugins" />
-  </Target>
-
-  <Target Name="CopyPluginThirdPartyDeps"
-          AfterTargets="CopyPluginsToOutput"
-          Outputs="%(_PluginAssembly.Identity)">
-    <ItemGroup>
-      <_PluginDep Remove="@(_PluginDep)" />
-      <_PluginRuntimeAsset Remove="@(_PluginRuntimeAsset)" />
-      <_PluginDepsJson Remove="@(_PluginDepsJson)" />
-      <_PluginDep Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)*.dll"
-                  Exclude="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Abstractions.dll;
-                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Protocol.dll;
-                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Core.Transport.dll;
-                           %(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)CommunicationKernel.Plugin.Context.dll" />
-      <_PluginDepsJson Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)%(_PluginAssembly.Filename).deps.json" />
-      <_PluginRuntimeAsset Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)runtimes\**\*.*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_PluginDep)"
-          DestinationFolder="$(OutDir)plugins"
-          SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_PluginDepsJson)"
-          DestinationFolder="$(OutDir)plugins"
-          SkipUnchangedFiles="true"
-          Condition="Exists('%(_PluginDepsJson.FullPath)')" />
-    <Copy SourceFiles="@(_PluginRuntimeAsset)"
-          DestinationFiles="@(_PluginRuntimeAsset->'$(OutDir)plugins\runtimes\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-  </Target>
-
-  <!--
-    发布时剔除 Hosting.App 带过来的 appsettings.json。
-
-    Hosting.App 是本项目的 ProjectReference，它自己那份 appsettings.json 会随引用
-    流进本项目的发布集合，与本项目同名文件撞成 NETSDK1152（同一相对路径两个来源）。
-
-    只在 publish 出现：build 阶段 MSBuild 遇到同名直接取本项目那份，
-    已验证 bin 里落的就是 WebMaster 的版本，所以这里剔除的是「本来也没在用」的那份。
-
-    剔除它是安全的，不是压掉报错了事：
-      · WebMaster 的 appsettings.json 自带 EngineRuntime 全部键，不依赖那份补充；
-      · Hosting.App 那份里唯一多出来的 Kestrel:Endpoints 段本进程用不上——
-        监听地址由 Main.cs 的 ConfigureKestrel 直接给定。
-
-    不用 ErrorOnDuplicatePublishOutputFiles=false：那是把冲突检查整个关掉，
-    以后真出现别的同名文件也会被静默吞掉，只能靠运气决定发布出去的是哪一份。
-  -->
   <!--
     发布时剔除 Hosting.App 的 apphost 及其配套文件。
 
@@ -203,6 +137,23 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    发布时剔除 Hosting.App 带过来的 appsettings.json。
+
+    Hosting.App 是本项目的 ProjectReference，它自己那份 appsettings.json 会随引用
+    流进本项目的发布集合，与本项目同名文件撞成 NETSDK1152（同一相对路径两个来源）。
+
+    只在 publish 出现：build 阶段 MSBuild 遇到同名直接取本项目那份，
+    已验证 bin 里落的就是 WebMaster 的版本，所以这里剔除的是「本来也没在用」的那份。
+
+    剔除它是安全的，不是压掉报错了事：
+      · WebMaster 的 appsettings.json 自带 EngineRuntime 全部键，不依赖那份补充；
+      · Hosting.App 那份里唯一多出来的 Kestrel:Endpoints 段本进程用不上——
+        监听地址由 Main.cs 的 ConfigureKestrel 直接给定。
+
+    不用 ErrorOnDuplicatePublishOutputFiles=false：那是把冲突检查整个关掉，
+    以后真出现别的同名文件也会被静默吞掉，只能靠运气决定发布出去的是哪一份。
+  -->
   <Target Name="RemoveReferencedAppSettingsFromPublish"
           AfterTargets="ComputeFilesToPublish"
           BeforeTargets="_HandleFileConflictsForPublish">
@@ -212,15 +163,6 @@
           Condition="'%(ResolvedFileToPublish.RelativePath)' == 'appsettings.json'
                      And '%(ResolvedFileToPublish.FullPath)' != '$(MSBuildProjectDirectory)\appsettings.json'" />
     </ItemGroup>
-  </Target>
-
-  <Target Name="CopyPluginsToPublishDir" AfterTargets="Publish">
-    <ItemGroup>
-      <_DeployedPluginFile Include="$(OutDir)plugins\**\*.*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_DeployedPluginFile)"
-          DestinationFiles="@(_DeployedPluginFile->'$(PublishDir)plugins\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

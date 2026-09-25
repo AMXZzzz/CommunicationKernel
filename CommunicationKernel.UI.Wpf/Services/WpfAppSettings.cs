@@ -30,9 +30,6 @@ internal static class WpfAppSettings
     /// <summary>本端操作员配置：exe 旁 config/settings.json。</summary>
     public static string SettingsFile => WpfPaths.SettingsFile;
 
-    /// <summary>本项目 appsettings.json，跟 exe 放在一起。</summary>
-    public static string AppSettingsFile => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-
     // ============================================================================
     // 读取
     // ============================================================================

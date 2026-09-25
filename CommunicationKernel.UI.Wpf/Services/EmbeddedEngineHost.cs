@@ -67,9 +67,6 @@ namespace CommunicationKernel.UI.Wpf.Services {
             Note = note;
         }
 
-        /// <summary>本进程有没有真的起了引擎。false 表示连的是别人起的那个。</summary>
-        public bool IsHosting => _app != null;
-
         /// <summary>引擎来源：自起 / 连远端 / 共用本机已有的 / 起失败。</summary>
         public EngineMode Mode { get; }
 
@@ -85,7 +82,7 @@ namespace CommunicationKernel.UI.Wpf.Services {
         /// <param name="address">界面配置里的宿主地址。</param>
         /// <param name="log">应用日志。</param>
         /// <returns>
-        /// 引擎句柄。<see cref="IsHosting"/> 为 false 表示没有自起——
+        /// 引擎句柄。<see cref="Mode"/> 不是「自起」表示本进程没有起引擎——
         /// 要么地址指向别的机器，要么本机已经有宿主在跑。这<b>不是失败</b>，
         /// 界面照常连过去即可。
         /// </returns>

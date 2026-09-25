@@ -82,6 +82,27 @@ namespace CommunicationKernel.Hosting.Sdk
             new(false, string.Empty, 0);
     }
 
+    /// <summary>
+    /// 宿主诊断快照。
+    /// </summary>
+    /// <remarks>
+    /// 比 <see cref="HealthResultDto"/> 多一项 <see cref="PendingRouteCount"/>：
+    /// 已经占位、但还没装配完的路由数。它持续大于 0 说明有路由卡在建连上——
+    /// 多半是目标 IP 不通、正在等 TCP 超时，或串口被别的程序占着。
+    /// 健康检查只回答「宿主在不在」，回答不了「宿主是不是被一条卡住的建连拖着」。
+    /// 与健康检查一样，网络异常时返回 <c>Ok = false</c> 而非抛出。
+    /// </remarks>
+    /// <param name="Ok">这次诊断调用是否成功。</param>
+    /// <param name="HostVersion">宿主版本号；不可达时为空字符串。</param>
+    /// <param name="RouteCount">已完成装配的路由数；不可达时为 0。</param>
+    /// <param name="PendingRouteCount">已占位但尚未装配完的路由数；不可达时为 0。</param>
+    public sealed record DiagnosticsResultDto(bool Ok, string HostVersion, int RouteCount, int PendingRouteCount)
+    {
+        /// <summary>宿主不可达时的标准结果。</summary>
+        public static DiagnosticsResultDto Offline() =>
+            new(false, string.Empty, 0, 0);
+    }
+
     // ========================================================================
     // 路由生命周期
     // ========================================================================

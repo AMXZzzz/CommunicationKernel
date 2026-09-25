@@ -67,8 +67,8 @@ public static class ModbusLimits {
     /// <summary>FC10 单次最多写入的字节数（<see cref="MaxWriteRegisters"/> × 2）。</summary>
     public const int MaxWriteBytes = MaxWriteRegisters * 2;
 
-    /// <summary>FC0F 单次最多写入的线圈数量。</summary>
-    public const int MaxWriteCoils = 1968;
+    // 没有 FC0F 的上限：线圈一律按 FC05 逐个写（见 ModbusPdu.BuildWriteSingleCoil），
+    // 本插件从不构造 FC0F 帧。此前这里留着一个 MaxWriteCoils，限的是一个不会发出的功能码。
 
     /// <summary>从站地址有效范围下限（0 为广播，本实现不支持）。</summary>
     public const byte MinUnitId = 1;

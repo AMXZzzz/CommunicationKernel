@@ -207,6 +207,37 @@ public sealed class HostingClient : IHostingClient {
     }
 
     // ============================================================================
+    // GetDiagnostics — 诊断快照
+    // ============================================================================
+
+    /// <summary>
+    /// 调用 HostingApi.GetDiagnostics，取路由数与「装配中的路由数」。
+    /// 网络异常时返回 <see cref="DiagnosticsResultDto.Offline"/> 而非抛出。
+    /// </summary>
+    /// <remarks>
+    /// 服务端这个 RPC 早就实现了，但 SDK 此前没有对应方法，任何客户端都调不到它——
+    /// 一条只有一头的链路。截止时间与健康检查相同：它同样只读快照、不碰 PLC。
+    /// </remarks>
+    public async Task<DiagnosticsResultDto> GetDiagnosticsAsync(
+        CancellationToken ct = default) {
+        try {
+            DiagnosticsResponse resp = await _stub.GetDiagnosticsAsync(new DiagnosticsRequest(),
+                deadline: DateTime.UtcNow.AddSeconds(HealthDeadlineSeconds),
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new DiagnosticsResultDto(true, resp.HostVersion, resp.RouteCount, resp.PendingRouteCount);
+        }
+        catch (RpcException ex) {
+            _logger.LogWarning("GetDiagnostics 调用失败: {Status} {Detail}", ex.Status.StatusCode, ex.Status.Detail);
+            return DiagnosticsResultDto.Offline();
+        }
+        catch (ObjectDisposedException) {
+            // 应用退出时通道已释放：视为离线，不抛出
+            return DiagnosticsResultDto.Offline();
+        }
+    }
+
+    // ============================================================================
     // RegisterRoute — 注册路由
     // ============================================================================
 

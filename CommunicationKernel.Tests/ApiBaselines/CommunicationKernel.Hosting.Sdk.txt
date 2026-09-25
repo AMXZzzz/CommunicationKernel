@@ -43,6 +43,18 @@
     CommunicationKernel.Hosting.Sdk.ByteOrder.CDAB : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.DCBA : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.value__ : System.Int32
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto..ctor(System.Boolean Ok, System.String HostVersion, System.Int32 RouteCount, System.Int32 PendingRouteCount)
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.Deconstruct(System.Boolean& Ok, System.String& HostVersion, System.Int32& RouteCount, System.Int32& PendingRouteCount) -> System.Void
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.Equals(CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto other) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.Equals(System.Object obj) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.GetHashCode() -> System.Int32
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.HostVersion { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.Offline() -> CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.Ok { get; set; } -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.PendingRouteCount { get; set; } -> System.Int32
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.RouteCount { get; set; } -> System.Int32
+    CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.HealthResultDto..ctor(System.Boolean Ok, System.String HostVersion, System.Int32 RouteCount)
     CommunicationKernel.Hosting.Sdk.HealthResultDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.HealthResultDto
     CommunicationKernel.Hosting.Sdk.HealthResultDto.Deconstruct(System.Boolean& Ok, System.String& HostVersion, System.Int32& RouteCount) -> System.Void
@@ -56,6 +68,7 @@
     CommunicationKernel.Hosting.Sdk.HealthResultDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.HostingClient..ctor(System.String serverAddress, Microsoft.Extensions.Logging.ILogger<CommunicationKernel.Hosting.Sdk.HostingClient> logger)
     CommunicationKernel.Hosting.Sdk.HostingClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
+    CommunicationKernel.Hosting.Sdk.HostingClient.GetDiagnosticsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.HealthAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.HealthResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.QueryProtocolsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto>>
     CommunicationKernel.Hosting.Sdk.HostingClient.QueryRoutesAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>>
@@ -80,6 +93,7 @@
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.Success { get; set; } -> System.Boolean
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.IHostingClient.GetDiagnosticsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.HealthAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.HealthResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.QueryProtocolsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto>>
     CommunicationKernel.Hosting.Sdk.IHostingClient.QueryRoutesAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>>
@@ -228,6 +242,7 @@
 class CommunicationKernel.Hosting.Sdk.HostingOperationResult
 class sealed CommunicationKernel.Hosting.Sdk.AddressCandidate
 class sealed CommunicationKernel.Hosting.Sdk.AddressRewrite
+class sealed CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HealthResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HostingClient
 class sealed CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto

@@ -1273,7 +1273,4 @@ public sealed class AlarmRuleItem : ViewModelBase {
     /// </remarks>
     public Visibility OperandVisibility =>
         AlarmOpInfo.NeedsOperand(Rule.Op) ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>条件的只读文字形式，用于一眼核对。</summary>
-    public string ConditionText => AlarmOpInfo.Text(Rule.Op, Rule.Operand);
 }

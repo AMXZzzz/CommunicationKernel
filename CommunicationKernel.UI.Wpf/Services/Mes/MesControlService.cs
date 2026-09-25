@@ -566,8 +566,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             }
             finally
             {
-                byte ignored;
-                _inFlight.TryRemove(v.Id, out ignored);
+                _inFlight.TryRemove(v.Id, out _);
             }
         }
 

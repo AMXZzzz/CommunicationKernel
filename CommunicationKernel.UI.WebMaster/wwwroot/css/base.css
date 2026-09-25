@@ -1030,9 +1030,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .dev-item:hover { background: #252525; }
 .dev-item.active { background: #132433; }
 .dev-item .n { font-size: 13px; display: flex; align-items: center; gap: 6px; }
-.dev-item .n .dot { width: 7px; height: 7px; border-radius: 50%; }
-.dev-item .n .dot.on { background: var(--success); }
-.dev-item .n .dot.off { background: #555; }
 .dev-item .sub { display: block; font-size: 11px; color: var(--text-dim); margin-top: 3px; padding-left: 13px; }
 .var-panel {
     flex: 1;
@@ -1333,6 +1330,8 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .kv-strip > div { padding: 10px 14px; border-right: 1px solid var(--border); }
 .kv-strip > div:last-child { border-right: 0; }
 .kv-strip .k { font-size: 11.5px; color: var(--text-dim); letter-spacing: .04em; }
+/* 路由数下面那行「另有 N 条装配中」：只在有的时候出现，琥珀色，悬停看原因 */
+.kv-strip .pending { margin-top: 2px; font-size: 11.5px; color: var(--warning-ink); cursor: help; }
 .kv-strip .v {
     display: flex;
     align-items: center;

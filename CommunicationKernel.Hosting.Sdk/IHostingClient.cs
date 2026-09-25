@@ -36,6 +36,11 @@ namespace CommunicationKernel.Hosting.Sdk
         /// <summary>健康检查。网络异常时返回 <see cref="HealthResultDto.Offline"/> 而非抛出。</summary>
         Task<HealthResultDto> HealthAsync(CancellationToken ct = default);
 
+        /// <summary>
+        /// 诊断快照，含「装配中的路由数」。网络异常时返回 <see cref="DiagnosticsResultDto.Offline"/> 而非抛出。
+        /// </summary>
+        Task<DiagnosticsResultDto> GetDiagnosticsAsync(CancellationToken ct = default);
+
         // ============================================================================
         // 路由生命周期
         // ============================================================================

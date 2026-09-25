@@ -172,6 +172,20 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         }
 
         /// <summary>写入框回车等同点「写入」；其余按键交回文本框。</summary>
+        /// <summary>
+        /// 写入框得到 / 失去键盘焦点：告诉这一行「有人正在这里输入」。
+        /// </summary>
+        /// <remarks>
+        /// 行上的 <c>IsWriteEditable</c> 靠这个标记决定轮询回来的读值能不能顶掉写入框。
+        /// 此前这一步没接上（<c>SetWriteFocused</c> 从没被调用），焦点标记恒为 false：
+        /// 人点进框里、还没来得及敲字，下一次轮询就把框里的文字换掉，光标和选区跟着复位——
+        /// 全选了准备改，一秒后选区没了，敲下去的字接在旧值后面。
+        /// </remarks>
+        private void WriteTextBox_FocusChanged (object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e) {
+            if (sender is FrameworkElement box && box.DataContext is Row row)
+                row.SetWriteFocused(box.IsKeyboardFocusWithin);
+        }
+
         private void WriteTextBox_PreviewKeyDown (object sender, System.Windows.Input.KeyEventArgs e) {
             // 只拦截 Enter，当作点「写入」；其它键交给文本框
             if (e == null || e.Key != System.Windows.Input.Key.Enter) return;
@@ -362,7 +376,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 }
             }
 
-            /// <summary>记录写入框的焦点状态，由 XAML 的 GotFocus/LostFocus 调用。</summary>
+            /// <summary>记录写入框的焦点状态，由写入框的键盘焦点事件调用（见 WriteTextBox_FocusChanged）。</summary>
             public void SetWriteFocused (bool focused) {
                 _writeFocused = focused;
             }

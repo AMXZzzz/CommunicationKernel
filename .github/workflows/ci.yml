@@ -58,11 +58,16 @@ jobs:
       - name: 构建
         run: dotnet build CommunicationKernel.slnx --no-restore --no-incremental --configuration Release
 
+      # 对整个解决方案跑，而不是点名某个测试工程：
+      # 此前这里只写了 CommunicationKernel.Tests，WPF 与 Web 两套测试（数百条，
+      # 含图标、数据指示、设备连接语义等回归测试）从没在 CI 里跑过——
+      # 本地全绿、CI 也全绿，但 CI 根本没看它们。新增测试工程进了解决方案就自动纳入。
+      # trx 不写死文件名：三个工程写同一个文件名会互相覆盖，只剩最后一份。
       - name: 测试
         run: >
-          dotnet test CommunicationKernel.Tests
+          dotnet test CommunicationKernel.slnx
           --no-build --configuration Release
-          --logger "trx;LogFileName=test-results.trx"
+          --logger trx
           --results-directory ${{ github.workspace }}/TestResults
 
       - name: 上传测试结果

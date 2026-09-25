@@ -43,6 +43,14 @@ public class SettingsViewModelTests
 
         public Task<HealthResultDto> HealthAsync(CancellationToken ct = default) => Task.FromResult(Health);
 
+        /// <summary>装配中的路由数，诊断快照里带出去。</summary>
+        public int Pending { get; set; }
+
+        public Task<DiagnosticsResultDto> GetDiagnosticsAsync(CancellationToken ct = default) =>
+            Task.FromResult(Health.Ok
+                ? new DiagnosticsResultDto(true, Health.HostVersion, Health.RouteCount, Pending)
+                : DiagnosticsResultDto.Offline());
+
         public Task<RegisterRouteResultDto> RegisterRouteAsync(string routeId, string protocolId, string transportKind,
             string address, int port, string station, string serialPort = "", int baudRate = 0,
             int minIoIntervalMs = 100, CancellationToken ct = default) => throw new NotSupportedException();
@@ -366,6 +374,31 @@ public class SettingsViewModelTests
         Assert.AreEqual("on", rig.Vm.Sections[0].PillKind);
         Assert.AreEqual(4, rig.Vm.RouteCount);
         Assert.AreEqual("Engine 1.0.0-grpc-v3", rig.Vm.EngineBadge);
+    }
+
+    /// <summary>
+    /// 装配中的路由数来自诊断 RPC——服务端早有这个接口，此前客户端从没调过。
+    /// 有卡住的建连时，设置页的路由数下面要写出来；没有时不占地方。
+    /// </summary>
+    [TestMethod]
+    public async Task 有装配中的路由时_路由数下面写出来()
+    {
+        using Rig rig = new Rig();
+        Assert.IsFalse(rig.Vm.HasPendingRoutes, "离线时不该有");
+        Assert.AreEqual("", rig.Vm.PendingRouteText);
+
+        TaskCompletionSource<bool> changed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Session.Changed += () => changed.TrySetResult(true);
+        rig.Client.Health = new HealthResultDto(true, "1.0.0-grpc-v3", 4);
+        rig.Client.Pending = 2;
+        rig.Session.Start();
+
+        Task done = await Task.WhenAny(changed.Task, Task.Delay(5000));
+        Assert.AreSame(changed.Task, done, "5 秒内没等到会话上线");
+
+        Assert.AreEqual(2, rig.Session.PendingRouteCount);
+        Assert.IsTrue(rig.Vm.HasPendingRoutes);
+        Assert.AreEqual("另有 2 条装配中", rig.Vm.PendingRouteText);
     }
 
     [TestMethod]

@@ -110,10 +110,6 @@
         <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <Style x:Key="SF.Style.Pill.Online" TargetType="Border" BasedOn="{StaticResource SF.Style.Pill}">
-        <Setter Property="Background" Value="{StaticResource SF.Brush.Status.SuccessBg}"/>
-        <Setter Property="BorderBrush" Value="#4D22C55E"/>
-    </Style>
 
     <!-- ==================== 汇总格：.mes-sum > div ==================== -->
     <!-- 顶边一道 2px 色条：格子之间只靠边框分隔时，六个等宽方块会读成

@@ -154,6 +154,16 @@ public partial class App : Application {
         //    刻意早于窗口创建：窗口构造时就能拿到已知状态，
         //    且轮询不再依附窗口生命周期（这正是它从 MainWindow 里搬出来的原因）。
         HostingSessionService session = _host.Services.GetRequiredService<HostingSessionService>();
+
+        // 引擎一上线、而协议清单还不是实时的，就重拉一次。
+        // 协议清单此前只在解析器构造时拉一次：引擎比界面晚就绪（连的是别处后起的引擎、
+        // 宿主重启）时，这一整次运行里协议下拉都停在旧缓存甚至是空的。
+        // 拉到之后经 ProtocolsChanged 通知设备编辑面板重填下拉框。
+        IProtocolResolver protocols = _host.Services.GetRequiredService<IProtocolResolver>();
+        session.Changed += () => {
+            if (session.Online && protocols.SourceState != ProtocolSourceState.Live)
+                _ = protocols.RefreshAsync(System.Threading.CancellationToken.None);
+        };
         session.Start();
 
         // 5.5 后台自动连接：每 5 秒把「本地有配置、宿主上没有」的设备注册回去，
