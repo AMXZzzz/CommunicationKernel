@@ -150,7 +150,11 @@ public sealed class EngineRuntimeLifecycleTests
         // Assert
         // ============================================================================
         Assert.IsFalse(dup.Success, "指向同一物理设备的重复路由应被拒绝");
-        Assert.AreEqual(KernelErrorCode.RouteBusy, dup.ErrorCode);
+
+        // 是 RouteConflict 不是 RouteBusy：注册时的 RouteBusy 表示"这个 RouteId 已经在了"，
+        // 客户端会按成功处理。这里 route-B 并不在宿主上，报成 RouteBusy 就是报喜不报忧
+        Assert.AreEqual(KernelErrorCode.RouteConflict, dup.ErrorCode);
+        StringAssert.Contains(dup.ErrorMessage, "route-A", "应报出占着端点的是哪条路由");
         Assert.IsTrue(assembly.CreatedClients[1].Disposed, "被拒绝的装配必须回滚释放连接");
     }
 

@@ -2,7 +2,9 @@
    文件: Components/Pages/DevicesPage.razor
    层级: UI 层 — 设备管理
    作用: 协议清单来自 QueryProtocols，串口来自 QuerySerialPorts，禁止内置协议名。
-   职责: 本页只负责渲染与交互编排。所有设备操作一律经 IWebDeviceService，
+   职责: 本页只负责渲染与交互编排。凡是改动——存配置、连 / 断、一键连 / 断、
+         删除——一律经 IWebDeviceService；本页对会话、配置库、变量表只读
+         （画卡片、回填表单、报出删除的连带影响）。
          不得直接持有 Session.Client 发 gRPC——那会把传输细节焊进视图。
    ----------------------------------------------------------------------------- *@
 
@@ -11,7 +13,6 @@
 @inject WebDeviceStore Store
 @inject WebVariableStore Variables
 @inject IWebDeviceService Devices
-@inject AppLogStore Log
 @inject ILogger<DevicesPage> Logger
 @implements IDisposable
 
@@ -304,7 +305,9 @@
                     <button class="close-btn" type="button" @onclick="() => _pendingRemove = null">×</button>
                 </div>
                 <p>
-                    将删除 <span class="mono">@_pendingRemove.RouteId</span> 的本地配置@(_pendingRemove.OnHost ? "，并从宿主注销该路由" : "")。
+                    @* 先写名字：路由 ID 是自动分配的八位十六进制，人认不出是哪台；
+                       ID 跟在后面，给同名的两台留个区分 *@
+                    将删除 <b>@_pendingRemove.Name</b>（<span class="mono">@_pendingRemove.RouteId</span>）的本地配置@(_pendingRemove.OnHost ? "，并从宿主注销该路由" : "")。
                     此操作不可恢复。
                 </p>
 
@@ -526,22 +529,15 @@
     }
 
     /// <summary>
-    /// 把所有「本地已配置、宿主侧还没有」的设备一次性推上去。
+    /// 把所有「本地已配置、宿主侧还没有」的设备一次性推上去（含手动断开过的）。
     /// </summary>
-    /// <remarks>
-    /// 复用对账逻辑：它做的正是「逐条补注册缺失路由」。
-    /// 现场上电顺序不固定，逐台点连接很繁琐，这里给一个批量入口。
-    /// </remarks>
     private async Task ConnectAllAsync()
     {
         _busy = true;
         try
         {
             int before = Rows.Count(r => r.OnHost);
-
-            // 「一键连接」连的是全部：手动断开过的一并恢复，退避中的也不再等
-            Session.AutoConnect.ResumeAll();
-            await Session.ReconcileNowAsync().ConfigureAwait(true);
+            await Devices.ConnectAllAsync().ConfigureAwait(true);
             int after = Rows.Count(r => r.OnHost);
             int total = Rows.Count;
 
@@ -558,98 +554,88 @@
     /// <param name="displayName">仅用于横幅文案的显示名。</param>
     /// <remarks>
     /// 本方法只做两件事：调服务、把结果翻译成横幅文案。
-    /// 配置查找、注册调用、失败分类与日志都在 <see cref="IWebDeviceService"/> 里。
+    /// 配置查找、注册调用、失败分类、日志与刷新清单都在 <see cref="IWebDeviceService"/> 里。
     /// </remarks>
     private async Task ConnectAsync(string routeId, string displayName)
     {
         _busy = true;
         try
         {
-            DeviceOperationResult result = await Devices.ConnectAsync(routeId).ConfigureAwait(true);
-
-            if (result.Success)
-            {
-                _banner = displayName + " 已连接";
-                _bannerClass = "status-ok";
-            }
-            else
-            {
-                // 失败性质决定措辞与颜色：连不上要去检查现场，配置错要去改参数。
-                // 两种情况都保留本地配置，设备仍在列表里可重试。
-                bool unreachable = result.FailureKind == RegisterFailureKind.Unreachable;
-                _banner = displayName + (unreachable
-                    ? " 连接失败（目标不可达）：" + result.ErrorMessage + "。设备保留在列表中，可稍后重试。"
-                    : " 连接失败：[" + result.ErrorCode + "] " + result.ErrorMessage + "。请点「编辑」检查配置。");
-                _bannerClass = unreachable ? "status-warn" : "status-error";
-            }
-
-            await Session.RefreshRoutesAsync().ConfigureAwait(true);
+            ShowConnectResult(displayName, await Devices.ConnectAsync(routeId).ConfigureAwait(true));
         }
         finally { _busy = false; }
     }
 
-    /// <summary>断开单台设备：从宿主注销路由，本地配置保留。</summary>
+    /// <summary>把一次连接的结果翻译成横幅。单台连接与「保存并连接」共用。</summary>
+    /// <param name="displayName">仅用于横幅文案的显示名。</param>
+    /// <param name="result">服务返回的连接结果。</param>
+    private void ShowConnectResult(string displayName, DeviceOperationResult result)
+    {
+        if (result.Success)
+        {
+            _banner = displayName + " 已连接";
+            _bannerClass = "status-ok";
+            return;
+        }
+
+        // 系统给的错误文本常以句号收尾（例如套接字的「……无法连接。」），
+        // 后面还要接一句，不去掉就成了「。。」
+        string message = result.ErrorMessage.TrimEnd('。', '.', ' ');
+
+        // 端点撞车单独说人话：原文是一串 RouteKey，操作员要知道的只是
+        // 「和另一台设备指向了同一台 PLC」，以及该去改哪里
+        if (string.Equals(result.ErrorCode, "RouteConflict", StringComparison.OrdinalIgnoreCase))
+        {
+            _banner = displayName + " 连接失败：它和另一台设备的协议、地址、端口、站号完全相同，"
+                    + "宿主不允许两条路由指向同一台物理设备。请点「编辑」改参数，或删掉重复的那台。（" + message + "）";
+            _bannerClass = "status-error";
+            return;
+        }
+
+        // 失败性质决定措辞与颜色：连不上要去检查现场，配置错要去改参数。
+        // 两种情况都保留本地配置，设备仍在列表里可重试。
+        bool unreachable = result.FailureKind == RegisterFailureKind.Unreachable;
+        _banner = displayName + (unreachable
+            ? " 连接失败（目标不可达）：" + message + "。设备保留在列表中，可稍后重试。"
+            : " 连接失败：[" + result.ErrorCode + "] " + message + "。请点「编辑」检查配置。");
+        _bannerClass = unreachable ? "status-warn" : "status-error";
+    }
+
     /// <summary>
-    /// 断开当前所有已连接的设备（配置一律保留）。
+    /// 断开当前所有已连接的设备（配置一律保留），连同正在后台重试的一起停下。
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// 与「一键连接」成对。现场检修、换线、挪设备时要先让上位机松开所有串口
-    /// 与 socket，逐台点断开在几十台的规模下不现实。
-    /// </para>
-    /// <para>
-    /// 逐台串行而非并发：断开会真的去关物理连接，几十条同时关会在宿主侧
-    /// 掀起一波并发注销。这里不赶时间，串行更稳，也让失败计数是准的。
-    /// </para>
-    /// <para>
-    /// 单台失败不中断整批——现场常见一两台已经掉线，为它们停下会让其余
-    /// 设备保持连接，与操作员的意图（全部松开）相反。
-    /// </para>
-    /// </remarks>
+    /// <remarks>逐台串行、单台失败不中断整批，理由见服务的同名方法。</remarks>
     private async Task DisconnectAllAsync()
     {
         _busy = true;
         try
         {
-            // 先取快照：断开过程中 Rows 会随路由表刷新而变，边遍历边变会漏掉设备
-            List<DeviceView> all = Rows.ToList();
-            List<DeviceView> connected = all.Where(r => r.OnHost).ToList();
+            BatchDisconnectResult result = await Devices.DisconnectAllAsync().ConfigureAwait(true);
 
-            // 眼下没连着、正在后台重试的那些也要保持住：一键断开是为了让上位机
-            // 松开全部串口与 socket，不保持的话它们一上电就会被后台连上
-            foreach (DeviceView row in all)
-                Session.AutoConnect.Hold(row.RouteId);
-
-            if (connected.Count == 0)
+            if (result.Connected == 0)
             {
                 _banner = "当前没有已连接的设备";
                 _bannerClass = "status-warn";
                 return;
             }
 
-            int ok = 0;
             string firstError = string.Empty;
-            foreach (DeviceView row in connected)
+            if (result.FirstFailure is { } failure)
             {
-                DeviceOperationResult result =
-                    await Devices.DisconnectAsync(row.RouteId).ConfigureAwait(true);
-
-                if (result.Success) { ok++; continue; }
-
-                // 只留第一条错误：几十台一起失败时，横幅里堆满同样的文案没有意义
-                if (firstError.Length == 0)
-                    firstError = row.Name + "：[" + result.ErrorCode + "] " + result.ErrorMessage;
+                // 失败的那台还在宿主上，也就还在 Rows 里；万一刷新赶在前面把它清掉了，退回 ID
+                string name = Rows.FirstOrDefault(r => string.Equals(
+                    r.RouteId, result.FirstFailedRouteId, StringComparison.OrdinalIgnoreCase))?.Name
+                    ?? result.FirstFailedRouteId;
+                firstError = "。首个失败 " + name + "：[" + failure.ErrorCode + "] " + failure.ErrorMessage;
             }
 
-            _banner = "一键断开完成：" + ok + " / " + connected.Count + " 台已断开（配置保留）"
-                    + (firstError.Length > 0 ? "。首个失败 " + firstError : "");
-            _bannerClass = ok == connected.Count ? "status-ok" : "status-error";
-
-            await Session.RefreshRoutesAsync().ConfigureAwait(true);
+            _banner = "一键断开完成：" + result.Succeeded + " / " + result.Connected + " 台已断开（配置保留）" + firstError;
+            _bannerClass = result.Succeeded == result.Connected ? "status-ok" : "status-error";
         }
         finally { _busy = false; }
     }
 
+    /// <summary>断开单台设备：从宿主注销路由，本地配置保留，后台不再自动连它。</summary>
     private async Task DisconnectAsync(DeviceView row)
     {
         _busy = true;
@@ -666,7 +652,6 @@
                 _banner = "断开失败: [" + result.ErrorCode + "] " + result.ErrorMessage;
                 _bannerClass = "status-error";
             }
-            await Session.RefreshRoutesAsync().ConfigureAwait(true);
         }
         finally { _busy = false; }
     }
@@ -891,73 +876,23 @@
     private async Task SaveAndConnectAsync() => await SaveAsync(thenConnect: true).ConfigureAwait(true);
 
     /// <summary>
-    /// 校验并保存设备配置，可选地随后建立连接。
+    /// 把表单拼成配置，交服务校验并保存，可选地随后建立连接。
     /// </summary>
     /// <param name="thenConnect">保存后是否立即连接。</param>
     /// <remarks>
-    /// 编辑一台<b>原本连着</b>的设备时会先断后连，让新参数生效——
-    /// 宿主的路由参数在注册时就固定了，不重连改了也不起作用。
+    /// 校验、落库、退避清零、「原本连着的先断后连」都在服务里；
+    /// 页面只管表单 → 记录、记录 → 横幅。
+    /// <para>
+    /// 先单独校验一次再关表单：校验没过要把表单留着让人改；
+    /// 过了就先关掉，连接可能要等好几秒，不该让表单开着陪它等。
+    /// </para>
     /// </remarks>
     private async Task SaveAsync(bool thenConnect)
     {
-        // 设备名称接替了原来「路由 ID 必填」的位置：ID 现在是自动分配的，
-        // 名字才是这台设备在界面上唯一能被认出来的东西
-        if (string.IsNullOrWhiteSpace(_name))
-        {
-            _banner = "请填写设备名称";
-            _bannerClass = "status-error";
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(_routeId))
-        {
-            // 正常路径下不会走到：新增时已自动分配，编辑时从配置回填。
-            // 留着是为了万一将来有别的入口打开这个表单而忘了给 ID
-            _banner = "路由 ID 缺失，请关闭表单重新添加";
-            _bannerClass = "status-error";
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(_protocolId))
-        {
-            _banner = "请选择协议";
-            _bannerClass = "status-error";
-            return;
-        }
-        if (!IsSerial && string.IsNullOrWhiteSpace(_address))
-        {
-            _banner = "TCP 路由必须填写 IP";
-            _bannerClass = "status-error";
-            return;
-        }
-        if (!IsSerial && _port <= 0)
-        {
-            // 存出端口 0 会在连接时报「invalid TCP endpoint」，
-            // 那条信息看不出是端口的问题，必须在这里拦下
-            _banner = "TCP 端口必须大于 0";
-            _bannerClass = "status-error";
-            return;
-        }
-        if (IsSerial && string.IsNullOrWhiteSpace(_serialPort))
-        {
-            _banner = "串口路由必须填写端口名（来自宿主机器）";
-            _bannerClass = "status-error";
-            return;
-        }
-
-        string routeId = _routeId.Trim();
-
-        // 新增时不能撞已有 ID：同一 ID 会直接覆盖掉另一台设备的配置
-        if (!IsEditing &&
-            Store.GetAll().Any(d => string.Equals(d.RouteId, routeId, StringComparison.OrdinalIgnoreCase)))
-        {
-            _banner = "路由 ID " + routeId + " 已存在，请换一个";
-            _bannerClass = "status-error";
-            return;
-        }
-
         string transport = IsSerial ? "Serial" : "Tcp";
         WebDeviceRecord record = new()
         {
-            RouteId = routeId,
+            RouteId = _routeId.Trim(),
             Name = _name.Trim(),
             ProtocolId = _protocolId,
             TransportKind = transport,
@@ -970,43 +905,39 @@
             ByteOrder = _byteOrder,
         };
 
-        // 编辑一台已连接的设备：宿主拒绝重复 RouteId，改参数必须先注销再注册。
-        // 不重连的话，界面显示的是新参数、实际跑的还是旧参数——这种分叉最难排查。
-        bool wasConnected = Rows.Any(r =>
-            string.Equals(r.RouteId, routeId, StringComparison.OrdinalIgnoreCase) && r.OnHost);
+        bool isNew = !IsEditing;
+        string error = Devices.ValidateForSave(record, isNew);
+        if (error.Length > 0)
+        {
+            _banner = error;
+            _bannerClass = "status-error";
+            return;
+        }
 
-        Store.Upsert(record);
-
-        // 参数改了，退避作废：一台已经退避到 60 秒的设备改好 IP，
-        // 不该再干等将近一分钟才按新参数试。手动断开的保持不动——改参数不等于要连
-        Session.AutoConnect.ResetBackoff(routeId);
-        Log.Info("Devices", (IsEditing ? "已更新配置 " : "已保存配置 ") + routeId);
         CloseForm();
-
-        if (IsEditing && wasConnected)
+        _busy = true;
+        try
         {
-            // 改了配置且原本连着：先断再连，让新参数生效。
-            // 断开失败也继续尝试连接——多半是宿主已经没有这条路由了。
-            _busy = true;
-            try
+            DeviceSaveResult result = await Devices.SaveAsync(record, isNew, thenConnect).ConfigureAwait(true);
+
+            if (!result.Saved)
             {
-                await Devices.DisconnectAsync(routeId).ConfigureAwait(true);
+                // 两次校验之间配置库被别处改了（例如另一个浏览器会话刚好建了同 ID 的设备）
+                _banner = result.Error;
+                _bannerClass = "status-error";
+                return;
             }
-            finally { _busy = false; }
 
-            await ConnectAsync(record.RouteId, record.Name).ConfigureAwait(true);
-            return;
+            if (result.Connect is { } connect)
+            {
+                ShowConnectResult(record.Name, connect);
+                return;
+            }
+
+            _banner = "已保存 " + record.Name + "（未连接）。点卡片上的「连接」或工具栏「一键连接」建立连接。";
+            _bannerClass = "status-info";
         }
-
-        if (thenConnect && Session.Online)
-        {
-            await ConnectAsync(record.RouteId, record.Name).ConfigureAwait(true);
-            return;
-        }
-
-        _banner = "已保存 " + record.Name + "（未连接）。点卡片上的「连接」或工具栏「一键连接」建立连接。";
-        _bannerClass = "status-info";
-        await Session.RefreshRoutesAsync().ConfigureAwait(true);
+        finally { _busy = false; }
     }
 
     /// <summary>待删设备名下的变量条数，用于确认框如实报出连带影响。</summary>
@@ -1039,45 +970,27 @@
     }
 
     /// <summary>
-    /// 删除设备：先从宿主注销路由，成功后才删本地配置。
+    /// 删除设备：先从宿主注销路由，成功后才删本地配置（顺序与理由见服务）。
     /// </summary>
-    /// <remarks>
-    /// 顺序不能颠倒。先删本地会让界面上设备消失、而宿主仍持有连接与该 RouteId，
-    /// 此后既看不到它也无法重新注册——只能重启宿主。
-    /// </remarks>
     private async Task RemoveAsync(DeviceView row, bool alsoVars)
     {
         _busy = true;
         try
         {
-            // 宿主离线、或宿主本来就没有这条路由，服务都会返回成功——
-            // 这里要的终态是"它不在宿主上"，不是"必须亲手注销一次"。
-            DeviceOperationResult result =
-                await Devices.UnregisterForDeleteAsync(row.RouteId).ConfigureAwait(true);
+            DeviceRemoveResult result = await Devices.RemoveAsync(row.RouteId, alsoVars).ConfigureAwait(true);
 
-            if (!result.Success)
+            if (!result.Unregister.Success)
             {
-                // 注销失败就不删本地配置，否则界面上设备消失而宿主仍持有连接，
-                // 且该 RouteId 再也无法重新注册
-                _banner = "宿主注销失败: [" + result.ErrorCode + "] " + result.ErrorMessage + "（本地配置保留）";
+                _banner = "宿主注销失败: [" + result.Unregister.ErrorCode + "] "
+                        + result.Unregister.ErrorMessage + "（本地配置保留）";
                 _bannerClass = "status-warn";
                 return;
             }
 
-            Store.Remove(row.RouteId);
-
-            // 变量在设备配置之后删：反过来的话，注销失败提前 return 时
-            // 变量已经没了，而设备还在——用户看到的是"删除失败"，
-            // 却发现变量凭空少了一批
-            int vars = alsoVars ? Variables.RemoveByRoute(row.RouteId) : 0;
-
-            _banner = vars > 0
-                ? "已删除 " + row.Name + "，连同 " + vars + " 条变量。"
+            _banner = result.VariablesRemoved > 0
+                ? "已删除 " + row.Name + "，连同 " + result.VariablesRemoved + " 条变量。"
                 : "已删除 " + row.Name + "。";
             _bannerClass = "status-ok";
-            Log.Info("Devices", "删除设备 " + row.RouteId + (vars > 0 ? "，连带删除 " + vars + " 条变量" : ""));
-            if (Session.Online)
-                await Session.RefreshRoutesAsync().ConfigureAwait(true);
         }
         finally { _busy = false; }
     }

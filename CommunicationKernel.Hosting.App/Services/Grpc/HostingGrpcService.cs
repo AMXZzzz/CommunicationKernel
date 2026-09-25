@@ -208,9 +208,11 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
             (string.IsNullOrWhiteSpace(request.RouteId)      || string.Equals(r.RouteId,                    request.RouteId,      StringComparison.OrdinalIgnoreCase))
             && (string.IsNullOrWhiteSpace(request.ProtocolId) || string.Equals(r.RouteKey.ProtocolId,        request.ProtocolId,   StringComparison.OrdinalIgnoreCase))
             && (string.IsNullOrWhiteSpace(request.TransportKind) || string.Equals(r.RouteKey.TransportKind.ToString(), request.TransportKind, StringComparison.OrdinalIgnoreCase))
-            && (string.IsNullOrWhiteSpace(request.Address)    || string.Equals(r.RouteKey.Address,           request.Address,      StringComparison.OrdinalIgnoreCase)));
+            && (string.IsNullOrWhiteSpace(request.Address)    || string.Equals(r.Endpoint.Address,           request.Address,      StringComparison.OrdinalIgnoreCase)));
 
-        // 投影为线上契约，切断 UI 对内核模型的依赖
+        // 投影为线上契约，切断 UI 对内核模型的依赖。
+        // 地址与端口取自<b>端点</b>而不是 RouteKey：键是身份（串口路由的键里放的是串口名），
+        // 端点才是注册时给的连接参数，客户端要的是后者
         var response = new QueryRoutesResponse();
         foreach (RouteRuntimeInfo r in filtered) {
             response.Routes.Add(new RouteItem {
@@ -218,8 +220,8 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
                 ProtocolId    = r.RouteKey.ProtocolId,
                 TransportId   = r.TransportId,
                 TransportKind = r.RouteKey.TransportKind.ToString(),
-                Address       = r.RouteKey.Address,
-                Port          = r.RouteKey.Port,
+                Address       = r.Endpoint.Address,
+                Port          = r.Endpoint.Port,
                 Station       = r.RouteKey.Station ?? string.Empty,
                 SerialPort    = r.Endpoint.SerialPort ?? string.Empty,
                 BaudRate      = r.Endpoint.BaudRate ?? 0

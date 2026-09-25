@@ -443,7 +443,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             bool ok;
             try
             {
-                ok = await _routes.EnsureRouteAsync(t.RouteId, CancellationToken.None)
+                // 人按下去的动作：立刻试，不等退避（见 IRouteReconciler.ConnectNowAsync）
+                ok = await _routes.ConnectNowAsync(t.RouteId, CancellationToken.None)
                     .ConfigureAwait(false);
             }
             catch (Exception ex)

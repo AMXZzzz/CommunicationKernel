@@ -101,12 +101,19 @@ internal sealed class RouteAssembler {
                 KernelErrorCode.TransportUnavailable);
         }
 
-        // 组装路由唯一键；Station 空白视为无站号，避免 " " 与 null 被当成两条路由
+        // 组装路由唯一键；Station 空白视为无站号，避免 " " 与 null 被当成两条路由。
+        //
+        // 串口设备的身份是「哪个口 + 哪个站」：它的 Address / Port 分别是空串和 0，
+        // 原样放进键里的话串口名就不在键里，COM3 与 COM4 上的同号从站会被判成同一台，
+        // 第二台永远注册不上。Windows 的 COM 名不分大小写，统一转大写
+        bool serial = transportKind == TransportKind.Serial;
         var routeKey = new RouteKey(
             command.ProtocolId.Trim(),
             transportKind,
-            command.Address?.Trim() ?? string.Empty,
-            command.Port,
+            serial
+                ? (command.SerialPort?.Trim().ToUpperInvariant() ?? string.Empty)
+                : (command.Address?.Trim() ?? string.Empty),
+            serial ? 0 : command.Port,
             string.IsNullOrWhiteSpace(command.Station) ? null : command.Station.Trim());
 
         // 把注册命令投影为传输层端点（TCP 地址端口或串口名/波特率）

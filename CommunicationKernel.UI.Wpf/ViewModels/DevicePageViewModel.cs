@@ -250,6 +250,16 @@ public sealed class DevicePageViewModel : ViewModelBase {
             return "IP 地址不能为空";
         }
 
+        // 和另一台设备指向同一台物理设备：宿主会以 RouteConflict 拒绝，存下来也永远连不上。
+        // 口径与引擎的唯一键一致（协议 + 介质 + 地址端口或串口名 + 站号）。引擎仍是最终裁决，
+        // 这里只是让人在表单里就看到，而不是保存之后连接时才碰壁
+        DeviceInfo twin = _list.Devices.FirstOrDefault(d =>
+            d != null
+            && !string.Equals(d.Id, info.Id, StringComparison.OrdinalIgnoreCase)
+            && SameEndpoint(d, info));
+        if (twin != null)
+            return "和「" + twin.Name + "」的协议、地址、端口、站号完全相同，两台设备不能指向同一台 PLC";
+
         try {
             if (isNew) _devices.Add(info);
             else       _devices.Update(info);
@@ -450,4 +460,34 @@ public sealed class DevicePageViewModel : ViewModelBase {
     /// <returns>是串口则 true；空值按以太网处理，与注册路由时的兜底一致。</returns>
     private static bool IsSerial(string transportKind) =>
         string.Equals(transportKind, "Serial", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>两台设备是不是指向同一台物理设备。</summary>
+    /// <param name="a">一台。</param>
+    /// <param name="b">另一台。</param>
+    /// <returns>协议、介质、地址端口（串口则为串口名）、站号全部相同则 true。</returns>
+    /// <remarks>
+    /// 比较一律不分大小写：COM 名与主机名本就不分，协议 ID 大小写不同也不该当成两台。
+    /// 站号的取法与注册路由时一致——Station 为空时回落到 StationNo。
+    /// </remarks>
+    private static bool SameEndpoint(DeviceInfo a, DeviceInfo b) {
+        if (!SameText(a.Protocol, b.Protocol)) return false;
+
+        bool serial = IsSerial(a.TransportKind);
+        if (serial != IsSerial(b.TransportKind)) return false;
+        if (!SameText(StationOf(a), StationOf(b))) return false;
+
+        return serial
+            ? SameText(a.SerialPort, b.SerialPort)
+            : SameText(a.Ip, b.Ip) && a.Port == b.Port;
+    }
+
+    /// <summary>注册路由时实际使用的站号文本。</summary>
+    private static string StationOf(DeviceInfo d) =>
+        !string.IsNullOrWhiteSpace(d.Station)
+            ? d.Station
+            : (d.StationNo > 0 ? d.StationNo.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty);
+
+    /// <summary>去空白、不分大小写地比较两段文本；null 与空串视为相同。</summary>
+    private static bool SameText(string x, string y) =>
+        string.Equals((x ?? string.Empty).Trim(), (y ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
 }

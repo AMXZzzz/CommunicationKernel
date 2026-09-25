@@ -49,14 +49,16 @@ public class LinkHealthTests
     /// 请求在发出去之前就被自己挡下时，这次失败对链路一个字也没说。
     /// </summary>
     /// <remarks>
-    /// 地址写错（InvalidArgument）、同路由有在途请求（RouteBusy）、调用方取消（Cancelled）——
-    /// 三种都没碰到链路。据此改动在线状态，等于拿一次配置错误去判设备死活。
+    /// 地址写错（InvalidArgument）、同路由有在途请求（RouteBusy）、
+    /// 注册时端点被另一条路由占着（RouteConflict）、调用方取消（Cancelled）——
+    /// 都没碰到已有的链路。据此改动在线状态，等于拿一次配置错误去判设备死活。
     /// </remarks>
     [TestMethod]
     public void NotEvenSent_LeavesTheLinkUntouched()
     {
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.InvalidArgument));
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.RouteBusy));
+        Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.RouteConflict));
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.Cancelled));
     }
 

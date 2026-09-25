@@ -112,6 +112,7 @@ public class MesControlServiceTests
     private sealed class FakeRoutes : IRouteReconciler
     {
         public Task<bool> EnsureRouteAsync(string routeId, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> ConnectNowAsync(string routeId, CancellationToken ct) => Task.FromResult(true);
     }
 
     /// <summary>可以摆布状态的假快照。</summary>

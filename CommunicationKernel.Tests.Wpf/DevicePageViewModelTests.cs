@@ -108,12 +108,19 @@ public class DevicePageViewModelTests
         public List<string> Errors { get; } = new List<string>();
 
         public Rig(params (string Id, DeviceStatusType Status)[] devices)
+            : this(devices.Select(d => new DeviceInfo {
+                Id = d.Id, Name = "设备" + d.Id, Protocol = "modbus-tcp",
+                StatusType = d.Status, IsConnected = d.Status == DeviceStatusType.Success,
+            }).ToArray())
         {
-            foreach ((string id, DeviceStatusType status) in devices)
-                Devices.Items.Add(new DeviceInfo {
-                    Id = id, Name = "设备" + id, Protocol = "modbus-tcp",
-                    StatusType = status, IsConnected = status == DeviceStatusType.Success,
-                });
+        }
+
+        /// <summary>以给定的几台设备开局（要带连接参数时用）。</summary>
+        public static Rig Seeded(params DeviceInfo[] devices) => new Rig(devices);
+
+        private Rig(DeviceInfo[] devices)
+        {
+            Devices.Items.AddRange(devices);
 
             DeviceListModel list = new DeviceListModel(Devices, work => work());
             Vm = new DevicePageViewModel(Devices, list, Vars);
@@ -408,5 +415,65 @@ public class DevicePageViewModelTests
 
         Assert.HasCount(2, rig.Devices.Items);
         Assert.IsEmpty(rig.Errors);
+    }
+
+    // ============================================================================
+    // 两台设备不能指向同一台 PLC
+    //
+    // 宿主会以 RouteConflict 拒绝第二条；在表单里就拦下，人当场就知道要改哪一台，
+    // 而不是存下一台永远连不上的设备。
+    // ============================================================================
+
+    [TestMethod]
+    public void 和另一台同协议同地址同端口同站号_不保存_并说出是哪一台()
+    {
+        Rig rig = Rig.Seeded(new DeviceInfo {
+            Id = "b", Name = "贴片机-B", Protocol = "modbus-tcp", TransportKind = "Tcp",
+            Ip = "192.168.1.10", Port = 502, Station = "1",
+        });
+
+        string error = rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "贴片机-A", Protocol = "Modbus-TCP", TransportKind = "Tcp",
+            Ip = " 192.168.1.10 ", Port = 502, Station = "1",
+        }, isNew: true);
+
+        Assert.IsNotNull(error, "大小写、首尾空白不同也是同一台");
+        StringAssert.Contains(error, "贴片机-B");
+        Assert.HasCount(1, rig.Devices.Items, "没存下去");
+    }
+
+    [TestMethod]
+    public void 不同串口上的同号从站_是两台设备_照常保存()
+    {
+        Rig rig = Rig.Seeded(new DeviceInfo {
+            Id = "a", Name = "温控-1", Protocol = "modbus-rtu", TransportKind = "Serial",
+            SerialPort = "COM3", Station = "1",
+        });
+
+        Assert.IsNull(rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "温控-2", Protocol = "modbus-rtu", TransportKind = "Serial",
+            SerialPort = "COM4", Station = "1",
+        }, isNew: true), "两条独立 485 总线各挂一个 1 号站，是现场最常见的接法");
+
+        string error = rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "温控-3", Protocol = "modbus-rtu", TransportKind = "Serial",
+            SerialPort = "com3", Station = "1",
+        }, isNew: true);
+        StringAssert.Contains(error, "温控-1", "同一个口、同一个站号就是同一台");
+    }
+
+    [TestMethod]
+    public void 编辑自己_不算和自己撞()
+    {
+        DeviceInfo self = new DeviceInfo {
+            Id = "a", Name = "贴片机", Protocol = "modbus-tcp", TransportKind = "Tcp",
+            Ip = "192.168.1.10", Port = 502, Station = "1",
+        };
+        Rig rig = Rig.Seeded(self);
+
+        Assert.IsNull(rig.Vm.SaveDevice(new DeviceInfo {
+            Id = "a", Name = "贴片机（改名）", Protocol = "modbus-tcp", TransportKind = "Tcp",
+            Ip = "192.168.1.10", Port = 502, Station = "1",
+        }, isNew: false));
     }
 }

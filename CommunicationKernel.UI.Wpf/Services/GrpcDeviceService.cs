@@ -99,19 +99,32 @@ namespace CommunicationKernel.UI.Wpf.Services
         private readonly DeviceConfigStore _config;
 
         /// <summary>
-        /// 重注册闸门：合并同一路由上的并发请求，并施加最小重试间隔。
-        /// 时序逻辑本身与界面无关，已下沉到客户端层以便直接测试。
+        /// 重注册闸门：只负责把同一路由上的<b>并发</b>请求合并成一次。
         /// </summary>
+        /// <remarks>
+        /// 最小间隔设为零：重试节奏统一归 <see cref="_autoConnect"/> 管（10 → 60 秒退避）。
+        /// 此前这里另有一个 5 秒间隔，与自动连接的退避是两套节奏，谁先到谁算。
+        /// </remarks>
         private readonly RouteReconcileGate _reconcileGate
-            = new RouteReconcileGate(TimeSpan.FromSeconds(5));
+            = new RouteReconcileGate(TimeSpan.Zero);
 
         /// <summary>
         /// 自动连接节拍（秒）。与 Web 端健康节拍一致，两边设备上电后接上的快慢相同。
         /// </summary>
         private const int AutoConnectIntervalSeconds = 5;
 
-        /// <summary>RouteBusy：宿主上已经有这条路由了。</summary>
+        /// <summary>
+        /// RouteBusy：宿主上已经有这个 RouteId 了（或正有另一请求在注册它）。各处按成功处理。
+        /// </summary>
+        /// <remarks>
+        /// 端点被<b>另一台</b>设备占着是 RouteConflict，不在此列——它照常走失败分支、照常退避。
+        /// 两者曾共用 RouteBusy，那时撞了端点的设备会被当成「已连接」：
+        /// 界面报成功、设备其实不在宿主上，后台每一拍还去真机上建一次链再回滚。
+        /// </remarks>
         private const string RouteBusyCode = "RouteBusy";
+
+        /// <summary>RouteConflict：端点被另一台设备占着。配置问题，只在给人看的原因里单独翻译。</summary>
+        private const string RouteConflictCode = "RouteConflict";
 
         /// <summary>
         /// 自动连接的记账：哪些设备被人手动断开了、连不上的退避到什么时候。
@@ -490,14 +503,26 @@ namespace CommunicationKernel.UI.Wpf.Services
                     return;
                 }
 
-                // 配置本身有问题（协议不存在、介质不支持、参数非法）：
-                // 保存下来只会得到一个永远起不来的条目，因此连带清掉本地配置
+                // 配置本身有问题（协议不存在、介质不支持、参数非法、和另一台设备撞了端点）
                 _log?.Error("Device",
                     string.Format("{0}失败 route={1} protocol={2} code={3}: {4}",
                         actionLabel, routeId, info.Protocol, code, msg));
-                RaiseFailure(string.Format("{0}失败：{1}", actionLabel,
-                    string.IsNullOrWhiteSpace(msg) ? code : msg));
-                _config.Delete(routeId);
+                RaiseFailure(string.Format("{0}失败：{1}", actionLabel, DescribeRegisterFailure(code, msg)));
+
+                // 新增：保存下来只会得到一个永远起不来的条目，连带清掉本地配置，等于这次添加没发生。
+                //
+                // 更新<b>不删</b>：那是一台原本就在的设备，改错了一个参数就让它整条消失，
+                // 连同名下变量的归属一起成了孤儿——人要的是「改回来」，不是「重新录一遍」。
+                // 新参数留着、设备以离线显示，人看了报错去改即可。
+                // 后台自动连接照常按退避去试，失败日志按 1、10、20… 次限流
+                if (actionLabel == "添加设备")
+                {
+                    _config.Delete(routeId);
+                    return;
+                }
+
+                _autoConnect.NoteFailure(routeId);
+                ShowOfflinePlaceholder(routeId);
                 return;
             }
 
@@ -572,6 +597,17 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <inheritdoc />
         public Task<bool> EnsureRouteAsync(string routeId, CancellationToken ct)
+            => EnsureCoreAsync(routeId, respectBackoff: true, ct);
+
+        /// <inheritdoc />
+        public Task<bool> ConnectNowAsync(string routeId, CancellationToken ct)
+            => EnsureCoreAsync(routeId, respectBackoff: false, ct);
+
+        /// <summary>两个对账入口的共同实现，只差「守不守退避」。</summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <param name="respectBackoff">后台路径为 true；人按下去的动作为 false。</param>
+        /// <param name="ct">取消令牌。</param>
+        private Task<bool> EnsureCoreAsync(string routeId, bool respectBackoff, CancellationToken ct)
         {
             // 空 ID 无法对账
             if (string.IsNullOrWhiteSpace(routeId))
@@ -587,7 +623,13 @@ namespace CommunicationKernel.UI.Wpf.Services
             if (_autoConnect.IsHeld(routeId))
                 return Task.FromResult(false);
 
-            // 并发合并与重试节流都由闸门负责：一台设备上挂几十个变量时，
+            // 分支3：后台路径守退避，与自动连接循环同一本账。
+            // 此前这条路另有一个 5 秒闸门：一台拔了线的设备，自动连接已经退避到 60 秒，
+            // 变量轮询这边照样每 5 秒撞一次、每次都记一条警告——同一条路由两套重试节奏
+            if (respectBackoff && !_autoConnect.IsDue(routeId))
+                return Task.FromResult(false);
+
+            // 并发合并由闸门负责：一台设备上挂几十个变量时，
             // 宿主重启会让它们同时收到 RouteNotFound，逐个发起会打爆宿主。
             return _reconcileGate.RunAsync(routeId, () => ReconcileCoreAsync(routeId, record, ct));
         }
@@ -610,13 +652,16 @@ namespace CommunicationKernel.UI.Wpf.Services
 
                 // RouteBusy：后台自动连接赶在前面把它注册上了。路由已经在，就是想要的结果
                 if (!success && string.Equals(code, RouteBusyCode, StringComparison.OrdinalIgnoreCase))
+                {
+                    _autoConnect.NoteSuccess(routeId);
+                    if (!IsWatching(routeId)) StartWatch(routeId);
                     return true;
+                }
 
                 if (!success)
                 {
-                    // 重注册失败（宿主未起或 PLC 不可达）：调用方继续退避
-                    _log?.Warn("Device", string.Format(
-                        "路由 {0} 自动重新注册失败 code={1}: {2}", routeId, code, msg));
+                    // 重注册失败（宿主未起或 PLC 不可达）：记进同一本退避账，日志按同样的节奏限流
+                    NoteReconnectFailure(routeId, "[" + code + "] " + msg);
                     return false;
                 }
 
@@ -624,13 +669,14 @@ namespace CommunicationKernel.UI.Wpf.Services
                 if (await WithdrawIfHeldAsync(routeId).ConfigureAwait(false))
                     return false;
 
-                _autoConnect.NoteSuccess(routeId);
-                _log?.Info("Device", string.Format(
-                    "路由 {0} 已自动重新注册（宿主侧此前不存在该路由）", routeId));
+                int tries = _autoConnect.NoteSuccess(routeId);
+                _log?.Info("Device", string.Format("已重新注册 {0}{1}", NameOf(routeId),
+                    tries > 0 ? "（第 " + (tries + 1) + " 次尝试）" : string.Empty));
 
+                // 宿主上的路由是新建的：状态流跟着换新，卡片马上跟上，不必等自动连接那一拍。
                 // 刻意不在这里改 StatusType：重新注册只证明「路由存在」，
-                // 不证明「与 PLC 通讯正常」。连接状态一律由 WatchRouteStatus
-                // 依据实际链路事件驱动，此处越权设置会显示出未经验证的在线状态。
+                // 不证明「与 PLC 通讯正常」，状态一律由状态流依据实际链路事件驱动。
+                StartWatch(routeId);
                 return true;
             }
             catch (OperationCanceledException)
@@ -640,10 +686,28 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
             catch (Exception ex)
             {
-                // 宿主整个连不上时会走到这里；调用方按失败处理并继续退避即可
-                _log?.Warn("Device", string.Format(
-                    "路由 {0} 自动重新注册异常: {1}", routeId, ex.Message));
+                // 宿主整个连不上时会走到这里；同样记账、限流
+                NoteReconnectFailure(routeId, ex.Message);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// 记一次重连失败并按统一的节奏写日志：第一次与之后每 10 次各一条。
+        /// </summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <param name="reason">失败原因。</param>
+        /// <remarks>
+        /// 自动连接循环、变量轮询触发的重注册、MES 下发前的自动连接都走这里——
+        /// 此前后两条路每失败一次就记一条警告，三台关机的设备一夜能刷出几千条。
+        /// </remarks>
+        private void NoteReconnectFailure(string routeId, string reason)
+        {
+            int failures = _autoConnect.NoteFailure(routeId);
+            if (RouteAutoConnectTracker.ShouldLog(failures))
+            {
+                _log?.Warn("Device", string.Format(
+                    "{0} 连接失败（第 {1} 次，稍后自动重试）{2}", NameOf(routeId), failures, reason));
             }
         }
 
@@ -654,12 +718,11 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <param name="ct">取消令牌。</param>
         /// <returns>
         /// (宿主上是否已有这条路由, 失败原因)。已经注册过的路由也算成功——
-        /// 宿主拒绝重复注册（RouteBusy），而「已经在」正是连接想要的结果。
+        /// 宿主拒绝同一 RouteId 重复注册（RouteBusy），而「已经在」正是连接想要的结果。
         /// </returns>
         /// <remarks>
-        /// 不走 <see cref="EnsureRouteAsync"/>：那是后台对账用的，失败只记日志、
-        /// 并按闸门限流（5 秒内重复请求直接合并成失败）。人亲手点「连接」时，
-        /// 要的是这一次的真实结果和原因，不能被上一次对账的节流挡掉。
+        /// 不走 <see cref="EnsureRouteAsync"/>：那是后台对账用的，失败只记日志、并守退避。
+        /// 人亲手点「连接」时，要的是这一次的真实结果和原因，不能被上一次对账排下的退避挡掉。
         /// </remarks>
         private async Task<(bool Present, string Reason)> RegisterForConnectAsync(string routeId, CancellationToken ct)
         {
@@ -675,7 +738,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                     return (true, null);
 
                 _log?.Warn("Device", string.Format("连接 {0} 失败 [{1}] {2}", routeId, code, msg));
-                return (false, string.IsNullOrWhiteSpace(msg) ? code : msg);
+                return (false, DescribeRegisterFailure(code, msg));
             }
             catch (OperationCanceledException)
             {
@@ -686,6 +749,25 @@ namespace CommunicationKernel.UI.Wpf.Services
                 _log?.Warn("Device", string.Format("连接 {0} 异常: {1}", routeId, ex.Message));
                 return (false, ex.Message);
             }
+        }
+
+        /// <summary>
+        /// 把一次注册失败说成给人看的原因。
+        /// </summary>
+        /// <param name="code">RegisterRoute 返回的错误码字面量。</param>
+        /// <param name="msg">RegisterRoute 返回的错误描述。</param>
+        /// <returns>一句原因；拿不出更好的说法时原样给出描述（描述为空则给错误码）。</returns>
+        /// <remarks>
+        /// 端点撞车单独说人话：原文是一串 RouteKey，操作员要知道的只是
+        /// 「和另一台设备指向了同一台 PLC」，以及该去改哪里。
+        /// </remarks>
+        private static string DescribeRegisterFailure(string code, string msg)
+        {
+            if (string.Equals(code, RouteConflictCode, StringComparison.OrdinalIgnoreCase))
+                return "它和另一台设备的协议、地址、端口、站号完全相同，宿主不允许两条路由指向同一台物理设备。"
+                     + "请编辑参数，或删掉重复的那台（" + msg + "）";
+
+            return string.IsNullOrWhiteSpace(msg) ? code : msg;
         }
 
         /// <summary>
@@ -1060,13 +1142,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                     {
                         // 连不上：卡片保持原样（「未连接」），不弹框——这是后台在试，不是人点的。
                         // 日志只记第一次与之后每 10 次，三台关机的设备不该一夜刷出几千条
-                        int failures = _autoConnect.NoteFailure(id);
-                        if (RouteAutoConnectTracker.ShouldLog(failures))
-                        {
-                            _log?.Warn("Device", string.Format(
-                                "{0} 自动连接失败（第 {1} 次，稍后自动重试）[{2}] {3}",
-                                NameOf(id), failures, code, msg));
-                        }
+                        NoteReconnectFailure(id, "[" + code + "] " + msg);
                     }
                 }
 

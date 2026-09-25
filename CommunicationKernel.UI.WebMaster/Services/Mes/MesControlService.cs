@@ -611,6 +611,16 @@ public sealed class MesControlService : IMesControlService
         // 只救「就差没连上」的那种。没配点位、变量被删、只读，连上了也没用
         if (t.Check.Block != MesBlock.Offline) return t;
 
+        // 人在设备页手动断开的不替人连。那往往是检修：上位机要松开串口、
+        // 现场有人在动这台设备。设备服务的 ConnectAsync 会撤掉「断开」的保持——
+        // 那是给人亲手点「连接」用的，在这里调它，等于另一个人在 MES 页按一下「启动」
+        // 就把检修中的设备连回去、接着往它的 PLC 里写指令
+        if (_session.IsRouteHeld(t.RouteId))
+        {
+            if (!quiet) _log.Warn(Cat, "未自动连接：" + t.Name + " 已在设备页手动断开，点「连接」后再下发");
+            return t;
+        }
+
         if (!quiet) _log.Info(Cat, label + " 前自动连接：" + t.Name);
 
         DeviceOperationResult r = await _link

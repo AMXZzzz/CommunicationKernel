@@ -419,7 +419,9 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
                     ct).ConfigureAwait(false);
 
                 // RouteBusy = 这一拍拉清单之后，别处（人点了「连接」）刚把它注册上。
-                // 路由已经在了，正是想要的结果，不是失败
+                // 路由已经在了，正是想要的结果，不是失败。
+                // 端点被另一台设备占着是 RouteConflict：落进失败分支，照常退避——
+                // 当成功的话它永远不在宿主上、又永远不退避，每一拍都去真机上建一次链再回滚
                 bool busy = string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase);
 
                 if (ok && _autoConnect.IsHeld(rec.RouteId)) {

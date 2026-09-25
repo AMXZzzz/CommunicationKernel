@@ -56,7 +56,7 @@ public static class LinkHealth {
     /// 四档的分界是「这次失败到底证明了什么」：
     /// <list type="bullet">
     ///   <item><b>对方答了话</b>（ProtocolError）——链路通。哪怕答的是「不认识这个地址」。</item>
-    ///   <item><b>没发出去</b>（InvalidArgument / RouteBusy / Cancelled）——什么都没证明。</item>
+    ///   <item><b>没发出去</b>（InvalidArgument / RouteBusy / RouteConflict / Cancelled）——什么都没证明。</item>
     ///   <item><b>没等到话</b>（Timeout / TransportIoError / TransportUnavailable）——可能断了，重连再试。</item>
     ///   <item>其余——按不通处理。</item>
     /// </list>
@@ -66,9 +66,11 @@ public static class LinkHealth {
         // 都是报文层面的争执，链路本身完好
         KernelErrorCode.ProtocolError => LinkVerdict.Alive,
 
-        // 这三种压根没走到链路上
+        // 这几种压根没走到已有的链路上。RouteConflict 只在注册时产生（端点被另一条路由占着），
+        // 说的是配置撞车，与眼下这条链路通不通无关
         KernelErrorCode.InvalidArgument => LinkVerdict.Untouched,
         KernelErrorCode.RouteBusy => LinkVerdict.Untouched,
+        KernelErrorCode.RouteConflict => LinkVerdict.Untouched,
         KernelErrorCode.Cancelled => LinkVerdict.Untouched,
 
         KernelErrorCode.Timeout => LinkVerdict.Reconnect,

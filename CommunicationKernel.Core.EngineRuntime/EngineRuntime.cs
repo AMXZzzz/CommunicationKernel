@@ -384,17 +384,31 @@ public sealed class EngineRuntime : IAsyncDisposable {
             if (!_routeIdByKey.TryAdd(assembled.RouteKey, resolvedRouteId)) {
                 // 物理连接已建好但键冲突：必须回滚，否则 socket/串口句柄无人释放
                 await assembled.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                _logger.LogWarning("RegisterRoute rejected: RouteKey '{RouteKey}' already exists.", assembled.RouteKey);
-                return OperationResult<string>.Fail($"route already exists: {assembled.RouteKey}", KernelErrorCode.RouteBusy);
+
+                // 报出占着它的是谁：操作员要改的是两台里的某一台，只说"已存在"他得逐台去对参数。
+                // 取不到（那一台恰好在这一瞬间注销了）就不提名字，重试即可
+                string owner = _routeIdByKey.TryGetValue(assembled.RouteKey, out string? o) ? o : string.Empty;
+                _logger.LogWarning(
+                    "RegisterRoute rejected: RouteKey '{RouteKey}' already used by route '{Owner}'.",
+                    assembled.RouteKey, owner);
+
+                // RouteConflict 而不是 RouteBusy：后者在注册时的意思是"这个 RouteId 已经在了"，
+                // 客户端据此按成功处理；这里是"别人占着端点、你不在"，按成功处理就是报喜不报忧
+                return OperationResult<string>.Fail(
+                    owner.Length > 0
+                        ? $"route key {assembled.RouteKey} already used by route '{owner}'"
+                        : $"route key {assembled.RouteKey} already in use",
+                    KernelErrorCode.RouteConflict);
             }
 
             // 分支4：注册到 Router；失败时先归还 RouteKey 占位，再回滚连接资源。
             if (!_orchestrator.TryRegister(assembled.RouteEntry)) {
-                // 编排器拒绝（通常是路由表里已有同一 RouteKey）：先还键，再断链
+                // 编排器拒绝（通常是路由表里已有同一 RouteKey）：先还键，再断链。
+                // 与上一分支同性质——端点被占，不是本 RouteId 已在
                 _routeIdByKey.TryRemove(assembled.RouteKey, out _);
                 await assembled.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 _logger.LogWarning("RegisterRoute: router rejected registration for '{RouteId}'.", resolvedRouteId);
-                return OperationResult<string>.Fail("router rejected route registration", KernelErrorCode.RouteBusy);
+                return OperationResult<string>.Fail("router rejected route registration", KernelErrorCode.RouteConflict);
             }
 
             // 把 RouteId 与 RouteEntry / 端点绑定，后续读写经此定位物理连接
