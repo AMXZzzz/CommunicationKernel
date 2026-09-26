@@ -13,7 +13,8 @@
 //     1) 设备操作无法脱离 Blazor 渲染上下文测试；
 //     2) 同一套失败分类逻辑在页面里散落多处，改一处漏一处；
 //     3) 视图与传输细节耦合，换传输实现要动页面。
-//   WPF 端的对应实现是 UI.Wpf/Services/GrpcDeviceService.cs，两端职责现已一致。
+//   WPF 端的对应实现是 UI.Wpf/Services/Devices/GrpcDeviceService.cs：两端各写各的，
+//   对齐的是行为（连 / 断 / 删 / 自动连接的规则），不共享代码。
 //
 // 职责边界:
 //   本服务负责"做操作 + 判定结果性质 + 记日志 + 操作后刷新路由清单"，
@@ -127,6 +128,15 @@ public interface IWebDeviceService
     Task<DeviceOperationResult> DisconnectAsync(string routeId, CancellationToken ct = default);
 
     /// <summary>
+    /// 这台设备是不是被人手动断开了（后台不会去连它，别的功能也不许替人连）。
+    /// </summary>
+    /// <param name="routeId">路由 ID。</param>
+    /// <remarks>
+    /// 设备页据此把它与「还没连上」区分开写；MES 下发前的自动连接据此跳过它。
+    /// </remarks>
+    bool IsManuallyDisconnected(string routeId);
+
+    /// <summary>
     /// 检查一份配置能不能存。
     /// </summary>
     /// <param name="record">表单拼出来的配置。</param>
@@ -198,21 +208,37 @@ public sealed class WebDeviceService : IWebDeviceService
     /// <summary>变量表：删设备时按需连带删它名下的变量。</summary>
     private readonly WebVariableStore _variables;
 
+    /// <summary>
+    /// 设备对账器：人的每个动作（连 / 断 / 删 / 改参数）都要在它的账上留一笔，
+    /// 后台据此决定哪些设备该去连。
+    /// </summary>
+    private readonly DeviceReconciler _reconciler;
+
     /// <param name="session">会话服务，必填。</param>
     /// <param name="store">本地配置库，必填。</param>
     /// <param name="log">应用日志，必填。</param>
     /// <param name="variables">变量表，必填。</param>
-    public WebDeviceService(EngineSession session, WebDeviceStore store, AppLogStore log, WebVariableStore variables)
+    /// <param name="reconciler">设备对账器，必填。</param>
+    public WebDeviceService(
+        EngineSession session,
+        WebDeviceStore store,
+        AppLogStore log,
+        WebVariableStore variables,
+        DeviceReconciler reconciler)
     {
-        _session   = session   ?? throw new ArgumentNullException(nameof(session));
-        _store     = store     ?? throw new ArgumentNullException(nameof(store));
-        _log       = log       ?? throw new ArgumentNullException(nameof(log));
-        _variables = variables ?? throw new ArgumentNullException(nameof(variables));
+        _session    = session    ?? throw new ArgumentNullException(nameof(session));
+        _store      = store      ?? throw new ArgumentNullException(nameof(store));
+        _log        = log        ?? throw new ArgumentNullException(nameof(log));
+        _variables  = variables  ?? throw new ArgumentNullException(nameof(variables));
+        _reconciler = reconciler ?? throw new ArgumentNullException(nameof(reconciler));
     }
 
     // ========================================================================
     // 连接 / 断开
     // ========================================================================
+
+    /// <inheritdoc />
+    public bool IsManuallyDisconnected(string routeId) => _reconciler.Ledger.IsHeld(routeId);
 
     /// <inheritdoc />
     public async Task<DeviceOperationResult> ConnectAsync(
@@ -256,7 +282,7 @@ public sealed class WebDeviceService : IWebDeviceService
 
         // 人亲手点了「连接」：撤掉之前「断开」留下的保持，也清掉退避。
         // 这一次连不上的话，后台对账会接着按退避去试——人的意图是「要连它」
-        _session.AutoConnect.Resume(rec.RouteId);
+        _reconciler.Ledger.Resume(rec.RouteId);
 
         RegisterRouteResultDto result = await _session.Client.RegisterRouteAsync(
             rec.RouteId, rec.ProtocolId, rec.TransportKind,
@@ -278,7 +304,7 @@ public sealed class WebDeviceService : IWebDeviceService
         // 连接失败不动本地配置——设备还在列表里，稍后可重试。
         // 记一次失败：后台从 10 秒后接着试。不记的话，上面 Resume 刚把退避清零，
         // 对账下一拍（至多 5 秒后）就紧跟着再撞一次
-        _session.AutoConnect.NoteFailure(rec.RouteId);
+        _reconciler.Ledger.NoteFailure(rec.RouteId);
         _log.Warn("Devices",
             "连接 " + rec.RouteId + " 失败: [" + result.ErrorCode + "] " + result.ErrorMessage);
         return DeviceOperationResult.Failed(result.ErrorCode, result.ErrorMessage);
@@ -293,7 +319,7 @@ public sealed class WebDeviceService : IWebDeviceService
         // 后台对账每 5 秒一拍，会把「有配置、宿主上没有」的设备注册回去；
         // 不记下来，断开之后几秒它就自己连回去了，现场检修时串口根本松不开。
         // 先注销后记的话，两步之间赶上一拍，照样会被连回去。
-        _session.AutoConnect.Hold(routeId);
+        _reconciler.Ledger.Hold(routeId);
 
         RemoveRouteResultDto result =
             await _session.Client.RemoveRouteAsync(routeId, ct).ConfigureAwait(false);
@@ -322,10 +348,14 @@ public sealed class WebDeviceService : IWebDeviceService
     public async Task ConnectAllAsync(CancellationToken ct = default)
     {
         // 「一键连接」连的是全部：手动断开过的一并恢复，退避中的也不再等。
-        // 其余交给对账——它做的正是「逐条补注册缺失路由」，末尾自己会刷新清单。
+        // 其余交给对账——它做的正是「逐条补注册缺失路由」；跑完刷新一次清单。
         // 现场上电顺序不固定，逐台点连接很繁琐，这是批量入口
-        _session.AutoConnect.ResumeAll();
-        await _session.ReconcileNowAsync(ct).ConfigureAwait(false);
+        _reconciler.Ledger.ResumeAll();
+
+        // RunNowAsync 而不是后台那种「占不到就让过去」：正赶上后台那一拍在跑时，
+        // 要排在它后面再完整跑一次——那一拍开跑时手动断开的设备还是保持着的，它不会去连
+        await _reconciler.RunNowAsync(ct).ConfigureAwait(false);
+        await _session.RefreshRoutesAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -352,7 +382,7 @@ public sealed class WebDeviceService : IWebDeviceService
         // 松开全部串口与 socket，不保持的话它们一上电就会被后台连上。
         // 连着的那些由下面的逐台断开各自保持
         foreach (WebDeviceRecord rec in _store.GetAll())
-            _session.AutoConnect.Hold(rec.RouteId);
+            _reconciler.Ledger.Hold(rec.RouteId);
 
         if (connected.Count == 0)
             return new BatchDisconnectResult(0, 0, string.Empty, null);
@@ -470,7 +500,7 @@ public sealed class WebDeviceService : IWebDeviceService
 
         // 参数改了，退避作废：一台已经退避到 60 秒的设备改好 IP，
         // 不该再干等将近一分钟才按新参数试。手动断开的保持不动——改参数不等于要连
-        _session.AutoConnect.ResetBackoff(routeId);
+        _reconciler.Ledger.ResetBackoff(routeId);
         _log.Info("Devices", (isNew ? "已保存配置 " : "已更新配置 ") + routeId);
 
         DeviceOperationResult? connect = null;
@@ -533,8 +563,8 @@ public sealed class WebDeviceService : IWebDeviceService
         // 注销与删配置之间若赶上一拍后台对账，它看见「有配置、宿主上没有」，
         // 会把这台刚注销的设备又注册回去——删掉的设备在宿主上复活，还占着串口。
         // 保持不在这里撤：配置删掉之后，对账下一拍的 Prune 会把它清掉
-        bool wasHeld = _session.AutoConnect.IsHeld(routeId);
-        _session.AutoConnect.Hold(routeId);
+        bool wasHeld = _reconciler.Ledger.IsHeld(routeId);
+        _reconciler.Ledger.Hold(routeId);
 
         // 宿主离线时无需注销：本来就没有活动路由，直接放行让调用方删本地配置
         if (!_session.Online)
@@ -552,7 +582,7 @@ public sealed class WebDeviceService : IWebDeviceService
 
         // 没删成，设备还留着：恢复删之前的样子。原本就是手动断开的仍旧保持
         if (!wasHeld)
-            _session.AutoConnect.Unhold(routeId);
+            _reconciler.Ledger.Unhold(routeId);
 
         _log.Warn("Devices",
             "注销 " + routeId + " 失败: [" + result.ErrorCode + "] " + result.ErrorMessage);

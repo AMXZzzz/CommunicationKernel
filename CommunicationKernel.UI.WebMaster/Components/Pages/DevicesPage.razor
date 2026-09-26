@@ -105,7 +105,7 @@
                                那是记账术语，现场看不懂也不知道要干嘛。 *@
                             @* 手动断开的单独说：它和「还没连上」看着一样是灰的，
                                但后台不会去连它。不说清楚，人会以为自动重连坏了。 *@
-                            @if (!row.OnHost && Session.IsRouteHeld(row.RouteId))
+                            @if (!row.OnHost && Devices.IsManuallyDisconnected(row.RouteId))
                             {
                                 <div class="kv warn">
                                     <span>宿主</span>

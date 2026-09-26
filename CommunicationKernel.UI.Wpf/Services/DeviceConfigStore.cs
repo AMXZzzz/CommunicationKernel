@@ -175,6 +175,18 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
         }
 
+        /// <summary>日志里用的设备称呼：有名字写「名字（ID）」，没有只写路由 ID。</summary>
+        /// <param name="routeId">路由 ID。</param>
+        /// <returns>给人看的称呼。</returns>
+        /// <remarks>
+        /// 路由 ID 多是自动分配的一串十六进制，单写它，看日志的人认不出是哪台。
+        /// </remarks>
+        public string NameForLog(string routeId)
+        {
+            string name = Get(routeId)?.Name;
+            return string.IsNullOrWhiteSpace(name) ? routeId : name + "（" + routeId + "）";
+        }
+
         /// <summary>写入（或覆盖）一台设备的配置并落盘。</summary>
         /// <param name="routeId">路由 ID。为空则忽略本次调用。</param>
         /// <param name="info">设备信息。运行期状态（连接与否）不会被存下来。</param>

@@ -615,7 +615,7 @@ public sealed class MesControlService : IMesControlService
         // 现场有人在动这台设备。设备服务的 ConnectAsync 会撤掉「断开」的保持——
         // 那是给人亲手点「连接」用的，在这里调它，等于另一个人在 MES 页按一下「启动」
         // 就把检修中的设备连回去、接着往它的 PLC 里写指令
-        if (_session.IsRouteHeld(t.RouteId))
+        if (_link.IsManuallyDisconnected(t.RouteId))
         {
             if (!quiet) _log.Warn(Cat, "未自动连接：" + t.Name + " 已在设备页手动断开，点「连接」后再下发");
             return t;

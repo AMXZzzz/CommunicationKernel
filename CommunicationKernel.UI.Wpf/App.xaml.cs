@@ -25,6 +25,7 @@ using System.Windows;
 using CommunicationKernel.UI.Wpf.Core.Interfaces;
 using CommunicationKernel.UI.Wpf.Core.Logging;
 using CommunicationKernel.UI.Wpf.Services;
+using CommunicationKernel.UI.Wpf.Services.Devices;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Controls;
@@ -173,7 +174,12 @@ public partial class App : Application {
         //
         //     排在第 5 步之后：宿主在线与否取自健康轮询，离线的节拍直接跳过
         //     （那时 QueryRoutes 会返回空清单，看着像宿主上什么都没有）。
-        _host.Services.GetRequiredService<GrpcDeviceService>().StartAutoConnect(() => session.Online);
+        //
+        //     先把设备列表建起来再起循环：列表订阅设备服务的事件，设备服务再订阅
+        //     自动连接与状态流的事件。循环若先跑，第一拍注册上的设备与挂上的状态流
+        //     发出的事件没人接，卡片要等下一次状态变化才会亮。
+        _host.Services.GetRequiredService<DeviceListModel>();
+        _host.Services.GetRequiredService<DeviceAutoConnector>().Start(() => session.Online);
 
         // 6. 从 DI 取主窗口并显示（必须在 UI 线程）
         MainWindow mainWindow = _host.Services.GetRequiredService<MainWindow>();
@@ -275,19 +281,33 @@ public partial class App : Application {
         services.AddSingleton<DeviceConfigStore>(sp =>
             new DeviceConfigStore(sp.GetRequiredService<IAppLogger>()));
 
-        // 封装 gRPC RegisterRoute / QueryRoutes / WatchRouteStatus / RemoveRoute
-        //
-        // 具体类型也登记一份：启动时要调它的 StartAutoConnect，那不是 IDeviceService 的职责
-        services.AddSingleton<GrpcDeviceService>(sp =>
-            new GrpcDeviceService(
+        // 设备三件套，全是单例，且彼此共享：
+        //   · 状态流登记表：每台设备至多一条 WatchRouteStatus 流；
+        //   · 自动连接：后台对账 + 变量轮询 / MES 的按需重注册，持有「手动断开」与退避的那本账；
+        //   · 设备服务：增删改与人点的连接 / 断开，记在同一本账上。
+        // 任何一个出现两份，账就会分成两本——变量轮询会把人刚断开的设备连回去，
+        // 同一台设备也会挂上两条状态流、争着推状态。
+        services.AddSingleton<RouteStatusWatcher>(sp =>
+            new RouteStatusWatcher(
                 sp.GetRequiredService<HostingClient>(),
                 sp.GetRequiredService<DeviceConfigStore>(),
                 sp.GetRequiredService<IAppLogger>()));
-        services.AddSingleton<IDeviceService>(sp => sp.GetRequiredService<GrpcDeviceService>());
 
-        // 同一单例再按 IRouteReconciler 取出：两份实例会拆开在途表，合并与限流失效；
-        // 「手动断开」的记账也会分成两份，变量轮询会把人刚断开的设备连回去
-        services.AddSingleton<IRouteReconciler>(sp => sp.GetRequiredService<GrpcDeviceService>());
+        services.AddSingleton<DeviceAutoConnector>(sp =>
+            new DeviceAutoConnector(
+                sp.GetRequiredService<HostingClient>(),
+                sp.GetRequiredService<DeviceConfigStore>(),
+                sp.GetRequiredService<RouteStatusWatcher>(),
+                sp.GetRequiredService<IAppLogger>()));
+        services.AddSingleton<IRouteReconciler>(sp => sp.GetRequiredService<DeviceAutoConnector>());
+
+        services.AddSingleton<IDeviceService>(sp =>
+            new GrpcDeviceService(
+                sp.GetRequiredService<HostingClient>(),
+                sp.GetRequiredService<DeviceConfigStore>(),
+                sp.GetRequiredService<DeviceAutoConnector>(),
+                sp.GetRequiredService<RouteStatusWatcher>(),
+                sp.GetRequiredService<IAppLogger>()));
 
         // 供界面绑定的设备集合：订阅 IDeviceService 的事件并切回 UI 线程。
         //

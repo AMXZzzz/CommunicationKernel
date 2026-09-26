@@ -206,12 +206,16 @@ try {
     builder.Services.AddSingleton<IHostingClient>(sp =>
         new HostingClient(localGrpc, sp.GetRequiredService<ILogger<HostingClient>>()));
 
-    // 会话：单例即 HostedService
+    // 设备对账：持有「手动断开」与退避的那本账。必须是单例——
+    // 会话的后台节拍与设备服务的人为操作记在同一本账上，两本账的后果是
+    // 人点了「断开」的设备下一拍又被连回去
+    builder.Services.AddSingleton<DeviceReconciler>();
+
+    // 会话：单例即 HostedService。只观察（健康、状态流、路由清单），每个节拍驱动一次对账
     builder.Services.AddSingleton<EngineSession>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<EngineSession>());
 
-    // 设备操作：页面唯一的设备入口，页面不得再直接持有 IHostingClient。
-    // 对应 WPF 端的 IDeviceService / GrpcDeviceService。
+    // 设备操作：页面唯一的设备改动入口，页面不得再直接持有 IHostingClient
     builder.Services.AddSingleton<IWebDeviceService, WebDeviceService>();
 
     // 变量读写：页面与后台轮询器共用，保证字节序处理不再分叉。
