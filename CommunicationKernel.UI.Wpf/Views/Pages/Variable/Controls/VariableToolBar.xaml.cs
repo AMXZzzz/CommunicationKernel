@@ -11,7 +11,7 @@ using System;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 

@@ -28,8 +28,9 @@ using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Logging;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Services.Logging;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
 namespace CommunicationKernel.UI.Wpf.Services {
 
@@ -523,7 +524,7 @@ namespace CommunicationKernel.UI.Wpf.Services {
                     if (Prop(slot, "DataType") is not JsonValue dt || !dt.TryGetValue(out string typeName))
                         continue;
 
-                    if (!Enum.TryParse(typeName, true, out Core.Enums.VariableDataType parsed)
+                    if (!Enum.TryParse(typeName, true, out VariableDataType parsed)
                         || !Enum.IsDefined(parsed)) {
                         string slotName = Prop(slot, "Name") is JsonValue nv && nv.TryGetValue(out string n) ? n : "?";
                         unsupported.Add(typeName + "（「" + slotName + "」）");
@@ -532,9 +533,9 @@ namespace CommunicationKernel.UI.Wpf.Services {
 
                     if (Prop(slot, "Access") is JsonValue av && av.TryGetValue(out int code)) {
                         string name = code switch {
-                            0 => nameof(Core.Enums.VariableAccess.ReadWrite),
-                            1 => nameof(Core.Enums.VariableAccess.ReadOnly),
-                            2 => nameof(Core.Enums.VariableAccess.WriteOnly),
+                            0 => nameof(VariableAccess.ReadWrite),
+                            1 => nameof(VariableAccess.ReadOnly),
+                            2 => nameof(VariableAccess.WriteOnly),
                             _ => null,
                         };
 

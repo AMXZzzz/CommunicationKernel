@@ -19,8 +19,8 @@ using System;
 using System.IO;
 using System.Linq;
 
-using CommunicationKernel.UI.Wpf.Core.Enums;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services;
 
 namespace CommunicationKernel.Tests.Wpf;

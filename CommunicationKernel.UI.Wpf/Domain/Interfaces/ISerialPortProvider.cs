@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Interfaces/ISerialPortProvider.cs
-// 层级: UI 层 — WPF 核心接口
+// 文件: Domain/Interfaces/ISerialPortProvider.cs
+// 层级: UI 层 — WPF 领域契约
 // 作用: 提供 Hosting.App 所在机器上的串口清单，供设备编辑面板渲染下拉框。
 // -----------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
 
-namespace CommunicationKernel.UI.Wpf.Core.Interfaces
+namespace CommunicationKernel.UI.Wpf.Domain.Interfaces
 {
     /// <summary>
     /// 串口清单提供者。

@@ -23,8 +23,9 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Threading;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels
 {
@@ -211,7 +212,7 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
             if (!item.PresentOnHost)
             {
                 existing.IsConnected = false;
-                existing.StatusType  = Core.Enums.DeviceStatusType.Offline;
+                existing.StatusType  = DeviceStatusType.Offline;
             }
         }
 

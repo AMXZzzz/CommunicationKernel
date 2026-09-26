@@ -22,8 +22,8 @@
 
 using System;
 using System.Windows;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 using CommunicationKernel.UI.Wpf.Services;
 using CommunicationKernel.UI.Wpf.Services.Devices;
 using CommunicationKernel.UI.Wpf.Services.Mes;

@@ -42,8 +42,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 
-using CommunicationKernel.UI.Wpf.Core.Logging;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Services.Logging;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels;

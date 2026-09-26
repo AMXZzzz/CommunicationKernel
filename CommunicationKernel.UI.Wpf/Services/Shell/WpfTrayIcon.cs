@@ -23,7 +23,7 @@ using System.Runtime.Versioning;
 using System.Windows;
 using System.Windows.Forms;
 
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services.Shell {
 

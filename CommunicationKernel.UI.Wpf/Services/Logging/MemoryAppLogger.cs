@@ -1,15 +1,15 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Logging/MemoryAppLogger.cs
-// 层级: UI 层 — WPF 核心日志实现
+// 文件: Services/Logging/MemoryAppLogger.cs
+// 层级: UI 层 — WPF 服务（日志实现）
 // 作用: IAppLogger 的内存循环缓冲区实现，最多保留 500 条，超出丢弃最旧条目。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 
-namespace CommunicationKernel.UI.Wpf.Core.Logging
+namespace CommunicationKernel.UI.Wpf.Services.Logging
 {
     /// <summary>
     /// 基于内存循环缓冲区的 <see cref="IAppLogger"/> 实现。

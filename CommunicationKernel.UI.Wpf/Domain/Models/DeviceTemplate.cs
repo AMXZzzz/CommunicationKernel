@@ -1,7 +1,7 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/DeviceTemplate.cs
+// 文件: Domain/Models/DeviceTemplate.cs
 // 层级: UI 层 — 数据模型
 // 作用: 寄存器模板：一台设备「有哪些功能」的清单——名称、类型、读写方向、备注。
 //
@@ -17,9 +17,9 @@
 using System;
 using System.Collections.Generic;
 
-using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models {
+namespace CommunicationKernel.UI.Wpf.Domain.Models {
 
     /// <summary>模板里的一个功能槽。</summary>
     public sealed class TemplateSlot {

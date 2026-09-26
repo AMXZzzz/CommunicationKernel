@@ -12,7 +12,8 @@ using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services
 {
@@ -30,13 +31,13 @@ namespace CommunicationKernel.UI.Wpf.Services
         private readonly HostingClient _client;
 
         /// <summary>应用日志，可为 null。</summary>
-        private readonly Core.Logging.IAppLogger _log;
+        private readonly IAppLogger _log;
 
         /// <summary>构造。</summary>
         /// <param name="client">gRPC 客户端，不可为 null。</param>
         /// <param name="log">应用日志，可为 null。</param>
         /// <exception cref="ArgumentNullException"><paramref name="client"/> 为 null。</exception>
-        public GrpcSerialPortProvider(HostingClient client, Core.Logging.IAppLogger log = null)
+        public GrpcSerialPortProvider(HostingClient client, IAppLogger log = null)
         {
             // gRPC 客户端必填，串口清单一律来自宿主机器
             _client = client ?? throw new ArgumentNullException(nameof(client));

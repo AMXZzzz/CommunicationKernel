@@ -24,8 +24,8 @@
 using System;
 using System.Collections.Generic;
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Logging;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Services.Logging;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
 namespace CommunicationKernel.UI.Wpf.Services
 {

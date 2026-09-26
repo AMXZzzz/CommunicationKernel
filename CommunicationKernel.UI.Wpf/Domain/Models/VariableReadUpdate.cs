@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/VariableReadUpdate.cs
-// 层级: UI 层 — WPF 核心模型
+// 文件: Domain/Models/VariableReadUpdate.cs
+// 层级: UI 层 — WPF 领域模型
 // 作用: VariablePollingService 每轮读取之后发布的结果载体。
 //
 // 为什么不直接改 VariableItem：
@@ -14,7 +14,7 @@
 //   与设备侧的 DeviceStatusUpdate 是同一套做法，见 DeviceServiceEvents.cs。
 // -----------------------------------------------------------------------------
 
-namespace CommunicationKernel.UI.Wpf.Core.Models
+namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
     /// <summary>一次变量读取的结果。</summary>
     /// <remarks>

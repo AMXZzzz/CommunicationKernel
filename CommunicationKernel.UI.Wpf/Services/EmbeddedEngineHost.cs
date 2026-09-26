@@ -25,7 +25,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using CommunicationKernel.Hosting.App;
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;

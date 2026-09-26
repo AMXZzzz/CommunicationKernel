@@ -1,12 +1,12 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Enums/DeviceStatusType.cs
-// 层级: UI 层 — WPF 核心枚举
+// 文件: Domain/Enums/DeviceStatusType.cs
+// 层级: UI 层 — WPF 领域枚举
 // 作用: 定义设备连接状态，供 DeviceInfo 与状态指示灯绑定显示。
 // -----------------------------------------------------------------------------
 
-namespace CommunicationKernel.UI.Wpf.Core.Enums
+namespace CommunicationKernel.UI.Wpf.Domain.Enums
 {
     /// <summary>
     /// 设备/路由的连接状态枚举。

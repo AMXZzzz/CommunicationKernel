@@ -16,8 +16,8 @@
 
 using System.Collections.Generic;
 
-using CommunicationKernel.UI.Wpf.Core.Enums;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 
 namespace CommunicationKernel.Tests.Wpf;

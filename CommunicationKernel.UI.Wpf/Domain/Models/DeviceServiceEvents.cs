@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/DeviceServiceEvents.cs
-// 层级: UI 层 — WPF 核心模型
+// 文件: Domain/Models/DeviceServiceEvents.cs
+// 层级: UI 层 — WPF 领域模型
 // 作用: IDeviceService 对外发布的事件载体。
 //
 // 为什么需要这几个类型：
@@ -19,9 +19,9 @@
 //   在 UI 线程上把它落到 ObservableCollection。
 // -----------------------------------------------------------------------------
 
-using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models
+namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
     /// <summary>
     /// 设备列表快照中的一项：一台设备的当前应有形态。

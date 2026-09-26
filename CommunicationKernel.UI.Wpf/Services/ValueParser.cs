@@ -10,7 +10,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 
 namespace CommunicationKernel.UI.Wpf.Services;
 

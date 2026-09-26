@@ -13,7 +13,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Controls;
 

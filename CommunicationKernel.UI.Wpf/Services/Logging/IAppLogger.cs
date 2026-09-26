@@ -1,15 +1,15 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Logging/IAppLogger.cs
-// 层级: UI 层 — WPF 核心日志接口
+// 文件: Services/Logging/IAppLogger.cs
+// 层级: UI 层 — WPF 服务（日志接口）
 // 作用: 应用内日志抽象，供 ViewModel / 服务写入，LogPageViewModel 订阅展示。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 
-namespace CommunicationKernel.UI.Wpf.Core.Logging
+namespace CommunicationKernel.UI.Wpf.Services.Logging
 {
     /// <summary>
     /// 应用内日志记录器接口。

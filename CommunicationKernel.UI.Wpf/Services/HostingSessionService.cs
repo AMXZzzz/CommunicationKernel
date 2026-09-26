@@ -25,7 +25,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services
 {

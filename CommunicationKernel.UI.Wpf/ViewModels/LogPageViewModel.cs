@@ -26,7 +26,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Windows;
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels
 {

@@ -1,12 +1,12 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Enums/VariableDataType.cs
-// 层级: UI 层 — WPF 核心枚举
+// 文件: Domain/Enums/VariableDataType.cs
+// 层级: UI 层 — WPF 领域枚举
 // 作用: 描述变量数据类型，供配置页、ValueParser 与写值序列化使用。
 // -----------------------------------------------------------------------------
 
-namespace CommunicationKernel.UI.Wpf.Core.Enums;
+namespace CommunicationKernel.UI.Wpf.Domain.Enums;
 
 /// <summary>
 /// 变量数据类型（协议无关）。

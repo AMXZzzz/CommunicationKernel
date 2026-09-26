@@ -18,7 +18,7 @@
 using System;
 using System.Linq;
 
-using CommunicationKernel.UI.Wpf.Core.Logging;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 using CommunicationKernel.UI.Wpf.ViewModels;
 
 namespace CommunicationKernel.Tests.Wpf;

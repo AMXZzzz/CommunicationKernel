@@ -22,8 +22,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services;
 using CommunicationKernel.UI.Wpf.Services.Mes;
 using CommunicationKernel.UI.Wpf.ViewModels;

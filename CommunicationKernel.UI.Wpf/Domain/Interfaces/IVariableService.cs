@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Interfaces/IVariableService.cs
-// 层级: UI 层 — WPF 核心接口
+// 文件: Domain/Interfaces/IVariableService.cs
+// 层级: UI 层 — WPF 领域契约
 // 作用: 变量管理抽象，供 VariablePageViewModel 注入；写入走 gRPC WriteAsync。
 // -----------------------------------------------------------------------------
 
@@ -12,9 +12,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
-namespace CommunicationKernel.UI.Wpf.Core.Interfaces
+namespace CommunicationKernel.UI.Wpf.Domain.Interfaces
 {
     /// <summary>
     /// 变量管理服务接口。

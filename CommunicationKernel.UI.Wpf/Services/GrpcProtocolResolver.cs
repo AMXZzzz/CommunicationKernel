@@ -16,7 +16,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 
 namespace CommunicationKernel.UI.Wpf.Services
 {

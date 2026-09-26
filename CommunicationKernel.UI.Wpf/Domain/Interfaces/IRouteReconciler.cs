@@ -1,15 +1,15 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Interfaces/IRouteReconciler.cs
-// 层级: UI 层 — WPF 核心接口
+// 文件: Domain/Interfaces/IRouteReconciler.cs
+// 层级: UI 层 — WPF 领域契约
 // 作用: 按需把本地设备配置重新推给 Hosting.App，使丢失的内存路由恢复可用。
 // -----------------------------------------------------------------------------
 
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace CommunicationKernel.UI.Wpf.Core.Interfaces
+namespace CommunicationKernel.UI.Wpf.Domain.Interfaces
 {
     /// <summary>
     /// 路由对账器：确保某条路由在 Hosting.App 侧确实存在。

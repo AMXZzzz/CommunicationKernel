@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Interfaces/IProtocolResolver.cs
-// 层级: UI 层 — WPF 核心接口
+// 文件: Domain/Interfaces/IProtocolResolver.cs
+// 层级: UI 层 — WPF 领域契约
 // 作用: 协议描述符提供者，供设备编辑面板渲染协议下拉框与连接参数表单。
 // 说明:
 //   返回完整描述符而非裸名称。下拉框展示 DisplayName，注册路由必须回传 ProtocolId——
@@ -15,7 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.UI.Wpf.Services;
 
-namespace CommunicationKernel.UI.Wpf.Core.Interfaces
+namespace CommunicationKernel.UI.Wpf.Domain.Interfaces
 {
     /// <summary>
     /// 协议描述符解析器接口。

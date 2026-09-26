@@ -1,14 +1,14 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Logging/LogEntry.cs
-// 层级: UI 层 — WPF 核心日志模型
+// 文件: Services/Logging/LogEntry.cs
+// 层级: UI 层 — WPF 服务（日志模型）
 // 作用: 一条不可变日志记录，由 IAppLogger 写入循环缓冲区后供日志页绑定。
 // -----------------------------------------------------------------------------
 
 using System;
 
-namespace CommunicationKernel.UI.Wpf.Core.Logging
+namespace CommunicationKernel.UI.Wpf.Services.Logging
 {
     /// <summary>
     /// 单条应用日志记录，不可变。

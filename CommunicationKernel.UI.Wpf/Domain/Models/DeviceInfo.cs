@@ -1,17 +1,17 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/DeviceInfo.cs
-// 层级: UI 层 — WPF 核心模型
+// 文件: Domain/Models/DeviceInfo.cs
+// 层级: UI 层 — WPF 领域模型
 // 作用: 设备/路由的 UI 数据模型，绑定设备卡片与编辑面板；部分字段来自 gRPC RouteDto。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models
+namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
     /// <summary>
     /// 设备/路由的 UI 数据模型。

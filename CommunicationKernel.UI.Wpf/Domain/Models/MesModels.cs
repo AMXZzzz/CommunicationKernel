@@ -1,7 +1,7 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/MesModels.cs
+// 文件: Domain/Models/MesModels.cs
 // 层级: UI 层 — WPF 数据模型
 // 作用: MES 监控页一次渲染要用到的全部形状：产线、工站、报警、KPI、可下发参数，
 //       以及「这个按钮能不能按」的结论。
@@ -26,7 +26,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models
+namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
     /// <summary>
     /// 不能下发的原因分类。

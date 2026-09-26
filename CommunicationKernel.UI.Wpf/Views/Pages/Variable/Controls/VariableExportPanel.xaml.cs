@@ -13,9 +13,9 @@ using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
-using CommunicationKernel.UI.Wpf.Core.Enums;
-using CommunicationKernel.UI.Wpf.Core.Models;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Models;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 using Microsoft.Win32;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {

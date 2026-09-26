@@ -26,10 +26,10 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 
-using CommunicationKernel.UI.Wpf.Core.Enums;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
-using CommunicationKernel.UI.Wpf.Core.Logging;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services.Logging;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services;
 
 namespace CommunicationKernel.UI.Wpf.ViewModels;

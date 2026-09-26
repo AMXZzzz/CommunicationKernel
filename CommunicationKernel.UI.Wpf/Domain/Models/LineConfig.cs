@@ -1,7 +1,7 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/LineConfig.cs
+// 文件: Domain/Models/LineConfig.cs
 // 层级: UI 层 — WPF 数据模型
 // 作用: 产线编排的数据模型：一条线由哪些工站组成、每个工站的点位落在哪条变量上。
 //
@@ -26,7 +26,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using CommunicationKernel.Hosting.Sdk;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models
+namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
     /// <summary>
     /// 一个点位：指向某条变量，外加「写什么」和「怎么写」。

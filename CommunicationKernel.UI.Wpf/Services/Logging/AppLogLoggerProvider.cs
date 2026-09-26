@@ -21,8 +21,6 @@
 using System;
 using Microsoft.Extensions.Logging;
 
-using CommunicationKernel.UI.Wpf.Core.Logging;
-
 namespace CommunicationKernel.UI.Wpf.Services.Logging {
 
     /// <summary>把 ILogger 的警告与错误转发到应用日志。</summary>

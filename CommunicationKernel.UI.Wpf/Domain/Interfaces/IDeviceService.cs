@@ -1,8 +1,8 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Interfaces/IDeviceService.cs
-// 层级: UI 层 — WPF 核心接口
+// 文件: Domain/Interfaces/IDeviceService.cs
+// 层级: UI 层 — WPF 领域契约
 // 作用: 设备管理抽象；实现封装 gRPC 路由生命周期，只发布事件，不碰界面。
 //
 // 本接口<b>不暴露 ObservableCollection</b>，也不承诺任何线程。
@@ -21,9 +21,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
-namespace CommunicationKernel.UI.Wpf.Core.Interfaces
+namespace CommunicationKernel.UI.Wpf.Domain.Interfaces
 {
     /// <summary>
     /// 设备管理服务接口。

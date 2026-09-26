@@ -1,17 +1,17 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Core/Models/VariableItem.cs
-// 层级: UI 层 — WPF 核心模型
+// 文件: Domain/Models/VariableItem.cs
+// 层级: UI 层 — WPF 领域模型
 // 作用: 本地变量定义，绑定 DataGrid / VariableTable；含地址、类型、轮询与最近读值。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using CommunicationKernel.UI.Wpf.Core.Enums;
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 
-namespace CommunicationKernel.UI.Wpf.Core.Models;
+namespace CommunicationKernel.UI.Wpf.Domain.Models;
 
 /// <summary>
 /// 本地 PLC 变量定义，实现 INotifyPropertyChanged 以支持 UI 实时绑定。

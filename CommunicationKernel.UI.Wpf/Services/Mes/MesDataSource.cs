@@ -27,8 +27,8 @@ using System.Globalization;
 using System.Linq;
 
 using CommunicationKernel.Hosting.Sdk;
-using CommunicationKernel.UI.Wpf.Core.Interfaces;
-using CommunicationKernel.UI.Wpf.Core.Models;
+using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
 namespace CommunicationKernel.UI.Wpf.Services.Mes
 {
