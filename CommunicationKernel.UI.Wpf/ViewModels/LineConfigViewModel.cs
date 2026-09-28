@@ -24,6 +24,12 @@
 //   变量下拉一起重建——而 Touch() 刻意不重建，否则每敲一个字就把正在编辑的
 //   输入框换掉，光标当场丢失。
 //   漏调 Touch() 的症状是「改了点位，但卡片上的『未选择』计数不动」。
+//
+// 关于草稿：
+//   本页改的是 LineEditSession 里的草稿，不是存储里那份。MES 监控与下发读的是
+//   已保存的配置——此前两边是同一批对象，没保存的点位在 MES 页按「启动」时就已经在用，
+//   下发的保持循环（后台线程）遍历工站列表时界面线程在增删，会抛「集合已修改」。
+//   保存只提交改过的几条；编辑期间被别处保存过的（MES 页改了离散设备）不覆盖，如实报冲突。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -66,6 +72,9 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
 
     /// <summary>产线编排的持久化存储。</summary>
     private readonly LineConfigStore _store;
+
+    /// <summary>本页的编辑会话：全部产线的草稿。页面上看到、改到的都是它。</summary>
+    private LineEditSession _edit;
 
     /// <summary>设备表，供「这一站是哪台设备」的下拉使用。</summary>
     private readonly IDeviceService _devices;
@@ -131,6 +140,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         _devices.DeviceRemoved += OnDeviceRemoved;
         _vars.VariablesChanged += OnVariablesChanged;
 
+        _edit = _store.BeginEdit();
         ReloadLines();
         ReloadDevices();
     }
@@ -505,7 +515,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
 
     /// <summary>新建一条产线并选中它。</summary>
     private void AddLine() {
-        LineInfo line = _store.Add("产线 " + (Lines.Count + 1));
+        LineInfo line = _edit.AddLine("产线 " + (Lines.Count + 1));
         ReloadLines();
         SelectedLine = Lines.FirstOrDefault(l => l.Id == line.Id);
         Rebuild("已新建产线");
@@ -516,7 +526,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         LineInfo src = SelectedLine;
         if (src == null) return;
 
-        LineInfo copy = _store.Duplicate(src.Id);
+        LineInfo copy = _edit.DuplicateLine(src.Id);
         if (copy == null) return;
 
         ReloadLines();
@@ -536,7 +546,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         if (line == null) return;
 
         string name = line.Name.Length > 0 ? line.Name : line.Id;
-        _store.Remove(line.Id);
+        _edit.DeleteLine(line.Id);
 
         ReloadLines();
         SelectedLine = Lines.FirstOrDefault();
@@ -544,23 +554,53 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         _log?.Warn(Cat, "已删除产线「" + name + "」，含 " + line.Stations.Count + " 个工站的点位配置");
     }
 
-    /// <summary>保存到磁盘。</summary>
+    /// <summary>
+    /// 保存改过的产线。
+    /// </summary>
+    /// <remarks>
+    /// 编辑期间被别处保存过的那几条<b>不覆盖</b>：静默覆盖的话，另一处刚保存的改动
+    /// 就这么没了。如实说出是哪几条，让人重新载入后再改。
+    /// </remarks>
     private void Save() {
-        _store.Save();
-        Dirty = false;
-        Status = "已保存 " + DateTime.Now.ToString("HH:mm:ss");
+        LineCommitResult r = _edit.Save();
+        Dirty = _edit.IsDirty;
+
+        if (!r.HasProblems) {
+            Status = "已保存 " + DateTime.Now.ToString("HH:mm:ss");
+            if (r.Saved.Count > 0) _log?.Info(Cat, "保存产线配置：" + NamesOf(r.Saved));
+            return;
+        }
+
+        string msg = r.Saved.Count > 0 ? "已保存 " + NamesOf(r.Saved) + "。" : string.Empty;
+        if (r.Conflicted.Count > 0)
+            msg += "「" + NamesOf(r.Conflicted) + "」在你编辑期间被别处保存过（例如 MES 页改了离散设备），"
+                 + "为免覆盖没有保存——点「重新载入」取回最新版本后再改。";
+        if (r.Gone.Count > 0)
+            msg += "「" + NamesOf(r.Gone) + "」已被别处删除，没有保存。";
+
+        Status = msg;
+        _log?.Warn(Cat, msg);
     }
 
-    /// <summary>放弃改动，从磁盘重新载入。</summary>
+    /// <summary>把一组产线 Id 换成名字，顿号分隔。</summary>
+    private string NamesOf(IEnumerable<string> ids) =>
+        string.Join("、", ids.Select(id => _edit.Get(id)?.Name is { Length: > 0 } n ? n : id));
+
+    /// <summary>放弃改动：存储从磁盘重读，再开一个新的编辑会话。</summary>
     private void Reload() {
         string keep = SelectedLine?.Id;
 
-        _store.Reload();
+        bool ok = _store.Reload();
+        _edit = _store.BeginEdit();
         ReloadLines();
 
         SelectedLine = Lines.FirstOrDefault(l => l.Id == keep) ?? Lines.FirstOrDefault();
         Dirty = false;
-        Status = "已从磁盘重新载入";
+
+        // 读坏了要如实说：磁盘上那份已挪去存档，页面上是重新载入前内存里的内容
+        Status = ok
+            ? "已从磁盘重新载入"
+            : "磁盘上的产线配置读不出来，页面保留了重新载入前的内容；原文件已另存，位置见通讯日志";
     }
 
     /// <summary>能不能添加工站：得选了线、选了设备，且这台设备还没在线上。</summary>
@@ -820,7 +860,7 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
         string keep = _selectedLine?.Id;
 
         Lines.Clear();
-        foreach (LineInfo l in _store.GetAll())
+        foreach (LineInfo l in _edit.Lines)
             Lines.Add(l);
 
         // 直接写字段：走 SelectedLine 的 setter 会把面板和工站选择一起重置，
@@ -1029,8 +1069,17 @@ public sealed class LineConfigViewModel : ViewModelBase, IDisposable {
     // 外部变更
     // =========================================================================
 
-    /// <summary>存储被别处改了（例如从磁盘重载）。</summary>
-    private void OnStoreChanged() => OnUi(ReloadLines);
+    /// <summary>
+    /// 存储变了（MES 页改了离散设备、本页新建或删除了一条、从磁盘重载）。
+    /// </summary>
+    /// <remarks>
+    /// 手上没有未保存的改动时换一份新的草稿，别处的改动就显示出来；
+    /// 有的话留着手上的——保存时若撞上别处的改动，会如实报冲突，不会静默覆盖。
+    /// </remarks>
+    private void OnStoreChanged() => OnUi(() => {
+        if (!_edit.IsDirty) _edit = _store.BeginEdit();
+        ReloadLines();
+    });
 
     /// <summary>设备表整体刷新。</summary>
     /// <param name="_">新列表，这里不用——一律从 Snapshot 重取。</param>

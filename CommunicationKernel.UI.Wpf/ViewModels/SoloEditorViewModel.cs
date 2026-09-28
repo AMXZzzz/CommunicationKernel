@@ -228,27 +228,40 @@ public sealed class SoloEditorViewModel : ViewModelBase {
 
     /// <summary>保存并落盘。</summary>
     /// <returns>成功为 null；否则是给人看的原因。</returns>
+    /// <remarks>
+    /// 经存储原子地改：拷一份、改拷贝、换上去。不能直接改 <c>_lines.Get</c> 拿到的对象——
+    /// 那是 MES 监控与下发正在读的已保存配置，下发的保持循环还在后台线程上遍历它。
+    /// 「已经在本线上了」的检查也在同一次更新里做：弹窗开着的这段时间里，
+    /// 同一台设备可能已被别处加进本线，先查后改的话两步之间就是一个窗口。
+    /// </remarks>
     public string Save() {
-        LineInfo line = _lines.Get(LineId);
-        if (line == null) return "这条产线已经不在了（可能刚在产线配置页被删除）";
+        if (_lines.Get(LineId) == null) return "这条产线已经不在了（可能刚在产线配置页被删除）";
         if (_selectedRouteId.Length == 0) return "先选一台设备";
 
         List<string> fields = Fields.Select(f => f.VariableId).Where(id => id.Length > 0).ToList();
-        SoloDeviceInfo existing = Find(EditingRouteId);
+        string editing = EditingRouteId;
+        string selected = _selectedRouteId;
+        string problem = null;
 
-        if (existing != null) {
-            existing.FieldVariableIds = fields;
-        } else {
-            // 并发兜底：弹窗开着的这段时间里，同一台设备可能已被别处加进本线
-            if (line.Stations.Any(s => Same(s.RouteId, _selectedRouteId))
-                || line.Solo.Any(s => Same(s.RouteId, _selectedRouteId)))
-                return "这台设备已经在本线上了";
+        bool found = _lines.UpdateLine(LineId, line => {
+            SoloDeviceInfo existing = editing.Length == 0
+                ? null
+                : line.Solo.FirstOrDefault(s => Same(s.RouteId, editing));
 
-            line.Solo.Add(new SoloDeviceInfo { RouteId = _selectedRouteId, FieldVariableIds = fields });
-        }
+            if (existing != null) {
+                existing.FieldVariableIds = fields;
+                return;
+            }
 
-        _lines.Save();
-        return null;
+            if (line.Stations.Any(s => Same(s.RouteId, selected)) || line.Solo.Any(s => Same(s.RouteId, selected))) {
+                problem = "这台设备已经在本线上了";
+                return;
+            }
+
+            line.Solo.Add(new SoloDeviceInfo { RouteId = selected, FieldVariableIds = fields });
+        });
+
+        return found ? problem : "这条产线已经不在了（可能刚在产线配置页被删除）";
     }
 
     /// <summary>
@@ -260,13 +273,9 @@ public sealed class SoloEditorViewModel : ViewModelBase {
     /// 它的变量与轮询都照旧。删设备是另一页的事。
     /// </remarks>
     public string Remove() {
-        LineInfo line = _lines.Get(LineId);
-        SoloDeviceInfo d = Find(EditingRouteId);
-        if (line == null || d == null) return "这台设备已经不在本线上了";
+        if (Find(EditingRouteId) == null) return "这台设备已经不在本线上了";
 
-        line.Solo.Remove(d);
-        _lines.Save();
-        return null;
+        return _lines.RemoveSolo(LineId, EditingRouteId) ? null : "这台设备已经不在本线上了";
     }
 
     // ============================================================================

@@ -117,13 +117,14 @@ public class MesDataSourceTests
     /// <summary>搭一条只有一个工站的线，状态点位指向 <paramref name="stateVarId"/>。</summary>
     private static LineInfo OneStation(LineConfigStore store, string stateVarId)
     {
-        LineInfo line = store.Add("SMT");
+        LineEditSession edit = store.BeginEdit();
+        LineInfo line = edit.AddLine("SMT");
         line.Stations.Add(new StationInfo
         {
             RouteId = "r1",
             State = { VariableId = stateVarId },
         });
-        store.Save();
+        edit.Save();
         return line;
     }
 
@@ -339,7 +340,8 @@ public class MesDataSourceTests
             devs.Seed("r1", "甲", true);
             devs.Seed("r2", "乙", true);
 
-            LineInfo line = lines.Add("SMT");
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
             LineParam p = new LineParam { Name = "一轨宽度", Unit = "mm" };
             line.Params.Add(p);
 
@@ -349,7 +351,7 @@ public class MesDataSourceTests
             b.BindParam(p.Id, "w2");
             line.Stations.Add(a);
             line.Stations.Add(b);
-            lines.Save();
+            edit.Save();
 
             MesParam got = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Params[0];
 
@@ -381,7 +383,8 @@ public class MesDataSourceTests
             devs.Seed("r1", "甲", true);
             devs.Seed("r2", "乙", connected: false);   // 这一站读不到
 
-            LineInfo line = lines.Add("SMT");
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
             LineParam p = new LineParam { Name = "一轨宽度", Unit = "mm" };
             line.Params.Add(p);
 
@@ -391,7 +394,7 @@ public class MesDataSourceTests
             b.BindParam(p.Id, "w2");
             line.Stations.Add(a);
             line.Stations.Add(b);
-            lines.Save();
+            edit.Save();
 
             MesParam got = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Params[0];
 
@@ -423,7 +426,8 @@ public class MesDataSourceTests
             devs.Seed("r1", "甲", true);
             devs.Seed("r2", "乙", true);
 
-            LineInfo line = lines.Add("SMT");
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
             LineParam p = new LineParam { Name = "一轨宽度", Unit = "mm", Decimals = 1 };
             line.Params.Add(p);
 
@@ -433,7 +437,7 @@ public class MesDataSourceTests
             b.BindParam(p.Id, "w2");
             line.Stations.Add(a);
             line.Stations.Add(b);
-            lines.Save();
+            edit.Save();
 
             MesParam got = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Params[0];
 
@@ -464,7 +468,8 @@ public class MesDataSourceTests
             vars.Seed(Fresh("v-alarm", "1"));
             devs.Seed("r1", "测试PLC", true);
 
-            LineInfo line = lines.Add("SMT");
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
             line.Stations.Add(new StationInfo { RouteId = "r1" });
             line.Stations[0].Alarms.Add(new AlarmRule
             {
@@ -473,7 +478,7 @@ public class MesDataSourceTests
                 Operand = "1",
                 Title = "安全门打开",
             });
-            lines.Save();
+            edit.Save();
 
             MesDataSource src = new(lines, vars, devs);
 
@@ -507,7 +512,8 @@ public class MesDataSourceTests
             vars.Seed(v);
             devs.Seed("r1", "测试PLC", true);
 
-            LineInfo line = lines.Add("SMT");
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
             line.Stations.Add(new StationInfo { RouteId = "r1" });
             line.Stations[0].Alarms.Add(new AlarmRule
             {
@@ -516,7 +522,7 @@ public class MesDataSourceTests
                 Operand = "1",
                 Title = "安全门打开",
             });
-            lines.Save();
+            edit.Save();
 
             MesDataSource src = new(lines, vars, devs);
             src.Acknowledge(src.Snapshot().Alarms.Single().Id);

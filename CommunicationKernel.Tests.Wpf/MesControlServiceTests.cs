@@ -162,6 +162,11 @@ public class MesControlServiceTests
         public FakeDevs Devs { get; } = new();
         public FakeMes Mes { get; } = new();
         public MesControlService Svc { get; }
+
+        /// <summary>搭线用的编辑会话——与产线配置页同一条路：改草稿、再保存。</summary>
+        public LineEditSession Edit { get; }
+
+        /// <summary>这条线的草稿。改完调 <c>Edit.Save()</c> 才生效。</summary>
         public LineInfo Line { get; }
 
         /// <summary>搭一条 <paramref name="stations"/> 站的线，每站启停复位与状态点位都配好。</summary>
@@ -171,7 +176,8 @@ public class MesControlServiceTests
                 System.IO.Path.GetTempPath(), "ck-ctl-" + Guid.NewGuid().ToString("N") + ".json");
 
             Lines = new LineConfigStore(null, File);
-            Line = Lines.Add("SMT");
+            Edit = Lines.BeginEdit();
+            Line = Edit.AddLine("SMT");
 
             for (int i = 0; i < stations; i++)
             {
@@ -194,7 +200,7 @@ public class MesControlServiceTests
                 Line.Stations.Add(st);
             }
 
-            Lines.Save();
+            Edit.Save();
 
             Mes.LineId = Line.Id;
             Mes.StationCount = stations;
@@ -292,7 +298,7 @@ public class MesControlServiceTests
         using Rig r = new(2);
 
         r.Line.Stations[0].Stop.VariableId = "";   // 这一站停不了
-        r.Lines.Save();
+        r.Edit.Save();
 
         await r.Svc.ExecuteAsync(r.Line.Id, -1, MesCommand.Start);
         Assert.AreEqual(2, r.Hold.StartHeld, "前提不成立：两站本该都保持着启动");
@@ -332,7 +338,7 @@ public class MesControlServiceTests
         using Rig r = new(2);
 
         r.Line.Stations[0].State.VariableId = "";   // 这一站判不出成败
-        r.Lines.Save();
+        r.Edit.Save();
 
         await r.Svc.ExecuteAsync(r.Line.Id, -1, MesCommand.Start);
 
@@ -407,7 +413,7 @@ public class MesControlServiceTests
         r.Line.Params.Add(p);
         r.Line.Stations[0].BindParam(p.Id, "w0");
         r.Line.Stations[1].BindParam(p.Id, "w1");
-        r.Lines.Save();
+        r.Edit.Save();
 
         MesControlOutcome o = await r.Svc.WriteParamAsync(r.Line.Id, p.Id, "340");
 
@@ -427,7 +433,7 @@ public class MesControlServiceTests
         LineParam p = new LineParam { Name = "一轨宽度" };
         r.Line.Params.Add(p);
         r.Line.Stations[0].BindParam(p.Id, "w0");   // 只有第一站有
-        r.Lines.Save();
+        r.Edit.Save();
 
         MesControlOutcome o = await r.Svc.WriteParamAsync(r.Line.Id, p.Id, "340");
 
@@ -445,7 +451,7 @@ public class MesControlServiceTests
         LineParam p = new LineParam { Name = "一轨宽度" };
         r.Line.Params.Add(p);
         r.Line.Stations[0].BindParam(p.Id, "r0-start");
-        r.Lines.Save();
+        r.Edit.Save();
 
         MesControlOutcome o = await r.Svc.WriteParamAsync(r.Line.Id, p.Id, "   ");
 
@@ -464,7 +470,7 @@ public class MesControlServiceTests
         LineParam p = new LineParam { Name = "一轨宽度" };
         r.Line.Params.Add(p);
         r.Line.Stations[0].BindParam(p.Id, "w0");
-        r.Lines.Save();
+        r.Edit.Save();
 
         await r.Svc.WriteParamAsync(r.Line.Id, p.Id, "340");
 

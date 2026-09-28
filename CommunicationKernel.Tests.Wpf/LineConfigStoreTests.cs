@@ -33,7 +33,8 @@ public class LineConfigStoreTests
     /// <summary>配一条有工站、有参数、参数已绑到工站上的线。</summary>
     private static LineInfo Sample(LineConfigStore store)
     {
-        LineInfo line = store.Add("SMT-16线");
+        LineEditSession edit = store.BeginEdit();
+        LineInfo line = edit.AddLine("SMT-16线");
 
         LineParam width = new LineParam { Name = "一轨宽度", Unit = "mm", Decimals = 1 };
         line.Params.Add(width);
@@ -46,7 +47,7 @@ public class LineConfigStoreTests
 
         line.Alarms.Add(new AlarmRule { VariableId = "var-alarm", Title = "安全门" });
 
-        store.Save();
+        edit.Save();
         return line;
     }
 
@@ -116,7 +117,7 @@ public class LineConfigStoreTests
             LineConfigStore store = new LineConfigStore(null, file);
             LineInfo src = Sample(store);
 
-            LineInfo copy = store.Duplicate(src.Id);
+            LineInfo copy = store.AddCopyOf(src);
 
             Assert.IsNotNull(copy);
             Assert.AreNotEqual(src.Id, copy.Id, "产线 Id 没换");
@@ -149,7 +150,7 @@ public class LineConfigStoreTests
             LineConfigStore store = new LineConfigStore(null, file);
             LineInfo src = Sample(store);
 
-            LineInfo copy = store.Duplicate(src.Id);
+            LineInfo copy = store.AddCopyOf(src);
 
             string newParamId = copy.Params[0].Id;
 
@@ -271,14 +272,19 @@ public class LineConfigStoreTests
             int count = 0;
             store.Changed += () => count++;
 
-            LineInfo line = store.Add("线");
+            LineEditSession edit = store.BeginEdit();
+            LineInfo line = edit.AddLine("线");
             Assert.AreEqual(1, count, "Add 没发通知");
 
-            store.Save();
-            Assert.AreEqual(2, count, "Save 没发通知");
+            line.Name = "改过的名字";
+            edit.Save();
+            Assert.AreEqual(2, count, "保存编辑会话没发通知");
+
+            store.UpdateLine(line.Id, l => l.Name = "又改了");
+            Assert.AreEqual(3, count, "UpdateLine 没发通知");
 
             store.Remove(line.Id);
-            Assert.AreEqual(3, count, "Remove 没发通知");
+            Assert.AreEqual(4, count, "Remove 没发通知");
         }
         finally { File.Delete(file); }
     }
@@ -293,10 +299,145 @@ public class LineConfigStoreTests
             LineConfigStore store = new LineConfigStore(null, file);
             store.Changed += () => throw new InvalidOperationException("界面炸了");
 
-            LineInfo line = store.Add("线");
+            LineEditSession edit = store.BeginEdit();
+            LineInfo line = edit.AddLine("线");
 
             Assert.IsNotNull(store.Get(line.Id));
             Assert.HasCount(1, new LineConfigStore(null, file).GetAll(), "没能落盘");
+        }
+        finally { File.Delete(file); }
+    }
+
+    // =========================================================================
+    // 草稿编辑与写时复制
+    //
+    // 产线配置页曾直接改存储里的对象，而 MES 监控与下发读的是同一批：
+    // 没保存的点位在 MES 页按「启动」时就已经在用；下发的保持循环在后台线程遍历
+    // 工站列表，界面线程同时在增删，会抛「集合已修改」。
+    // =========================================================================
+
+    [TestMethod]
+    public void 草稿上的改动_保存之前_MES读到的配置不变()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string id = Sample(store).Id;
+            LineEditSession edit = store.BeginEdit();
+
+            edit.Get(id).Stations.Add(new StationInfo { RouteId = "route-b" });
+
+            Assert.HasCount(1, store.Get(id).Stations, "没点保存的工站不能出现在 MES 读的那份里");
+            Assert.IsTrue(edit.IsDirty);
+
+            edit.Save();
+
+            Assert.HasCount(2, store.Get(id).Stations);
+            Assert.IsFalse(edit.IsDirty);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [TestMethod]
+    public void 已发布的对象不会被改_后台线程手里那份一直完整()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string id = Sample(store).Id;
+            LineInfo heldByLoop = store.Get(id);
+
+            LineEditSession edit = store.BeginEdit();
+            edit.Get(id).Stations.Clear();
+            edit.Save();
+            store.UpsertSolo(id, "solo-x", new[] { "v1" });
+
+            Assert.HasCount(1, heldByLoop.Stations, "正在遍历它的线程不能看到列表在脚下变化");
+            Assert.IsEmpty(heldByLoop.Solo);
+            Assert.AreNotSame(heldByLoop, store.Get(id));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [TestMethod]
+    public void MES页改了离散设备_配置页再保存同一条_报冲突不覆盖()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string id = Sample(store).Id;
+            LineEditSession edit = store.BeginEdit();
+
+            store.UpsertSolo(id, "solo-x", new[] { "v1", "", "v2" });
+            edit.Get(id).Name = "改个名";
+            LineCommitResult r = edit.Save();
+
+            CollectionAssert.Contains(r.Conflicted.ToArray(), id);
+            Assert.AreEqual("SMT-16线", store.Get(id).Name);
+            CollectionAssert.AreEqual(new[] { "v1", "v2" }, store.Get(id).Solo.Single().FieldVariableIds, "空格位不存");
+        }
+        finally { File.Delete(file); }
+    }
+
+    [TestMethod]
+    public void 只提交改过的_别处刚保存的那条不被旧副本盖掉()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string a = Sample(store).Id;
+            string b = store.Add("二号线").Id;
+            LineEditSession mine = store.BeginEdit();
+
+            store.UpdateLine(b, l => l.Name = "二号线（别处改）");
+            mine.Get(a).Name = "一号线（我改）";
+            LineCommitResult r = mine.Save();
+
+            Assert.IsFalse(r.HasProblems);
+            Assert.AreEqual("二号线（别处改）", store.Get(b).Name, "我没碰过二号线，不能把它改回去");
+            Assert.AreEqual("一号线（我改）", store.Get(a).Name);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [TestMethod]
+    public void 编辑期间被删掉的线_保存时报Gone_不复活()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string id = Sample(store).Id;
+            LineEditSession edit = store.BeginEdit();
+
+            store.Remove(id);
+            edit.Get(id).Name = "改个名";
+
+            CollectionAssert.Contains(edit.Save().Gone.ToArray(), id);
+            Assert.IsNull(store.Get(id));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [TestMethod]
+    public void 重新载入时磁盘文件读坏了_内存里的产线不丢()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore store = new LineConfigStore(null, file);
+            string id = Sample(store).Id;
+            File.WriteAllText(file, "{ 手改写坏了");
+
+            Assert.IsFalse(store.Reload());
+            Assert.IsNotNull(store.Get(id), "读坏了就清空内存的话，下一次保存会把产线整个盖掉");
+
+            foreach (string k in Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileName(file) + ".bad-*"))
+                File.Delete(k);
         }
         finally { File.Delete(file); }
     }

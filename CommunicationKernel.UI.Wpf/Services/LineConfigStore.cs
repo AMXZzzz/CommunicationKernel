@@ -19,10 +19,18 @@
 //   存了的话设备改名后产线里还是旧名字，而且没有任何提示。
 //
 // 线程安全：所有公开方法内部加锁，与 DeviceConfigStore 一致。
+//
+// 写时复制：
+//   存储里已发布的产线对象一经发布就不再修改——要改，就换上一份新的。
+//   MES 监控（界面线程的定时器）与下发的保持循环（后台线程）读的都是这一份：
+//   此前产线配置页直接改它，没保存的点位在 MES 页按「启动」时就已经在用，
+//   后台循环遍历工站列表的同时界面线程在增删，会抛「集合已修改」。
+//   配置页经 BeginEdit 拿一份草稿去改，见 LineEditSession。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CommunicationKernel.UI.Wpf.Services.Logging;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 
@@ -94,10 +102,10 @@ namespace CommunicationKernel.UI.Wpf.Services
         // 查询
         // ============================================================================
 
-        /// <summary>返回全部产线的快照。</summary>
+        /// <summary>返回全部已保存的产线。</summary>
         /// <returns>
-        /// 内部列表的<b>浅副本</b>：调用方可以安全遍历，但拿到的产线对象本身
-        /// 就是内存里那一份——配置页正是直接改它，改完调 <see cref="Save"/>。
+        /// 已发布的对象本身（不拷贝，MES 页每秒要取好几次）。<b>只读</b>：
+        /// 要改请走 <see cref="BeginEdit"/> 或 <see cref="UpdateLine"/>。
         /// </returns>
         public IReadOnlyList<LineInfo> GetAll()
         {
@@ -107,7 +115,7 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
         }
 
-        /// <summary>按 Id 取产线；不存在返回 null。</summary>
+        /// <summary>按 Id 取一条已保存的产线（只读）；不存在返回 null。</summary>
         /// <param name="id">产线 Id。</param>
         public LineInfo Get(string id)
         {
@@ -127,9 +135,104 @@ namespace CommunicationKernel.UI.Wpf.Services
         // 增删改
         // ============================================================================
 
+        /// <summary>开一个编辑会话：全部产线的深拷贝。</summary>
+        public LineEditSession BeginEdit()
+        {
+            lock (_lock)
+            {
+                return new LineEditSession(this, _lines);
+            }
+        }
+
+        /// <summary>
+        /// 提交编辑会话里改过的产线。
+        /// </summary>
+        /// <param name="changed">改过的草稿，以及它开始编辑时的原样。</param>
+        /// <remarks>
+        /// 存储里那份若已不是「原样」，说明编辑期间被别处保存过（例如 MES 页改了离散设备）：
+        /// 不覆盖，报冲突。静默覆盖的话，另一处刚保存的改动就这么没了。
+        /// </remarks>
+        internal LineCommitResult Commit(IReadOnlyList<(LineInfo Draft, string Baseline)> changed)
+        {
+            List<string> saved = new List<string>(), conflicted = new List<string>(), gone = new List<string>();
+
+            lock (_lock)
+            {
+                foreach ((LineInfo draft, string baseline) in changed)
+                {
+                    int i = _lines.FindIndex(l => string.Equals(l.Id, draft.Id, StringComparison.Ordinal));
+                    if (i < 0) { gone.Add(draft.Id); continue; }
+                    if (Json(_lines[i]) != baseline) { conflicted.Add(draft.Id); continue; }
+
+                    // 存一份新的拷贝：草稿还在配置页手里，继续改它不能改到已发布的这份
+                    _lines[i] = Copy(draft);
+                    saved.Add(draft.Id);
+                }
+
+                if (saved.Count > 0) FlushToDisk();
+            }
+
+            if (saved.Count > 0) Raise();
+            return new LineCommitResult(saved, conflicted, gone);
+        }
+
+        /// <summary>
+        /// 原子地改一条产线并落盘：拷一份、改拷贝、换上去。
+        /// </summary>
+        /// <param name="id">产线 Id。</param>
+        /// <param name="edit">对拷贝做的修改。</param>
+        /// <returns>产线存在并已保存为 true。</returns>
+        public bool UpdateLine(string id, Action<LineInfo> edit)
+        {
+            if (edit == null) throw new ArgumentNullException(nameof(edit));
+
+            lock (_lock)
+            {
+                int i = _lines.FindIndex(l => string.Equals(l.Id, id, StringComparison.Ordinal));
+                if (i < 0) return false;
+
+                LineInfo copy = Copy(_lines[i]);
+                edit(copy);
+                _lines[i] = copy;
+                FlushToDisk();
+            }
+
+            Raise();
+            return true;
+        }
+
+        /// <summary>
+        /// 把一台设备设为某条线的离散设备（已在就更新显示字段）并落盘。
+        /// </summary>
+        /// <param name="lineId">产线 Id。</param>
+        /// <param name="routeId">设备路由 Id。</param>
+        /// <param name="fieldVariableIds">卡片上显示的变量 Id，按格位顺序；空的不存。</param>
+        /// <returns>产线存在并已保存为 true。</returns>
+        public bool UpsertSolo(string lineId, string routeId, IEnumerable<string> fieldVariableIds)
+        {
+            if (string.IsNullOrWhiteSpace(routeId)) return false;
+
+            List<string> fields = (fieldVariableIds ?? Enumerable.Empty<string>())
+                .Where(x => !string.IsNullOrEmpty(x)).ToList();
+
+            return UpdateLine(lineId, line =>
+            {
+                SoloDeviceInfo existing = line.Solo.FirstOrDefault(
+                    s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase));
+
+                if (existing != null) existing.FieldVariableIds = fields;
+                else line.Solo.Add(new SoloDeviceInfo { RouteId = routeId, FieldVariableIds = fields });
+            });
+        }
+
+        /// <summary>把一台设备移出某条线的离散设备并落盘。不动设备本身。</summary>
+        public bool RemoveSolo(string lineId, string routeId) =>
+            UpdateLine(lineId, line => line.Solo.RemoveAll(
+                s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase)));
+
         /// <summary>新建一条产线并落盘。</summary>
         /// <param name="name">产线名；留空时按序号给一个。</param>
-        /// <returns>新建出来的产线，调用方通常要立刻选中它。</returns>
+        /// <returns>新产线的<b>拷贝</b>：改它不影响存储，要改用 <see cref="UpdateLine"/> 或编辑会话。</returns>
         public LineInfo Add(string name)
         {
             LineInfo line;
@@ -148,42 +251,35 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
 
             Raise();
-            return line;
+            return Copy(line);
         }
 
         /// <summary>
-        /// 复制一条产线（含全部工站与点位）并落盘。
+        /// 按给定内容复制出一条新产线（含全部工站与点位）并落盘。
         /// </summary>
-        /// <param name="id">被复制的产线 Id。</param>
-        /// <returns>副本；源不存在时返回 null。</returns>
+        /// <param name="source">复制的来源（通常是配置页草稿眼前的样子）。</param>
+        /// <returns>副本的拷贝。</returns>
         /// <remarks>
         /// 现场常见「两条一模一样的线」，逐站重配一遍既慢又容易漏一个点位。
         /// 副本里<b>所有 Id 都要换新</b>：产线 Id、报警规则 Id、参数 Id——
         /// 沿用旧 Id 的话，两条线会在按 Id 定位时互相串。
         /// 工站上的参数绑定要跟着换成新参数 Id，否则副本的参数一个都绑不上。
         /// </remarks>
-        public LineInfo Duplicate(string id)
+        public LineInfo AddCopyOf(LineInfo source)
         {
-            LineInfo copy;
+            if (source == null) throw new ArgumentNullException(nameof(source));
+
+            LineInfo copy = CloneLine(source);
+            copy.Name = source.Name + " 副本";
 
             lock (_lock)
             {
-                LineInfo src = null;
-                foreach (LineInfo line in _lines)
-                {
-                    if (string.Equals(line.Id, id, StringComparison.Ordinal)) { src = line; break; }
-                }
-                if (src == null) return null;
-
-                copy = CloneLine(src);
-                copy.Name = src.Name + " 副本";
-
                 _lines.Add(copy);
                 FlushToDisk();
             }
 
             Raise();
-            return copy;
+            return Copy(copy);
         }
 
         /// <summary>删除一条产线并落盘。不存在时什么也不做。</summary>
@@ -211,50 +307,39 @@ namespace CommunicationKernel.UI.Wpf.Services
             if (removed) Raise();
         }
 
-        /// <summary>
-        /// 把内存里当前的产线列表整个写回磁盘。
-        /// </summary>
-        /// <remarks>
-        /// 配置页是直接改 <see cref="GetAll"/> 交出来的对象，改完调这里。
-        /// 没有「改了哪个字段」的粒度，也不需要——产线配置一共几 KB，
-        /// 整份重写比维护一套脏标记简单得多，也不会漏。
-        /// </remarks>
-        public void Save()
+        /// <summary>从磁盘重新载入，替换已发布的全部产线。</summary>
+        /// <remarks>配置页的「重新载入」用它：先让存储回到磁盘上的样子，再开一个新的编辑会话。</remarks>
+        /// <returns>读成功（含文件还不存在）为 true；磁盘上的文件读不出来时为 false，此时内存保持原样。</returns>
+        public bool Reload()
         {
+            bool ok;
             lock (_lock)
             {
-                FlushToDisk();
+                ok = LoadFromDisk();
             }
 
             Raise();
-        }
-
-        /// <summary>丢掉内存里的改动，从磁盘重新载入。</summary>
-        /// <remarks>配置页的「还原」按钮用它。</remarks>
-        public void Reload()
-        {
-            lock (_lock)
-            {
-                _lines.Clear();
-                LoadFromDisk();
-            }
-
-            Raise();
+            return ok;
         }
 
         // ============================================================================
         // 磁盘 I/O
         // ============================================================================
 
-        /// <summary>从磁盘载入；文件缺失或损坏时以空配置起步，不抛异常。</summary>
+        /// <summary>从磁盘载入，成功时替换内存里的产线；不抛异常。</summary>
+        /// <returns>读成功（含文件还不存在）为 true；读坏了为 false。</returns>
         /// <remarks>
         /// 落盘细节在 <see cref="JsonFileStore"/> 里，与设备配置同一份实现：
         /// 先写临时文件再替换，掉电不会留下半截 JSON。
         /// <para>
+        /// 读坏了就<b>不动内存</b>：此前是先清空再读，现场手改 lines.json 写错一处、
+        /// 点「重新载入」，内存里的产线就没了。启动时内存本来就是空的，行为不变。
+        /// </para>
+        /// <para>
         /// 调用方要么在构造里（还没有别的线程），要么已持有 <see cref="_lock"/>。
         /// </para>
         /// </remarks>
-        private void LoadFromDisk()
+        private bool LoadFromDisk()
         {
             List<LineInfo> loaded = JsonFileStore.Load<LineInfo>(_filePath, out string error);
 
@@ -264,10 +349,11 @@ namespace CommunicationKernel.UI.Wpf.Services
                 // 空配置的下一次保存会把它整个盖掉——先把原文件挪去存档，见 ConfigQuarantine
                 // 挪文件单独先做，不能写进 _log?.Error(…) 的参数里：没有日志器时 ?. 会连参数一起跳过
                 string kept = ConfigQuarantine.MoveAside(_filePath);
-                _log?.Error("Line", "载入产线配置失败，将以空配置启动: " + error + kept);
-                return;
+                _log?.Error("Line", "载入产线配置失败，保留当前内存中的配置: " + error + kept);
+                return false;
             }
 
+            _lines.Clear();
             foreach (LineInfo line in loaded)
             {
                 if (line == null) continue;
@@ -293,6 +379,7 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
 
             _log?.Info("Line", string.Format("已载入 {0} 条产线配置", _lines.Count));
+            return true;
         }
 
         /// <summary>写回磁盘。调用方必须已持有 <see cref="_lock"/>。</summary>
@@ -306,6 +393,17 @@ namespace CommunicationKernel.UI.Wpf.Services
         // ============================================================================
         // 内部工具
         // ============================================================================
+
+        /// <summary>一条产线的内容文本：比较「改没改」与深拷贝共用同一套序列化。</summary>
+        internal static string Json(LineInfo line) => System.Text.Json.JsonSerializer.Serialize(line);
+
+        /// <summary>经 json 往返做深拷贝，Id 不变。</summary>
+        internal static LineInfo Copy(LineInfo src)
+        {
+            LineInfo copy = System.Text.Json.JsonSerializer.Deserialize<LineInfo>(Json(src)) ?? new LineInfo();
+            Normalize(copy);
+            return copy;
+        }
 
         /// <summary>把反序列化后可能为 null 的字段补成空对象/空列表。</summary>
         private static void Normalize(LineInfo line)

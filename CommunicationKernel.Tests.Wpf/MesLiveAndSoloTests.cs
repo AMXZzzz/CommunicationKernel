@@ -294,10 +294,11 @@ public class MesLiveAndSoloTests
     {
         string file = Path.Combine(TempDir, Guid.NewGuid().ToString("N") + ".json");
         LineConfigStore lines = new LineConfigStore(null, file);
-        LineInfo line = lines.Add("一号线");
+        LineEditSession edit = lines.BeginEdit();
+        LineInfo line = edit.AddLine("一号线");
         line.Stations.Add(new StationInfo { RouteId = "st1" });
         line.Solo.Add(new SoloDeviceInfo { RouteId = "solo1", FieldVariableIds = new List<string> { "solo1-v0" } });
-        lines.Save();
+        edit.Save();
 
         FakeDevices devices = new FakeDevices();
         FakeVars vars = new FakeVars();
@@ -348,7 +349,7 @@ public class MesLiveAndSoloTests
     public void 编辑时字段指向的变量已被删除_落回不显示()
     {
         (LineConfigStore lines, SoloEditorViewModel ed, string lineId, _) = NewEditor();
-        lines.Get(lineId).Solo.Single().FieldVariableIds = new List<string> { "已删除的变量", "solo1-v1" };
+        lines.UpdateLine(lineId, l => l.Solo.Single().FieldVariableIds = new List<string> { "已删除的变量", "solo1-v1" });
 
         ed.Begin(lineId, "solo1");
 
@@ -397,7 +398,7 @@ public class MesLiveAndSoloTests
         ed.Begin(lineId, null);
         ed.SelectedRouteId = "free1";
 
-        lines.Get(lineId).Solo.Add(new SoloDeviceInfo { RouteId = "free1" });
+        lines.UpdateLine(lineId, l => l.Solo.Add(new SoloDeviceInfo { RouteId = "free1" }));
 
         Assert.IsNotNull(ed.Save());
         Assert.AreEqual(1, lines.Get(lineId).Solo.Count(s => s.RouteId == "free1"));
