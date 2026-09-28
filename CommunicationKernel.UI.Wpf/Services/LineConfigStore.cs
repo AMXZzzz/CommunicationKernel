@@ -23,7 +23,6 @@
 
 using System;
 using System.Collections.Generic;
-using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Services.Logging;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 
@@ -249,7 +248,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <summary>从磁盘载入；文件缺失或损坏时以空配置起步，不抛异常。</summary>
         /// <remarks>
-        /// 落盘细节在 Hosting.Sdk 的 <see cref="JsonFileStore"/> 里，与设备配置共用同一份实现：
+        /// 落盘细节在 <see cref="JsonFileStore"/> 里，与设备配置同一份实现：
         /// 先写临时文件再替换，掉电不会留下半截 JSON。
         /// <para>
         /// 调用方要么在构造里（还没有别的线程），要么已持有 <see cref="_lock"/>。

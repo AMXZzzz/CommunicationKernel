@@ -37,7 +37,8 @@
    （目前该目录里 `Dispatcher` 只在注释中出现）。
    **`ViewModels/` 里的 `Dispatcher` 是合规的**——那是订阅方在履行职责，不要报成违规。
 5. **构造注入优先**，`IServiceProvider` 只用于运行时才知道类型的场景（如按 `Type` 导航）；组合根除外。
-6. **本地配置落盘一律经 `Hosting.Sdk.JsonFileStore`**，禁止直接 `File.WriteAllText`（非原子写掉电会丢整份配置）。
+6. **本地配置落盘一律经本应用的 `JsonFileStore`**（WPF `Services/JsonFileStore`、Web `Services/Shared/JsonFileStore`），禁止直接 `File.WriteAllText`（非原子写掉电会丢整份配置）。
+   `Hosting.Sdk` 只放通讯客户端；应用层工具不要往 SDK 里放，WPF 与 Web 各留一份。
 
 ## 补充约定
 

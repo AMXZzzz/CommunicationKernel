@@ -12,7 +12,7 @@ namespace CommunicationKernel.Core.Abstractions.Versioning;
 public static class KernelVersions {
     /// <summary>
     /// 当前插件 API 版本。传输/协议插件声明的版本必须与此一致，
-    /// 否则宿主报 <c>PluginApiVersionMismatch</c> 并跳过该插件。
+    /// 否则宿主记一条警告日志并跳过该插件（协议 / 传输清单里就少了那一项）。
     /// </summary>
     public const int PluginApiVersion = 1;
 }

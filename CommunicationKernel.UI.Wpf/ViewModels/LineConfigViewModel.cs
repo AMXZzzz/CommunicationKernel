@@ -32,7 +32,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 
-using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 using CommunicationKernel.UI.Wpf.Services.Logging;

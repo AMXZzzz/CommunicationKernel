@@ -1,23 +1,22 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: JsonFileStore.cs
-// 层级: 客户端层 — Hosting.Sdk 本地持久化辅助
-// 作用: 把一份列表原子地读写到 JSON 文件，供各 UI 的本地配置库共用。
+// 文件: Services/Shared/JsonFileStore.cs
+// 层级: UI 层 — Web 服务（本地持久化）
+// 作用: 把一份列表（或一个对象）原子地读写到 JSON 文件；读坏的文件挪去存档。
+//       设备、变量、产线、模板、各项设置都经它落盘。
 //
-// 为什么收敛到这里:
-//   WPF 与 Web 各有一套设备/变量配置库，两边都在做"序列化成 JSON 写文件"，
-//   但只有 WPF 写得是原子的（临时文件 + File.Replace），
-//   Web 直接 File.WriteAllText 覆写——写到一半掉电或进程被杀，
+// 为什么要原子写:
+//   Web 端早先直接 File.WriteAllText 覆写——写到一半掉电或进程被杀，
 //   留下的是一个被截断的 JSON，下次启动整份设备配置全部丢失，且没有任何提示。
+//   先写同目录临时文件再 File.Replace，任何时刻磁盘上都是一份完整的文件。
 //
-//   这正是重复实现最典型的代价：两处逻辑看着一样，实际上一处有防护一处没有，
-//   而缺的那处只在事故当天才会暴露。
+// 为什么在本应用里、而不在 Hosting.Sdk:
+//   它与通讯无关，是应用自己的本地存储细节。SDK 只放通讯客户端；
+//   Web 与 WPF 是两个独立产品，各留一份，一端改存储策略不牵连另一端。
 //
 // 刻意不做的事:
-//   这里<b>只</b>抽取"原子读写 JSON 列表"这一层，不试图统一两个 UI 的配置库本身。
-//   两边的功能并不对等（WPF 有导入导出与批量编辑，Web 没有），
-//   强行合并只会把 WPF 的富功能塞进 Web 用不上的抽象里。
+//   不持有状态、不做并发控制——调用方的配置库自己有锁，这里再加一层只会制造嵌套锁的机会。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -27,7 +26,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
 
-namespace CommunicationKernel.Hosting.Sdk
+namespace CommunicationKernel.UI.WebMaster.Services
 {
     /// <summary>
     /// 原子地把一份列表读写到 JSON 文件。所有方法都不抛异常。

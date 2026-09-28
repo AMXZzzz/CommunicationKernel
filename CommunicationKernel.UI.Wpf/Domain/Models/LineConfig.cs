@@ -24,7 +24,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
@@ -93,7 +92,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         /// <summary>判断哪条变量。</summary>
         public string VariableId { get; set; } = "";
 
-        /// <summary>判断方式。取自 Hosting.Sdk，两端共用同一套语义。</summary>
+        /// <summary>判断方式；适用范围与判定见 <see cref="AlarmOpInfo"/>。</summary>
         public AlarmOp Op { get; set; } = AlarmOp.BitSet;
 
         /// <summary>比较对象：位号、阈值或期望值，随 <see cref="Op"/> 而定。</summary>

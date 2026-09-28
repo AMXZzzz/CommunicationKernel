@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 // 文件: AlarmConditionTests.cs
-// 层级: 测试
+// 层级: 测试 — WebMaster
 // 作用: 锁住报警条件的判定。
 //
 // 为什么值得测:
@@ -13,8 +13,9 @@
 // -----------------------------------------------------------------------------
 
 using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.WebMaster.Services;
 
-namespace CommunicationKernel.Tests;
+namespace CommunicationKernel.Tests.WebMaster;
 
 [TestClass]
 public class AlarmConditionTests

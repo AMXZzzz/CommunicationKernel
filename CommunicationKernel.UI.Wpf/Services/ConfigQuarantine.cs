@@ -13,7 +13,6 @@
 //   但留住它的前提是之后不再保存——而人发现设备没了，第一件事就是重新添加一台。
 // -----------------------------------------------------------------------------
 
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.Wpf.Services;
 

@@ -1,43 +1,3 @@
-    CommunicationKernel.Hosting.Sdk.AddressCandidate..ctor(System.String Id, System.String Name, System.String Address)
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.<Clone>$() -> CommunicationKernel.Hosting.Sdk.AddressCandidate
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Address { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Deconstruct(System.String& Id, System.String& Name, System.String& Address) -> System.Void
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Equals(CommunicationKernel.Hosting.Sdk.AddressCandidate other) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Equals(System.Object obj) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.GetHashCode() -> System.Int32
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Id { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.Name { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressCandidate.ToString() -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewrite..ctor(System.String Id, System.String Name, System.String OldAddress, System.String NewAddress)
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.<Clone>$() -> CommunicationKernel.Hosting.Sdk.AddressRewrite
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.Deconstruct(System.String& Id, System.String& Name, System.String& OldAddress, System.String& NewAddress) -> System.Void
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.Equals(CommunicationKernel.Hosting.Sdk.AddressRewrite other) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.Equals(System.Object obj) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.GetHashCode() -> System.Int32
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.Id { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.Name { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.NewAddress { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.OldAddress { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewrite.ToString() -> System.String
-    CommunicationKernel.Hosting.Sdk.AddressRewriter.TryPreview(System.Collections.Generic.IEnumerable<CommunicationKernel.Hosting.Sdk.AddressCandidate> candidates, System.String find, System.String replaceWith, System.Boolean useRegex, System.Collections.Generic.IReadOnlyList`1[[CommunicationKernel.Hosting.Sdk.AddressRewrite, CommunicationKernel.Hosting.Sdk, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]]& changes, System.String& error) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AlarmOp.BitClear : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.BitSet : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.Equal : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.Greater : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.IsOff : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.IsOn : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.Less : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.NotEqual : CommunicationKernel.Hosting.Sdk.AlarmOp
-    CommunicationKernel.Hosting.Sdk.AlarmOp.value__ : System.Int32
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.All : CommunicationKernel.Hosting.Sdk.AlarmOp[]
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.Applies(CommunicationKernel.Hosting.Sdk.AlarmOp op, System.String dataType) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.Evaluate(CommunicationKernel.Hosting.Sdk.AlarmOp op, System.String operand, System.String value) -> System.Nullable<System.Boolean>
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.For(System.String dataType) -> CommunicationKernel.Hosting.Sdk.AlarmOp[]
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.IsBit(CommunicationKernel.Hosting.Sdk.AlarmOp op) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.Label(CommunicationKernel.Hosting.Sdk.AlarmOp op) -> System.String
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.NeedsOperand(CommunicationKernel.Hosting.Sdk.AlarmOp op) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.Placeholder(CommunicationKernel.Hosting.Sdk.AlarmOp op) -> System.String
-    CommunicationKernel.Hosting.Sdk.AlarmOpInfo.Text(CommunicationKernel.Hosting.Sdk.AlarmOp op, System.String operand) -> System.String
     CommunicationKernel.Hosting.Sdk.ByteOrder.ABCD : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.BADC : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.CDAB : CommunicationKernel.Hosting.Sdk.ByteOrder
@@ -103,12 +63,6 @@
     CommunicationKernel.Hosting.Sdk.IHostingClient.RemoveRouteAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.WatchRouteStatusAsync(System.String routeId, System.Func<CommunicationKernel.Hosting.Sdk.RouteStatusDto, System.Threading.Tasks.Task> onStatus, System.Func<System.Threading.Tasks.Task> onDisconnected, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task
     CommunicationKernel.Hosting.Sdk.IHostingClient.WriteAsync(System.String routeId, System.String address, System.Byte[] data, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.WriteResultDto>
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.Load(System.String path, System.String& error) -> System.Collections.Generic.List<T>
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.Load(System.String path, System.Text.Json.JsonSerializerOptions options, System.String& error) -> System.Collections.Generic.List<T>
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.Quarantine(System.String path) -> System.String
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.Save(System.String path, System.Collections.Generic.IEnumerable<T> items, System.String& error) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.Save(System.String path, System.Collections.Generic.IEnumerable<T> items, System.Text.Json.JsonSerializerOptions options, System.String& error) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.JsonFileStore.SaveObject(System.String path, T value, System.String& error) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto..ctor(System.String ProtocolId, System.String DisplayName, System.Collections.Generic.IReadOnlyList<System.String> SupportedTransports, System.Boolean RequiresStation, System.String StationHint)
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Deconstruct(System.String& ProtocolId, System.String& DisplayName, System.Collections.Generic.IReadOnlyList`1[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]]& SupportedTransports, System.Boolean& RequiresStation, System.String& StationHint) -> System.Void
@@ -162,20 +116,6 @@
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.GetHashCode() -> System.Int32
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.ToString() -> System.String
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker..ctor(System.Func<System.DateTime> clock)
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.BackoffFor(System.Int32 failures) -> System.TimeSpan
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Forget(System.String routeId) -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Hold(System.String routeId) -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.IsDue(System.String routeId) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.IsHeld(System.String routeId) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.NoteFailure(System.String routeId) -> System.Int32
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.NoteSuccess(System.String routeId) -> System.Int32
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Prune(System.Collections.Generic.IEnumerable<System.String> keep) -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ResetBackoff(System.String routeId) -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Resume(System.String routeId) -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ResumeAll() -> System.Void
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.ShouldLog(System.Int32 failures) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker.Unhold(System.String routeId) -> System.Void
     CommunicationKernel.Hosting.Sdk.RouteDto..ctor(System.String RouteId, System.String ProtocolId, System.String TransportKind, System.String Address, System.Int32 Port, System.String Station, System.String SerialPort, System.Int32 BaudRate)
     CommunicationKernel.Hosting.Sdk.RouteDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteDto
     CommunicationKernel.Hosting.Sdk.RouteDto.Address { get; set; } -> System.String
@@ -191,8 +131,6 @@
     CommunicationKernel.Hosting.Sdk.RouteDto.Station { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.TransportKind { get; set; } -> System.String
-    CommunicationKernel.Hosting.Sdk.RouteReconcileGate..ctor(System.TimeSpan minInterval, System.Func<System.DateTime> clock)
-    CommunicationKernel.Hosting.Sdk.RouteReconcileGate.RunAsync(System.String routeId, System.Func<System.Threading.Tasks.Task<System.Boolean>> operation) -> System.Threading.Tasks.Task<System.Boolean>
     CommunicationKernel.Hosting.Sdk.RouteStatusDto..ctor(System.String RouteId, System.Boolean Online, System.String ErrorCode, System.String ErrorMessage, System.DateTime Timestamp)
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteStatusDto
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.Deconstruct(System.String& RouteId, System.Boolean& Online, System.String& ErrorCode, System.String& ErrorMessage, System.DateTime& Timestamp) -> System.Void
@@ -221,14 +159,6 @@
     CommunicationKernel.Hosting.Sdk.ValueCodec.ParseOrder(System.String value) -> CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ValueCodec.TryEncode(System.String text, System.String dataType, System.Int32 length, System.Byte[]& data, System.String& error, CommunicationKernel.Hosting.Sdk.ByteOrder order) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ValueCodec.TryEncodeValue(System.Object value, System.String dataType, System.Int32 length, System.Byte[]& data, System.String& error, CommunicationKernel.Hosting.Sdk.ByteOrder order) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.VariableScale.Display(System.String raw, System.String dataType, System.Int32 decimals) -> System.String
-    CommunicationKernel.Hosting.Sdk.VariableScale.Factor(System.Int32 decimals) -> System.Decimal
-    CommunicationKernel.Hosting.Sdk.VariableScale.Hint(System.String dataType, System.Int32 decimals) -> System.String
-    CommunicationKernel.Hosting.Sdk.VariableScale.IsActive(System.String dataType, System.Int32 decimals) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.VariableScale.MaxDecimals : System.Int32
-    CommunicationKernel.Hosting.Sdk.VariableScale.Scales(System.String dataType) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.VariableScale.Supports(System.String dataType) -> System.Boolean
-    CommunicationKernel.Hosting.Sdk.VariableScale.TryToRaw(System.String text, System.String dataType, System.Int32 decimals, System.String& raw, System.String& error) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.WriteResultDto..ctor(System.Boolean Success, System.String ErrorCode, System.String ErrorMessage)
     CommunicationKernel.Hosting.Sdk.WriteResultDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.WriteResultDto
     CommunicationKernel.Hosting.Sdk.WriteResultDto.Deconstruct(System.Boolean& Success, System.String& ErrorCode, System.String& ErrorMessage) -> System.Void
@@ -240,8 +170,6 @@
     CommunicationKernel.Hosting.Sdk.WriteResultDto.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.WriteResultDto.ToString() -> System.String
 class CommunicationKernel.Hosting.Sdk.HostingOperationResult
-class sealed CommunicationKernel.Hosting.Sdk.AddressCandidate
-class sealed CommunicationKernel.Hosting.Sdk.AddressRewrite
 class sealed CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HealthResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HostingClient
@@ -249,19 +177,12 @@ class sealed CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
 class sealed CommunicationKernel.Hosting.Sdk.ReadResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto
-class sealed CommunicationKernel.Hosting.Sdk.RouteAutoConnectTracker
 class sealed CommunicationKernel.Hosting.Sdk.RouteDto
-class sealed CommunicationKernel.Hosting.Sdk.RouteReconcileGate
 class sealed CommunicationKernel.Hosting.Sdk.RouteStatusDto
 class sealed CommunicationKernel.Hosting.Sdk.SerialPortDto
 class sealed CommunicationKernel.Hosting.Sdk.WriteResultDto
-class static CommunicationKernel.Hosting.Sdk.AddressRewriter
-class static CommunicationKernel.Hosting.Sdk.AlarmOpInfo
-class static CommunicationKernel.Hosting.Sdk.JsonFileStore
 class static CommunicationKernel.Hosting.Sdk.RegisterFailure
 class static CommunicationKernel.Hosting.Sdk.ValueCodec
-class static CommunicationKernel.Hosting.Sdk.VariableScale
-enum CommunicationKernel.Hosting.Sdk.AlarmOp
 enum CommunicationKernel.Hosting.Sdk.ByteOrder
 enum CommunicationKernel.Hosting.Sdk.RegisterFailureKind
 interface CommunicationKernel.Hosting.Sdk.IHostingClient

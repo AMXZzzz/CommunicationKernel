@@ -1,10 +1,10 @@
 // -----------------------------------------------------------------------------
 // 文件: RouteAutoConnectTrackerTests.cs
-// 层级: 测试
+// 层级: 测试 — WebMaster
 // 作用: 钉住后台自动连接的两条规则——人手动断开的不许自动连，连不上的按节奏退避。
 //
 // 为什么值得测：
-//   Web 与桌面版共用这一个类。规则一旦走样，两个界面会一起出问题，而且都是静默的：
+//   Web 端的自动连接全靠这一个类。规则一旦走样，出的问题都是静默的：
 //     · 保持失效 —— 人点了「断开」，几秒后设备自己连回去，检修时串口松不开；
 //     · 退避失效 —— 一台拔了网线的设备让每个节拍都卡在 TCP 超时上；
 //     · 退避不封顶 —— 整天关着的设备几小时才试一次，上电之后迟迟接不上；
@@ -12,9 +12,9 @@
 // -----------------------------------------------------------------------------
 
 using System;
-using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.WebMaster.Services;
 
-namespace CommunicationKernel.Tests;
+namespace CommunicationKernel.Tests.WebMaster;
 
 // 自动连接记账：手动断开的保持、连不上的退避
 [TestClass]

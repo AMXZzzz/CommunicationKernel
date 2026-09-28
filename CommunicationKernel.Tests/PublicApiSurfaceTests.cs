@@ -41,7 +41,7 @@ public class PublicApiSurfaceTests {
     // Hosting.Sdk 的公开面必须与基线一致
     [TestMethod]
     public void ClientAssembly_PublicApi_MatchesBaseline()
-        => AssertSurfaceMatchesBaseline(typeof(CommunicationKernel.Hosting.Sdk.RouteReconcileGate).Assembly);
+        => AssertSurfaceMatchesBaseline(typeof(CommunicationKernel.Hosting.Sdk.HostingClient).Assembly);
 
     // =========================================================================
     // 比对与基线维护

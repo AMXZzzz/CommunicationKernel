@@ -15,7 +15,6 @@
 
 using System.Text.Json.Serialization;
 
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 

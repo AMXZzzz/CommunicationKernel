@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 // 文件: RouteReconcileGateTests.cs
-// 层级: 测试
+// 层级: 测试 — WPF
 // 作用: 验证宿主重启后自动重注册的两条时序保证。
 //
 // 场景还原：
@@ -15,9 +15,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.Wpf.Services.Devices;
 
-namespace CommunicationKernel.Tests;
+namespace CommunicationKernel.Tests.Wpf;
 
 // 重注册门控：同路由合并为一次调用，失败后按最小间隔节流
 [TestClass]

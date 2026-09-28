@@ -28,7 +28,6 @@
 //   本文件的设置解决「能不能正常显示」与「走不走 https」，不解决「谁能访问」。
 // -----------------------------------------------------------------------------
 
-using CommunicationKernel.Hosting.Sdk;
 using System.Text.Json;
 
 namespace CommunicationKernel.UI.WebMaster.Services;

@@ -1,15 +1,17 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: AddressRewriter.cs
-// 层级: 客户端层 — Hosting.Sdk 变量维护辅助
+// 文件: Services/Variables/AddressRewriter.cs
+// 层级: UI 层 — Web 服务（变量）
 // 作用: 批量改写变量地址，先算出「谁会变成什么」，由调用方确认后再落库。
 //
-// 为什么在这里而不在某个 UI 里:
+// 为什么需要:
 //   换 PLC 型号是常见维护动作——同一台机器、同一批变量，只是地址体系全换了
 //   （Modbus 的 40001 → S7 的 DB1.DBW0 → MEWTOCOL 的 DT100）。
-//   两个上位机都需要这个能力，且这部分是纯计算、没有 I/O，
-//   放在这里两端共用并且可被测试覆盖。与 ValueCodec / JsonFileStore 同理。
+//   纯计算、没有 I/O，单独成类才能被测试覆盖。
+//
+// 为什么在本应用里、而不在 Hosting.Sdk:
+//   这是 Web 变量页的维护功能，与通讯无关。
 //
 // 刻意不做的事:
 //   不理解任何协议的地址语法。它只做文本替换——
@@ -22,7 +24,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
-namespace CommunicationKernel.Hosting.Sdk
+namespace CommunicationKernel.UI.WebMaster.Services
 {
     /// <summary>
     /// 一条参与批量改写的变量。

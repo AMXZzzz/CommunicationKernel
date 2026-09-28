@@ -1,16 +1,16 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: RouteReconcileGate.cs
-// 层级: 客户端层 — 重注册的并发闸门
-// 作用: 把「同一路由上并发的重注册请求」合并成一次，并施加最小重试间隔。
+// 文件: Services/Devices/RouteReconcileGate.cs
+// 层级: UI 层 — WPF 服务（设备）
+// 作用: 把「同一路由上并发的重注册请求」合并成一次，并可施加最小重试间隔。
 //
-// 为什么单独成类：
+// 为什么单独成类:
 //   宿主重启后，一台设备上挂着的几十个变量会在同一瞬间全部收到 RouteNotFound。
-//   没有合并，宿主会在一瞬间收到几十次同一条路由的 RegisterRoute；
-//   没有节流，PLC 拔线时每个轮询周期都会再打一次，把失败放大成持续风暴。
-//   这两件事的正确性只与「时序」有关，与 WPF、gRPC 都无关，
-//   放在这里才能脱离界面直接测。
+//   没有合并，宿主会在一瞬间收到几十次同一条路由的 RegisterRoute。
+//   这件事的正确性只与「时序」有关，单独成类才能注入假时钟、脱离界面直接测。
+//   目前 DeviceAutoConnector 以零间隔使用它（只合并并发），
+//   重试节奏统一交给 RouteAutoConnectTracker 的退避。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -18,7 +18,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace CommunicationKernel.Hosting.Sdk
+namespace CommunicationKernel.UI.Wpf.Services.Devices
 {
     /// <summary>
     /// 按键合并并发调用、并限制最小重试间隔的闸门。线程安全。

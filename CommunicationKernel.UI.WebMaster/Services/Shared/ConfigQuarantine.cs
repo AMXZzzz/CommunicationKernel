@@ -10,11 +10,10 @@
 //   此前的注释写着「损坏文件保留在磁盘上便于排查」，但留住它的前提是之后不再保存——
 //   而人发现设备没了，第一件事就是重新添加一台。
 //
-// 与 WPF 端 Services/ConfigQuarantine.cs 同一套规则，文件挪动本身在 Hosting.Sdk 的
-// JsonFileStore.Quarantine 里，两端共用。
+// 与 WPF 端 Services/ConfigQuarantine.cs 规则相同（两端各写各的），
+// 文件挪动本身在本应用的 JsonFileStore.Quarantine 里。
 // -----------------------------------------------------------------------------
 
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 

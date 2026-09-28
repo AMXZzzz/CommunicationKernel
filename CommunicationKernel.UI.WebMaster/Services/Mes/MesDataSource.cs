@@ -17,7 +17,6 @@
 
 using System.Globalization;
 
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 

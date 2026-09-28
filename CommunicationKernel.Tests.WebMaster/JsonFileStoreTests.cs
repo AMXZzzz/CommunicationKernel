@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 // 文件: JsonFileStoreTests.cs
-// 层级: 测试
+// 层级: 测试 — WebMaster
 // 作用: 锁住本地配置文件的原子落盘与损坏容错。
 //
 // 背景（结构审查中发现）：
@@ -10,17 +10,17 @@
 //   实际上只有一处带崩溃防护，而缺的那处只在掉电那天才暴露：
 //   留下一个被截断的 JSON，下次启动整份设备配置全部丢失，且没有任何提示。
 //
-//   这就是重复实现最典型的代价，所以把这一层收敛进了 Hosting.Sdk。
-//   本测试锁住收敛后的行为，防止哪一端再退回非原子写。
+//   这就是「看着一样、实际一处有防护一处没有」的代价。现在两端各有一份原子写的
+//   JsonFileStore（两端独立，不共用代码）；本测试锁住Web 端那一份，防止退回非原子写。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.WebMaster.Services;
 
-namespace CommunicationKernel.Tests;
+namespace CommunicationKernel.Tests.WebMaster;
 
 [TestClass]
 public class JsonFileStoreTests {

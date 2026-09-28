@@ -43,7 +43,9 @@
     </script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="app.css?v=4" />
-    <link rel="stylesheet" href="CommunicationKernel.UI.WebMaster.styles.css" />
+    @* 不引用组件隔离样式包（{程序集名}.styles.css）：本工程没有 *.razor.css，
+       那个包从不生成，模板留下的这条引用每打开一个页面就是一次 404。
+       将来若加了 *.razor.css，再把它引回来。 *@
     @* 三份样式按平台拆开，<b>加载顺序不能变</b>：base → tablet → mobile。
        媒体查询不增加优先级，同名选择器谁写在后面谁生效——顺序颠倒会让窄屏
        覆盖被静默盖掉，表现为「规则明明写了却不起作用」，很难查。

@@ -27,7 +27,6 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
-using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Services.Logging;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;

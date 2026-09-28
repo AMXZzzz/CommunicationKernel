@@ -25,7 +25,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 

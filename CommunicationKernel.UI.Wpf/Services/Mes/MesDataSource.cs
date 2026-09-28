@@ -26,7 +26,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
-using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 

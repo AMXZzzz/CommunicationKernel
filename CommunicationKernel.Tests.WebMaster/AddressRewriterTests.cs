@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 // 文件: AddressRewriterTests.cs
-// 层级: 测试
+// 层级: 测试 — WebMaster
 // 作用: 锁住批量改地址的计算规则。
 //
 // 为什么值得测:
@@ -13,9 +13,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using CommunicationKernel.Hosting.Sdk;
+using CommunicationKernel.UI.WebMaster.Services;
 
-namespace CommunicationKernel.Tests;
+namespace CommunicationKernel.Tests.WebMaster;
 
 [TestClass]
 public class AddressRewriterTests {

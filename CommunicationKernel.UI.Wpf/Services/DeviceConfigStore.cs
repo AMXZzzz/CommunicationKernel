@@ -242,9 +242,8 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <summary>从磁盘载入；文件缺失或损坏时以空配置起步，不抛异常。</summary>
         /// <remarks>
-        /// 落盘细节在 Hosting.Sdk 的 <see cref="JsonFileStore"/> 里，与 Web 端共用同一份实现。
-        /// 收敛的直接起因：Web 端此前是非原子写，掉电会丢掉整份设备配置，
-        /// 而 WPF 这边一直是对的——同样的代码写两遍，只有一遍带防护。
+        /// 落盘细节在 <see cref="JsonFileStore"/> 里：先写临时文件再原子替换，
+        /// 掉电不会留下半截 JSON；读坏的文件先挪去存档（见 ConfigQuarantine），不会被空配置盖掉。
         /// </remarks>
         private void LoadFromDisk()
         {
