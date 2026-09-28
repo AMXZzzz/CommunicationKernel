@@ -588,15 +588,10 @@
             _portStatusClass = "status-error";
             return;
         }
-        if (port == WebSettingsStore.HostPort)
+        string problem = WebSettingsStore.CheckListenPort(port);
+        if (problem.Length > 0)
         {
-            _portStatus = "5000 留给独立宿主 Hosting.App，Web 不能占用";
-            _portStatusClass = "status-error";
-            return;
-        }
-        if (!WebSettingsStore.IsAllowedPort(port))
-        {
-            _portStatus = "端口必须在 1024–65535";
+            _portStatus = problem;
             _portStatusClass = "status-error";
             return;
         }
@@ -673,9 +668,10 @@
     /// </remarks>
     private void SavePassword()
     {
-        if (_pwd1.Length < WebAuthStore.MinPasswordLength)
+        string problem = WebAuthStore.CheckPassword(_pwd1);
+        if (problem.Length > 0)
         {
-            _authStatus = $"口令至少 {WebAuthStore.MinPasswordLength} 位";
+            _authStatus = problem;
             _authStatusClass = "status-error";
             return;
         }
@@ -767,41 +763,20 @@
         RefreshTunnelStatus();
     }
 
-    /// <summary>校验并保存穿透设置。</summary>
-    /// <remarks>
-    /// 启用时才校验必填项：只是先把服务器地址存下来、暂不启用，是合理的用法，
-    /// 这时候拦着不让存反而碍事。
-    /// </remarks>
+    /// <summary>校验并保存穿透设置（校验规则见 <see cref="WebTunnelSettings.Problem"/>：启用时才要求填全）。</summary>
     private void SaveTunnel()
     {
-        if (_tunnelEnabled)
+        WebTunnelSettings s = new(_tunnelEnabled, _tunnelAddr.Trim(), _tunnelPort, _tunnelToken, _tunnelRemotePort);
+        if (s.Problem.Length > 0)
         {
-            if (string.IsNullOrWhiteSpace(_tunnelAddr))
-            {
-                _tunnelStatus = "请填服务器地址";
-                _tunnelStatusClass = "status-error";
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(_tunnelToken))
-            {
-                _tunnelStatus = "请填 token（要与服务器 frps 的 auth.token 相同）";
-                _tunnelStatusClass = "status-error";
-                return;
-            }
-
-            if (_tunnelPort is < 1 or > 65535 || _tunnelRemotePort is < 1 or > 65535)
-            {
-                _tunnelStatus = "端口必须在 1–65535";
-                _tunnelStatusClass = "status-error";
-                return;
-            }
+            _tunnelStatus = s.Problem;
+            _tunnelStatusClass = "status-error";
+            return;
         }
 
         try
         {
-            Tunnel.Save(new WebTunnelSettings(
-                _tunnelEnabled, _tunnelAddr.Trim(), _tunnelPort, _tunnelToken, _tunnelRemotePort));
+            Tunnel.Save(s);
 
             _tunnelStatus = _tunnelEnabled
                 ? "已保存。请退出 Web 再打开，隧道才会建立。"
@@ -862,17 +837,9 @@
     {
         try
         {
-            // 每行一个 IP，允许用逗号分隔；空行与空白一律丢掉
-            string[] proxies = _proxyTrusted
-                .Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.Trim())
-                .Where(s => s.Length > 0)
-                .ToArray();
-
-            // 先校验再落盘：写进去一个解析不了的 IP，启动时只会在日志里
-            // 留一行警告然后被忽略，用户在界面上看不出哪里错了
-            string? bad = proxies.FirstOrDefault(s => !System.Net.IPAddress.TryParse(s, out _));
-            if (bad is not null)
+            // 每行一个 IP，允许用逗号分隔；先校验再落盘（理由见 ParseTrustedProxies）
+            IReadOnlyList<string> proxies = WebProxySettings.ParseTrustedProxies(_proxyTrusted, out string bad);
+            if (bad.Length > 0)
             {
                 _proxyStatus = "不是合法的 IP：" + bad;
                 _proxyStatusClass = "status-error";

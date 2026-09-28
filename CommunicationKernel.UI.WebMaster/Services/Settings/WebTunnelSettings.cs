@@ -50,6 +50,20 @@ public sealed record WebTunnelSettings(
         && !string.IsNullOrWhiteSpace(Token)
         && ServerPort is > 0 and <= 65535
         && RemotePort is > 0 and <= 65535;
+
+    /// <summary>
+    /// 这份设置为什么不能存；能存时为空串。
+    /// </summary>
+    /// <remarks>
+    /// 只在<b>启用</b>时要求填全：先把服务器地址存下来、暂不启用，是合理的用法，
+    /// 这时候拦着不让存反而碍事。设置页与保存共用这一条，页面不再自己写一套。
+    /// </remarks>
+    public string Problem =>
+        !Enabled ? string.Empty
+        : string.IsNullOrWhiteSpace(ServerAddr) ? "请填服务器地址"
+        : string.IsNullOrWhiteSpace(Token) ? "请填 token（要与服务器 frps 的 auth.token 相同）"
+        : ServerPort is < 1 or > 65535 || RemotePort is < 1 or > 65535 ? "端口必须在 1–65535"
+        : string.Empty;
 }
 
 /// <summary>读写 exe 旁 <c>config/web-tunnel.json</c>，并探测 frpc 可执行文件。</summary>
@@ -109,10 +123,11 @@ public sealed class WebTunnelSettingsStore
     }
 
     /// <summary>保存隧道设置。下次启动生效。</summary>
-    /// <exception cref="InvalidOperationException">落盘失败。</exception>
+    /// <exception cref="InvalidOperationException">设置不完整（见 <see cref="WebTunnelSettings.Problem"/>），或落盘失败。</exception>
     public void Save(WebTunnelSettings s)
     {
         ArgumentNullException.ThrowIfNull(s);
+        if (s.Problem.Length > 0) throw new InvalidOperationException(s.Problem);
 
         lock (_lock)
         {

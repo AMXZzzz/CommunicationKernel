@@ -301,14 +301,28 @@
         "String", "Hex",
     };
 
+    /// <summary>全部模板（每次取都是拷贝，可以随便看）。</summary>
     private IReadOnlyList<WebDeviceTemplate> List => Templates.GetAll();
+
+    /// <summary>当前选中的模板 Id。</summary>
     private string? _currentId;
+
+    /// <summary>当前模板的拷贝：页面改的是它，改完经 <see cref="Persist"/> 整条存回去。</summary>
     private WebDeviceTemplate? _current;
+
+    /// <summary>顶部横幅文案。</summary>
     private string _banner = string.Empty;
+
+    /// <summary>横幅样式类。</summary>
     private string _bannerClass = string.Empty;
+
+    /// <summary>导出面板里待复制的 JSON；空串表示面板收着。</summary>
     private string _exportJson = string.Empty;
+
+    /// <summary>删除模板的确认框是否开着。</summary>
     private bool _pendingRemove;
 
+    /// <summary>订阅模板库变更，默认选中第一个模板。</summary>
     protected override void OnInitialized()
     {
         Templates.Changed += OnChanged;
@@ -316,6 +330,7 @@
             Select(List[0].Id);
     }
 
+    /// <summary>模板库变了（本页或别处保存）：重取当前模板的拷贝并重绘。事件可能来自别的电路。</summary>
     private void OnChanged() => _ = InvokeAsync(() =>
     {
         if (_currentId is not null)
@@ -323,12 +338,14 @@
         StateHasChanged();
     });
 
+    /// <summary>选中一个模板。</summary>
     private void Select(string id)
     {
         _currentId = id;
         _current = Templates.Get(id);
     }
 
+    /// <summary>把当前模板的拷贝整条存回去，再重取一份（拿到库里规范化后的样子）。</summary>
     private void Persist()
     {
         if (_current is null) return;
@@ -336,6 +353,7 @@
         _current = Templates.Get(_current.Id);
     }
 
+    /// <summary>新建一个带「启动」槽位的模板并选中它。</summary>
     private void AddTemplate()
     {
         var t = new WebDeviceTemplate
@@ -347,6 +365,7 @@
         Select(t.Id);
     }
 
+    /// <summary>加一个自有功能槽。</summary>
     private void AddSlot()
     {
         if (_current is null) return;
@@ -354,6 +373,7 @@
         Persist();
     }
 
+    /// <summary>删一个自有功能槽。</summary>
     private void RemoveSlot(int i)
     {
         if (_current is null || i < 0 || i >= _current.Slots.Count) return;
@@ -361,6 +381,8 @@
         Persist();
     }
 
+    /// <summary>改一个自有功能槽的某一项（参数为 null 的项不动）。</summary>
+    /// <remarks>换类型、设小数位的规则在槽位模型里（<see cref="WebDeviceTemplateSlot.ChangeType"/>）。</remarks>
     private void SetSlot(
         int i, string? name = null, string? type = null, string? note = null,
         string? access = null, string? decimals = null)
@@ -369,21 +391,12 @@
         WebDeviceTemplateSlot s = _current.Slots[i];
         if (name is not null) s.Name = name.Trim();
         if (note is not null) s.Note = note;
-
-        if (type is not null)
-        {
-            s.DataType = type;
-
-            // 换到不支持换算的类型时把小数位清掉：那一格会从表上消失，
-            // 值却还留着，于是变成一个看不见但仍在生效的换算
-            if (!VariableScale.Supports(type)) s.Decimals = 0;
-        }
+        if (type is not null) s.ChangeType(type);
 
         // 下拉给回的是枚举名字符串；解析失败保持原值，不静默改成可读写
         if (access is not null && Enum.TryParse(access, out VariableAccess parsed)) s.Access = parsed;
 
-        if (decimals is not null && int.TryParse(decimals, out int d))
-            s.Decimals = Math.Clamp(d, 0, VariableScale.MaxDecimals);
+        if (decimals is not null && int.TryParse(decimals, out int d)) s.SetDecimals(d);
 
         Persist();
     }
@@ -546,31 +559,28 @@
         => _current is not null
            && _current.Slots.Any(s => string.Equals(s.Name.Trim(), name, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>添加一个引用。</summary>
+    /// <summary>添加一个引用。成环的由模板库拒绝（候选列表已经过滤过，但下拉的值可能来自陈旧的渲染）。</summary>
     private void AddInclude(string? id)
     {
         if (_current is null || string.IsNullOrWhiteSpace(id)) return;
-        if (_current.Includes.Contains(id)) return;
 
-        // 再挡一次环：候选列表已经过滤过，但下拉的值可能来自陈旧的渲染
-        if (Templates.WouldCreateCycle(_current.Id, id))
+        if (Templates.AddInclude(_current.Id, id) == TemplateIncludeOutcome.WouldCycle)
         {
-            Log.Warn("Templates", "拒绝会成环的模板引用：" + _current.Name + " → " + NameOf(id));
-            return;
+            _banner = "不能引用「" + NameOf(id) + "」：它已经（直接或间接）引用了本模板，再引用回去会形成循环。";
+            _bannerClass = "status-warn";
         }
-
-        _current.Includes.Add(id);
-        Templates.Update(_current);
+        _current = Templates.Get(_current.Id);
     }
 
     /// <summary>移除一个引用。</summary>
     private void RemoveInclude(string id)
     {
         if (_current is null) return;
-        _current.Includes.Remove(id);
-        Templates.Update(_current);
+        Templates.RemoveInclude(_current.Id, id);
+        _current = Templates.Get(_current.Id);
     }
 
+    /// <summary>改模板名（空名不收）。</summary>
     private void Rename(string? name)
     {
         if (_current is null || string.IsNullOrWhiteSpace(name)) return;
@@ -578,13 +588,16 @@
         Persist();
     }
 
+    /// <summary>槽位套用到变量时的字节数：定长类型按类型算，变长类型用填的值（至少 1）。</summary>
     private static int SlotLength(WebDeviceTemplateSlot s) =>
         ValueCodec.IsVariableLength(s.DataType)
             ? Math.Max(1, s.Length == 0 ? ValueCodec.DefaultLength(s.DataType) : s.Length)
             : ValueCodec.DefaultLength(s.DataType);
 
+    /// <summary>请求删除当前模板（弹确认框）。</summary>
     private void AskRemoveTpl() => _pendingRemove = _current is not null;
 
+    /// <summary>确认删除当前模板；模板库会顺带摘掉别的模板对它的引用。</summary>
     private void ConfirmRemoveTpl()
     {
         if (_current is null) return;
@@ -595,6 +608,7 @@
         if (List.Count > 0) Select(List[0].Id);
     }
 
+    /// <summary>把模板库导出成 JSON，显示在面板里。</summary>
     private void Export() => _exportJson = Templates.ExportJson();
 
     /// <summary>把模板库存成文件。文件名带日期，便于区分多次备份。</summary>
@@ -617,6 +631,7 @@
         _bannerClass = ok ? "status-ok" : "status-warn";
     }
 
+    /// <summary>从文件导入模板，追加到库里（同名不覆盖），512 KB 上限。</summary>
     private async Task ImportAsync(InputFileChangeEventArgs e)
     {
         try
@@ -637,11 +652,13 @@
         }
     }
 
+    /// <summary>跳到变量页，带上当前模板，让人选一台设备把它套上去。</summary>
     private void SyncToVariables()
     {
         if (_current is null) return;
         Nav.NavigateTo("/variables?template=" + Uri.EscapeDataString(_current.Id));
     }
 
+    /// <summary>退订；模板库是单例，漏退会泄漏本组件。</summary>
     public void Dispose() => Templates.Changed -= OnChanged;
 }

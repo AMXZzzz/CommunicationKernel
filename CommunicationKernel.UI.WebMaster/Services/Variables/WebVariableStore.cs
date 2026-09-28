@@ -557,6 +557,35 @@ public sealed class WebVariableStore
     }
 
     /// <summary>
+    /// 数一数一段导入文本里有几条变量，不改动变量表。
+    /// </summary>
+    /// <param name="json">变量表 JSON。</param>
+    /// <returns>条数；内容为字面量 null 时为 0。</returns>
+    /// <exception cref="JsonException">JSON 语法错误或结构对不上。</exception>
+    /// <remarks>
+    /// 与 <see cref="ImportJson"/> 用<b>同一套</b>反序列化选项：导入前的预检若用另一套
+    /// （例如大小写敏感），会出现「预检说有 0 条，真导入却进来了几十条」或反过来。
+    /// </remarks>
+    public int CountInImport(string json) =>
+        JsonSerializer.Deserialize<List<WebVariable>>(json, JsonOptions)?.Count ?? 0;
+
+    /// <summary>
+    /// 某路由当前套用的模板 Id；没有模板行时为空串。
+    /// </summary>
+    /// <param name="routeId">路由 ID。</param>
+    public string TemplateIdOf(string routeId)
+    {
+        if (string.IsNullOrWhiteSpace(routeId)) return string.Empty;
+
+        lock (_lock)
+        {
+            return _items.FirstOrDefault(v =>
+                v.FromTemplate && string.Equals(v.RouteId, routeId, StringComparison.OrdinalIgnoreCase))
+                ?.TemplateId ?? string.Empty;
+        }
+    }
+
+    /// <summary>
     /// 从 JSON 文本导入变量。
     /// </summary>
     /// <param name="json">变量表 JSON，格式与 <see cref="ExportJson"/> 的输出一致。</param>

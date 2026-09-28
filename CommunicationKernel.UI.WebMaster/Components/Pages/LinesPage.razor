@@ -21,7 +21,7 @@
 <PageTitle>产线配置 — CommunicationKernel</PageTitle>
 
 @{
-    IReadOnlyList<WebLine> all = Lines.GetAll();
+    IReadOnlyList<WebLine> all = _edit.Lines;
     WebLine? line = all.FirstOrDefault(l => l.Id == _lineId) ?? all.FirstOrDefault();
     if (line is not null && _lineId != line.Id) _lineId = line.Id;
 }
@@ -452,7 +452,7 @@
                     <h3>删除产线</h3>
                     <button class="close-btn" type="button" @onclick="() => _pendingDeleteLine = string.Empty">×</button>
                 </div>
-                <p>将删除产线「@(Lines.Get(_pendingDeleteLine)?.Name)」的全部编排：工站顺序、点位选择、报警规则。</p>
+                <p>将删除产线「@(_edit.Get(_pendingDeleteLine)?.Name)」的全部编排：工站顺序、点位选择、报警规则。</p>
                 <p class="setting-hint">设备与变量本身不受影响，它们属于「设备管理」和「变量配置」。此操作不可恢复。</p>
                 <div class="form-actions">
                     <button class="btn ghost" type="button" @onclick="() => _pendingDeleteLine = string.Empty">取消</button>
@@ -812,14 +812,8 @@
     /// 只排除<b>本线</b>已用的。一台设备理论上可以同时出现在两条线的编排里
     /// （例如公用的上下料机械手），拦掉反而挡了真实场景。
     /// </remarks>
-    private List<WebDeviceRecord> Available(WebLine line)
-    {
-        HashSet<string> used = new(
-            line.Stations.Select(s => s.RouteId).Concat(line.Solo.Select(s => s.RouteId)),
-            StringComparer.OrdinalIgnoreCase);
-
-        return Devices.GetAll().Where(d => !used.Contains(d.RouteId)).ToList();
-    }
+    private List<WebDeviceRecord> Available(WebLine line) =>
+        Devices.GetAll().Where(d => !line.UsesDevice(d.RouteId)).ToList();
 
     // ========================================================================
     // 编辑动作
@@ -830,9 +824,8 @@
     /// </summary>
     /// <param name="apply">实际的修改动作。</param>
     /// <remarks>
-    /// 所有编辑都走这里，就不会出现「改了某个字段但忘了标脏、保存时漏掉」。
-    /// 改动直接落在 <see cref="WebLineStore"/> 的内存对象上——
-    /// 存储刻意返回对象本身而非拷贝，正是为了这个。
+    /// 改动落在编辑会话的草稿上，点「保存」才提交。MES 监控与下发读的是存储里
+    /// 已保存的那份，改到一半的点位不会被按「启动」时拿去用。
     /// </remarks>
     private void Set(Action apply)
     {
@@ -852,27 +845,11 @@
     /// <summary>报警级别下拉的取值：1 为严重，其余为预警。</summary>
     private static bool IsCritical(object? value) => value?.ToString() == "1";
 
-    /// <summary>
-    /// 换一条报警规则判断的变量。
-    /// </summary>
-    /// <param name="r">被改的规则。</param>
-    /// <param name="variableId">新选中的变量 Id。</param>
-    /// <remarks>
-    /// 换完要检查比较方式还适不适用：原来判的是一个报警字（「第 3 位 = 1」），
-    /// 改成一个线圈之后那个条件就无从谈起了。不纠正的话，下拉里会显示一个
-    /// 不在选项中的值——浏览器会把它显示成第一项，而存下去的仍是旧值，
-    /// 界面和配置从此对不上。
-    /// </remarks>
+    /// <summary>换一条报警规则判断的变量；比较方式随之纠正（规则见 <see cref="WebAlarmRule.UseVariable"/>）。</summary>
     private void SetRuleVariable(WebAlarmRule r, string? variableId)
     {
-        r.VariableId = variableId ?? string.Empty;
-
-        string type = VarById(r.VariableId)?.DataType ?? string.Empty;
-        if (AlarmOpInfo.Applies(r.Op, type)) return;
-
-        // 落到该类型的第一个可用方式：线圈是「接通 ON」，整数是「第 N 位 = 1」，
-        // 都是各自最常用的那一个
-        r.Op = AlarmOpInfo.For(type)[0];
+        string id = variableId ?? string.Empty;
+        r.UseVariable(id, VarById(id)?.DataType ?? string.Empty);
     }
 
     /// <summary>比较方式下拉的取值。</summary>
@@ -906,7 +883,7 @@
     /// <summary>新建产线。</summary>
     private void AddLine()
     {
-        WebLine l = Lines.Add(string.Empty);
+        WebLine l = _edit.AddLine(string.Empty);
         Select(l.Id);
         _msg = "已新建产线，接着从「添加工站」把设备加进工艺流";
         _msgClass = "status-ok";
@@ -915,7 +892,7 @@
     /// <summary>复制当前产线。</summary>
     private void Duplicate(WebLine line)
     {
-        WebLine? copy = Lines.Duplicate(line.Id);
+        WebLine? copy = _edit.DuplicateLine(line.Id);
         if (copy is null) return;
 
         Select(copy.Id);
@@ -927,33 +904,9 @@
     private void Rename(WebLine line, string? name) =>
         Set(() => line.Name = (name ?? string.Empty).Trim());
 
-    /// <summary>
-    /// 换整线控制器。
-    /// </summary>
-    /// <remarks>
-    /// 换设备时把四个点位一起清空。不清的话它们仍指向<b>旧设备</b>的变量 Id，
-    /// 界面上看还是「已选择」，实际却读不到——而这种错要等到现场按下启动才发现。
-    /// </remarks>
-    private void SetController(WebLine line, string? routeId) => Set(() =>
-    {
-        string id = routeId ?? string.Empty;
-
-        // 与设备库同样按不区分大小写比。用 Ordinal 的话，大小写不同的同一个
-        // RouteId 会被当成「换了设备」，把下面那些绑定连同报警规则一起清掉——
-        // 而操作员什么都没改
-        if (string.Equals(id, line.ControllerRouteId, StringComparison.OrdinalIgnoreCase)) return;
-
-        line.ControllerRouteId = id;
-        line.State = new WebPointRef();
-        line.Alarms.Clear();
-
-        // 只清<b>指向旧设备变量</b>的那部分。单位和常量与是哪台 PLC 无关——
-        // 连着一起重置的话，换一次控制器，操作员填的目标产量就被悄悄改回 1500
-        line.Output.VariableId = string.Empty;
-        line.Target.VariableId = string.Empty;
-        line.Yield.VariableId = string.Empty;
-        line.Cycle.VariableId = string.Empty;
-    });
+    /// <summary>换整线控制器；指向旧设备变量的选择一并清掉（规则见 <see cref="WebLine.ChangeController"/>）。</summary>
+    private void SetController(WebLine line, string? routeId) =>
+        Set(() => line.ChangeController(routeId ?? string.Empty));
 
     /// <summary>把拖动中的工站放到目标位置。</summary>
     /// <remarks>
@@ -962,17 +915,12 @@
     /// </remarks>
     private void Drop(WebLine line, int to)
     {
-        if (_dragFrom < 0 || _dragFrom >= line.Stations.Count || _dragFrom == to) return;
-
-        Set(() =>
-        {
-            WebStation moving = line.Stations[_dragFrom];
-            line.Stations.RemoveAt(_dragFrom);
-            line.Stations.Insert(to, moving);
-        });
-
-        if (_stationIndex == _dragFrom) _stationIndex = to;
+        int from = _dragFrom;
         _dragFrom = -1;
+
+        bool moved = false;
+        Set(() => moved = line.MoveStation(from, to));
+        if (moved && _stationIndex == from) _stationIndex = to;
     }
 
     /// <summary>把设备加入工艺流。</summary>
@@ -980,20 +928,19 @@
     {
         if (_addRouteId.Length == 0) return;
 
-        WebStation st = new() { RouteId = _addRouteId };
-
         int at = _addAt switch
         {
             "before" when _stationIndex >= 0 => _stationIndex,
             "after" when _stationIndex >= 0 => _stationIndex + 1,
             _ => line.Stations.Count,
         };
-        at = Math.Clamp(at, 0, line.Stations.Count);
 
-        Set(() => line.Stations.Insert(at, st));
+        string routeId = _addRouteId;
+        int placed = at;
+        Set(() => placed = line.InsertStation(routeId, at));
 
         _addRouteId = string.Empty;
-        SelectStation(at);
+        SelectStation(placed);
     }
 
     /// <summary>把工站移出产线。</summary>
@@ -1024,22 +971,8 @@
     /// <summary>给这条线加一个可下发参数。</summary>
     private void AddParam(WebLine line) => Set(() => line.Params.Add(new WebParam()));
 
-    /// <summary>
-    /// 删掉一个可下发参数，连同各工站对它的绑定。
-    /// </summary>
-    /// <remarks>
-    /// 绑定必须一起删。只删参数定义的话，各工站的 Params 里会留下一堆
-    /// 指向不存在参数的条目——界面上看不见，却会跟着配置一路存下去，
-    /// 而下一个同名参数拿到的是新 Id，永远对不上它们。
-    /// </remarks>
-    private void RemoveParam(WebLine line, WebParam p) =>
-        Set(() =>
-        {
-            line.Params.Remove(p);
-
-            foreach (WebStation st in line.Stations)
-                st.BindParam(p.Id, string.Empty);
-        });
+    /// <summary>删掉一个可下发参数，连同各工站对它的绑定（规则见 <see cref="WebLine.RemoveParam"/>）。</summary>
+    private void RemoveParam(WebLine line, WebParam p) => Set(() => line.RemoveParam(p.Id));
 
     /// <summary>把一条变量加进「关联实时数据」。</summary>
     private void AddRelated(WebStation st, string? variableId)
@@ -1053,23 +986,44 @@
         });
     }
 
-    /// <summary>保存全部改动。</summary>
+    /// <summary>保存改过的产线。</summary>
+    /// <remarks>
+    /// 编辑期间被别处保存过的那几条<b>不覆盖</b>：静默覆盖的话，另一处刚保存的改动
+    /// 就这么没了。如实说出是哪几条，让人重新载入后再改。
+    /// </remarks>
     private void SaveAll()
     {
-        Lines.Save();
-        _msg = "已保存到 " + WebPaths.Short(WebLineStore.FilePath);
-        _msgClass = "status-ok";
-        Log.Info("Lines", "保存产线配置");
+        LineCommitResult r = _edit.Save();
+
+        if (!r.HasProblems)
+        {
+            _msg = r.Saved.Count == 0 ? "没有需要保存的改动" : "已保存到 " + WebPaths.Short(WebLineStore.FilePath);
+            _msgClass = "status-ok";
+            if (r.Saved.Count > 0) Log.Info("Lines", "保存产线配置：" + NamesOf(r.Saved));
+            return;
+        }
+
+        string msg = r.Saved.Count > 0 ? "已保存 " + NamesOf(r.Saved) + "。" : string.Empty;
+        if (r.Conflicted.Count > 0)
+            msg += "「" + NamesOf(r.Conflicted) + "」在你编辑期间被别处保存过（另一个浏览器，或 MES 页改了离散设备），"
+                 + "为免覆盖对方的修改没有保存——点「还原」取回最新版本后再改。";
+        if (r.Gone.Count > 0)
+            msg += "「" + NamesOf(r.Gone) + "」已被别处删除，没有保存。";
+
+        _msg = msg;
+        _msgClass = "status-warn";
+        if (r.Saved.Count > 0) Log.Info("Lines", "保存产线配置：" + NamesOf(r.Saved));
     }
 
-    /// <summary>丢弃未保存的改动，从磁盘重新读一遍。</summary>
-    /// <remarks>
-    /// 编辑直接改的是内存对象，因此「还原」必须真的重读文件，
-    /// 光把界面刷新一遍是没用的——内存里已经是改过的样子了。
-    /// </remarks>
+    /// <summary>把一组产线 Id 换成名字，顿号分隔。</summary>
+    private string NamesOf(IEnumerable<string> ids) =>
+        string.Join("、", ids.Select(id => _edit.Get(id)?.Name is { Length: > 0 } n ? n : id));
+
+    /// <summary>丢弃未保存的改动：存储从磁盘重读，再开一个新的编辑会话。</summary>
     private void Reload()
     {
         bool ok = Lines.Reload();
+        _edit = Lines.BeginEdit();
         _stationIndex = -1;
         _panel = Panel.Line;
 
@@ -1084,7 +1038,7 @@
     /// <summary>确认删除产线。</summary>
     private void ConfirmDeleteLine()
     {
-        Lines.Remove(_pendingDeleteLine);
+        _edit.DeleteLine(_pendingDeleteLine);
         _pendingDeleteLine = string.Empty;
         _lineId = string.Empty;
         _panel = Panel.Line;
@@ -1097,11 +1051,34 @@
     // 生命周期
     // ========================================================================
 
-    /// <summary>订阅存储变更，用于别处（例如另一个浏览器会话）改动时刷新。</summary>
-    protected override void OnInitialized() => Lines.Changed += OnChanged;
+    /// <summary>
+    /// 本页的编辑会话：全部产线的草稿。
+    /// </summary>
+    /// <remarks>
+    /// 页面上看到、改到的都是它，不是存储里已保存的那份。
+    /// </remarks>
+    private WebLineEditSession _edit = null!;
 
-    /// <summary>存储变化时重绘；事件可能来自别的电路，必须经 InvokeAsync 切回。</summary>
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    /// <summary>开编辑会话，订阅存储变更。</summary>
+    protected override void OnInitialized()
+    {
+        _edit = Lines.BeginEdit();
+        Lines.Changed += OnChanged;
+    }
+
+    /// <summary>
+    /// 存储变了（另一个浏览器保存了、MES 页改了离散设备、本页新建或删除了一条）。
+    /// </summary>
+    /// <remarks>
+    /// 手上没有未保存的改动时换一份新的草稿，别处的改动就显示出来；
+    /// 有的话留着手上的——保存时若撞上别处的改动，会如实报冲突，不会静默覆盖。
+    /// 事件可能来自别的电路的线程，必须经 InvokeAsync 切回本电路。
+    /// </remarks>
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        if (!_edit.IsDirty) _edit = Lines.BeginEdit();
+        StateHasChanged();
+    });
 
     /// <summary>退订；WebLineStore 是单例，漏退会泄漏本组件。</summary>
     public void Dispose() => Lines.Changed -= OnChanged;

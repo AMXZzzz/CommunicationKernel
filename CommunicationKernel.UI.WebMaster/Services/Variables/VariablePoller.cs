@@ -156,16 +156,10 @@ public sealed class VariablePoller : IHostedService {
                 continue;
             _nextDue[v.Id] = now.AddMilliseconds(rate);
 
-            // 经服务读取：解码时会带上该设备配置的字节序。
+            // 经服务读取并回填，与页面手动读同一步：解码时带上该设备配置的字节序与小数位。
             // 此处曾直接调 ValueCodec.Decode 且漏传字节序，导致轮询列与页面手动读
             // 对同一个 CDAB 设备显示不同的值，两边还都报成功。
-            VariableReadOutcome result = await _variables.ReadAsync(v, ct).ConfigureAwait(false);
-
-            // 失败时填错误码而非描述：表格那一格很窄，完整描述会被截断成看不懂的半句
-            if (result.Success)
-                _store.ApplyRead(v.Id, result.DisplayValue, error: false);
-            else
-                _store.ApplyRead(v.Id, result.ErrorCode, error: true);
+            await _variables.RefreshAsync(v, ct).ConfigureAwait(false);
         }
     }
 }

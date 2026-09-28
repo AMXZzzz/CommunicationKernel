@@ -21,12 +21,21 @@ public sealed class WebSettingsStore
     /// <summary>web-listen.json 完整路径，供设置页展示。</summary>
     public string ListenFilePath => WebPaths.ListenFile;
 
-    /// <summary>本进程 gRPC（Hosting.App）占用的端口，Web 禁止绑在上面。</summary>
-    public const int HostPort = 5000;
+    /// <summary>本进程 gRPC（Hosting.App）的默认端口，Web 禁止绑在上面。</summary>
+    /// <remarks>引用组合根的常量而不是再写一个 5000：两处各写一份，改了一处另一处不会报错。</remarks>
+    public const int HostPort = CommunicationKernel.Hosting.App.HostingComposition.DefaultGrpcPort;
 
-    /// <summary>允许的 Web 端口：1024–65535，且不能是宿主的 5000。</summary>
-    public static bool IsAllowedPort(int port) =>
-        port is >= 1024 and <= 65535 && port != HostPort;
+    /// <summary>
+    /// 这个端口为什么不能给 Web 用；能用时为空串。
+    /// </summary>
+    /// <remarks>设置页与保存共用这一条，页面不再自己写一套、说法也不会两样。</remarks>
+    public static string CheckListenPort(int port) =>
+        port == HostPort ? HostPort + " 是本进程 gRPC（Hosting.App）的端口，Web 不能占用"
+        : port is < 1024 or > 65535 ? "端口必须在 1024–65535"
+        : string.Empty;
+
+    /// <summary>允许的 Web 端口：1024–65535，且不能是本进程 gRPC 的端口。</summary>
+    public static bool IsAllowedPort(int port) => CheckListenPort(port).Length == 0;
 
     /// <summary>
     /// 解析本次启动应监听的端口。
@@ -76,9 +85,9 @@ public sealed class WebSettingsStore
     /// <summary>保存 Web 监听端口。下次启动才生效——Kestrel 不能在进程内换端口。</summary>
     public void SaveListenPort(int port)
     {
-        if (!IsAllowedPort(port))
-            throw new ArgumentOutOfRangeException(nameof(port),
-                "端口必须在 1024–65535，且不能使用 5000（那是本进程 gRPC 的）。");
+        string problem = CheckListenPort(port);
+        if (problem.Length > 0)
+            throw new ArgumentOutOfRangeException(nameof(port), problem);
 
         lock (_lock)
         {

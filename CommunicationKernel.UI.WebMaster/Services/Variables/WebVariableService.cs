@@ -14,6 +14,9 @@
 //
 // 职责边界:
 //   本服务返回已解码的显示值与结构化的失败信息，不产出横幅文案或 CSS 类。
+//   读写方向（只读 / 只写）在这里的入口各挡一次：界面上禁用按钮只是护栏，
+//   一个在方向被改之前就打开着的页面，它的按钮仍然可点。
+//   写入成功记审计日志——那是会改变现场设备状态的操作，由哪个页面发起都得留痕。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -52,14 +55,37 @@ public interface IWebVariableService
     /// <summary>
     /// 读取一个变量并按其所属设备的字节序解码。
     /// </summary>
+    /// <remarks>只写点位不发 I/O，直接返回 <c>WRITE_ONLY</c>：它回读恒为 0，显示出来会被当成「设备停着」。</remarks>
     Task<VariableReadOutcome> ReadAsync(WebVariable row, CancellationToken ct = default);
+
+    /// <summary>
+    /// 读取一个变量，并把结果回填到变量表（当前值、是否出错、读取时刻）。
+    /// </summary>
+    /// <remarks>
+    /// 页面手动读与后台轮询共用这一步。回填失败时填的是<b>错误码</b>而非描述：
+    /// 表格那一格很窄，完整描述会被截断成看不懂的半句；描述在通讯日志里。
+    /// 只写点位不回填——把 <c>WRITE_ONLY</c> 标红填进那一格，会让人以为它坏了。
+    /// </remarks>
+    Task<VariableReadOutcome> RefreshAsync(WebVariable row, CancellationToken ct = default);
+
+    /// <summary>
+    /// 逐条读取并回填一批变量，跳过只写点位。
+    /// </summary>
+    /// <returns>(读成功的条数, 实际去读的条数)。</returns>
+    /// <remarks>
+    /// 刻意<b>串行</b>：同一路由的并发读会被 Router 合并或排队，并发发起没有收益；
+    /// 而串口设备还有帧间静默要求，并发只会制造超时。
+    /// 单条失败不中断整批——现场常有个别地址配错，不该因此读不到其余变量。
+    /// </remarks>
+    Task<(int Ok, int Total)> RefreshManyAsync(IReadOnlyList<WebVariable> rows, CancellationToken ct = default);
 
     /// <summary>
     /// 把 <see cref="WebVariable.WriteText"/> 按设备字节序编码后写入。
     /// </summary>
     /// <remarks>
-    /// 编码失败（例如把 "abc" 当 Int16）不会发起任何 I/O，
-    /// 直接返回 <c>PARSE_ERROR</c>。
+    /// 只读变量不发 I/O，直接返回 <c>READ_ONLY</c>；
+    /// 编码失败（例如把 "abc" 当 Int16）同样不发 I/O，返回 <c>PARSE_ERROR</c>。
+    /// 写成功记一条审计日志。
     /// </remarks>
     Task<HostingOperationResult> WriteAsync(WebVariable row, CancellationToken ct = default);
 
@@ -88,12 +114,22 @@ public sealed class WebVariableService : IWebVariableService
     /// <summary>设备配置库，字节序的来源。</summary>
     private readonly WebDeviceStore _devices;
 
+    /// <summary>变量表：读完回填当前值。</summary>
+    private readonly WebVariableStore _store;
+
+    /// <summary>应用日志：写入的审计记录。</summary>
+    private readonly AppLogStore _log;
+
     /// <param name="session">会话服务，必填。</param>
     /// <param name="devices">设备配置库，必填。</param>
-    public WebVariableService(EngineSession session, WebDeviceStore devices)
+    /// <param name="store">变量表，必填。</param>
+    /// <param name="log">应用日志，必填。</param>
+    public WebVariableService(EngineSession session, WebDeviceStore devices, WebVariableStore store, AppLogStore log)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _devices = devices ?? throw new ArgumentNullException(nameof(devices));
+        _store   = store   ?? throw new ArgumentNullException(nameof(store));
+        _log     = log     ?? throw new ArgumentNullException(nameof(log));
     }
 
     /// <inheritdoc />
@@ -101,10 +137,43 @@ public sealed class WebVariableService : IWebVariableService
         ValueCodec.ParseOrder(_devices.Get(routeId)?.ByteOrder);
 
     /// <inheritdoc />
+    public async Task<VariableReadOutcome> RefreshAsync(WebVariable row, CancellationToken ct = default)
+    {
+        VariableReadOutcome r = await ReadAsync(row, ct).ConfigureAwait(false);
+        if (!row.CanRead) return r;
+
+        if (r.Success)
+            _store.ApplyRead(row.Id, r.DisplayValue, error: false);
+        else
+            _store.ApplyRead(row.Id, r.ErrorCode, error: true);
+        return r;
+    }
+
+    /// <inheritdoc />
+    public async Task<(int Ok, int Total)> RefreshManyAsync(
+        IReadOnlyList<WebVariable> rows, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+
+        int ok = 0, total = 0;
+        foreach (WebVariable row in rows)
+        {
+            if (!row.CanRead) continue;
+
+            total++;
+            if ((await RefreshAsync(row, ct).ConfigureAwait(false)).Success) ok++;
+        }
+        return (ok, total);
+    }
+
+    /// <inheritdoc />
     public async Task<VariableReadOutcome> ReadAsync(
         WebVariable row, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(row);
+
+        if (!row.CanRead)
+            return new VariableReadOutcome(false, "WRITE_ONLY", row.Name + " 是只写点位，读不出有效值", string.Empty);
 
         // 长度至少 1：0 会被部分协议判为非法请求而不是"读 0 个字节"
         ReadResultDto result = await _session.Client
@@ -134,6 +203,9 @@ public sealed class WebVariableService : IWebVariableService
     {
         ArgumentNullException.ThrowIfNull(row);
 
+        if (!row.CanWrite)
+            return HostingOperationResult.Fail("READ_ONLY", row.Name + " 是只读变量，不能写入");
+
         // 先把工程量换算回设备里的整数：填 50.4、配了 1 位小数，写下去的是 504
         if (!VariableScale.TryToRaw(
                 row.WriteText, row.DataType, row.Decimals, out string raw, out string scaleErr))
@@ -155,8 +227,15 @@ public sealed class WebVariableService : IWebVariableService
             return HostingOperationResult.Fail("PARSE_ERROR", hint);
         }
 
-        return await _session.Client
+        WriteResultDto result = await _session.Client
             .WriteAsync(row.RouteId, row.Address, data, ct)
             .ConfigureAwait(false);
+
+        // 审计：谁在什么时候把哪个点位改成了什么，事后追查全靠这条。
+        // 读取不记，否则日志会被轮询淹没
+        if (result.Success)
+            _log.Info("Variables", "写入 " + row.Name + "（" + row.RouteId + " " + row.Address + "）= " + row.WriteText.Trim());
+
+        return result;
     }
 }

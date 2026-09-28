@@ -70,6 +70,12 @@ public sealed class WebAuthStore
     /// </remarks>
     public const int MinPasswordLength = 4;
 
+    /// <summary>这个口令为什么不能用；能用时为空串。设置页与 <see cref="SetPassword"/> 共用。</summary>
+    public static string CheckPassword(string? password) =>
+        password is null || password.Length < MinPasswordLength
+            ? $"口令至少 {MinPasswordLength} 位"
+            : string.Empty;
+
     /// <summary>保护写入的互斥锁。</summary>
     private readonly object _lock = new();
 
@@ -200,8 +206,9 @@ public sealed class WebAuthStore
     /// <exception cref="InvalidOperationException">落盘失败。</exception>
     public void SetPassword(string password)
     {
-        if (password is null || password.Length < MinPasswordLength)
-            throw new ArgumentException($"口令至少 {MinPasswordLength} 位。", nameof(password));
+        string problem = CheckPassword(password);
+        if (problem.Length > 0)
+            throw new ArgumentException(problem, nameof(password));
 
         byte[] salt = RandomNumberGenerator.GetBytes(SaltBytes);
         byte[] hash = Rfc2898DeriveBytes.Pbkdf2(

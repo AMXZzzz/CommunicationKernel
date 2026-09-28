@@ -916,20 +916,15 @@
     }
 
     /// <summary>保存并落盘。</summary>
+    /// <remarks>
+    /// 经存储原子地改：拷一份、改拷贝、换上去。不能直接改 <c>Lines.Get</c> 拿到的对象——
+    /// 那是 MES 监控正在读的已发布配置，也可能正被另一个线程遍历。
+    /// </remarks>
     private void SaveSolo()
     {
-        WebLine? line = Lines.Get(_soloLineId);
-        if (line is null || _soloRouteId.Length == 0) return;
+        if (_soloRouteId.Length == 0) return;
 
-        List<string> fields = _soloFields.Where(x => x.Length > 0).ToList();
-        WebSoloDevice? existing = SoloOf(_soloEditing);
-
-        if (existing is not null)
-            existing.FieldVariableIds = fields;
-        else
-            line.Solo.Add(new WebSoloDevice { RouteId = _soloRouteId, FieldVariableIds = fields });
-
-        Lines.Save();
+        Lines.UpsertSolo(_soloLineId, _soloRouteId, _soloFields);
         CloseSolo();
     }
 
@@ -940,12 +935,9 @@
     /// </remarks>
     private void RemoveSolo()
     {
-        WebLine? line = Lines.Get(_soloLineId);
-        WebSoloDevice? d = SoloOf(_soloEditing);
-        if (line is null || d is null) return;
+        if (_soloEditing.Length == 0) return;
 
-        line.Solo.Remove(d);
-        Lines.Save();
+        Lines.RemoveSolo(_soloLineId, _soloEditing);
         CloseSolo();
     }
 
@@ -980,12 +972,8 @@
         WebLine? line = Lines.Get(_soloLineId);
         if (line is null) return new List<WebDeviceRecord>();
 
-        HashSet<string> used = new(
-            line.Stations.Select(s => s.RouteId).Concat(line.Solo.Select(s => s.RouteId)),
-            StringComparer.OrdinalIgnoreCase);
-
         List<WebDeviceRecord> list = Devices.GetAll()
-            .Where(d => !used.Contains(d.RouteId))
+            .Where(d => !line.UsesDevice(d.RouteId))
             .ToList();
 
         if (_soloEditing.Length > 0)

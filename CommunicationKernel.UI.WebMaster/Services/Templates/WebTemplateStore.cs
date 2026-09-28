@@ -50,6 +50,36 @@ public sealed class WebDeviceTemplateSlot
     {
         set { if (value) Access = VariableAccess.ReadOnly; }
     }
+
+    /// <summary>换数据类型；换到不支持小数位的类型时把小数位清掉。</summary>
+    /// <remarks>
+    /// 不清的话那一格会从表上消失，值却还留着，于是变成一个看不见但仍在生效的换算——
+    /// 与变量表保存时同一条规则。
+    /// </remarks>
+    public void ChangeType(string dataType)
+    {
+        DataType = dataType;
+        if (!VariableScale.Supports(dataType)) Decimals = 0;
+    }
+
+    /// <summary>设小数位，钳到 0 – <see cref="VariableScale.MaxDecimals"/>。</summary>
+    public void SetDecimals(int decimals) => Decimals = Math.Clamp(decimals, 0, VariableScale.MaxDecimals);
+}
+
+/// <summary>引用另一个模板的结果。</summary>
+public enum TemplateIncludeOutcome
+{
+    /// <summary>加上了。</summary>
+    Added,
+
+    /// <summary>本来就引用着。</summary>
+    AlreadyIncluded,
+
+    /// <summary>会形成循环，拒绝。</summary>
+    WouldCycle,
+
+    /// <summary>模板不存在。</summary>
+    NotFound,
 }
 
 /// <summary>一类设备的功能模板。</summary>
@@ -131,12 +161,18 @@ public sealed class WebTemplateStore
         Load();
     }
 
+    /// <summary>全部模板的<b>拷贝</b>。</summary>
+    /// <remarks>
+    /// 给拷贝：页面拿去随便改，改完经 <see cref="Update"/> 整条存回来；
+    /// 库里那份只在锁里改，不会有人拿着它的引用在别的线程上遍历。
+    /// </remarks>
     public IReadOnlyList<WebDeviceTemplate> GetAll()
     {
         lock (_lock)
             return _items.Select(Clone).ToList();
     }
 
+    /// <summary>按 Id 取一个模板的拷贝；不存在返回 null。</summary>
     public WebDeviceTemplate? Get(string id)
     {
         lock (_lock)
@@ -146,6 +182,7 @@ public sealed class WebTemplateStore
         }
     }
 
+    /// <summary>加一个模板并保存（存的是拷贝，调用方手里那份与库无关）。Id 为空时自动生成。</summary>
     public void Add(WebDeviceTemplate item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -159,6 +196,7 @@ public sealed class WebTemplateStore
         Changed?.Invoke();
     }
 
+    /// <summary>按 Id 整条替换一个模板并保存；Id 不存在时静默返回（多半是编辑期间被别处删了）。</summary>
     public void Update(WebDeviceTemplate item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -172,6 +210,7 @@ public sealed class WebTemplateStore
         Changed?.Invoke();
     }
 
+    /// <summary>删除一个模板并保存，同时摘掉别的模板对它的引用。</summary>
     public void Remove(string id)
     {
         lock (_lock)
@@ -314,6 +353,58 @@ public sealed class WebTemplateStore
             // 候选者（或它引用的任何一层）已经引用了本模板 → 加进来就成环
             return Reaches_NoLock(candidateInclude, templateId, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
+    }
+
+    /// <summary>
+    /// 让 <paramref name="templateId"/> 引用 <paramref name="includeId"/> 并保存；会成环则拒绝。
+    /// </summary>
+    /// <remarks>
+    /// 检查与添加在<b>同一把锁</b>里：页面先问「会不会成环」、再自己加的话，
+    /// 两步之间别的浏览器可能刚加了反方向的引用，两边各自检查都通过，合起来就是一个环。
+    /// </remarks>
+    public TemplateIncludeOutcome AddInclude(string templateId, string includeId)
+    {
+        if (string.IsNullOrWhiteSpace(templateId) || string.IsNullOrWhiteSpace(includeId))
+            return TemplateIncludeOutcome.NotFound;
+
+        lock (_lock)
+        {
+            WebDeviceTemplate? t = _items.FirstOrDefault(x => x.Id == templateId);
+            if (t is null || !_items.Any(x => string.Equals(x.Id, includeId, StringComparison.OrdinalIgnoreCase)))
+                return TemplateIncludeOutcome.NotFound;
+
+            if (t.Includes.Contains(includeId, StringComparer.OrdinalIgnoreCase))
+                return TemplateIncludeOutcome.AlreadyIncluded;
+
+            if (string.Equals(templateId, includeId, StringComparison.OrdinalIgnoreCase)
+                || Reaches_NoLock(includeId, templateId, new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
+            {
+                _log.Warn("Templates", "拒绝会成环的模板引用：" + t.Name + " → " + includeId);
+                return TemplateIncludeOutcome.WouldCycle;
+            }
+
+            // 库内对象可以在锁里就地改：对外一律给拷贝（见 Get / GetAll），没有人拿着它们
+            t.Includes.Add(includeId);
+            Persist_NoLock();
+        }
+
+        Changed?.Invoke();
+        return TemplateIncludeOutcome.Added;
+    }
+
+    /// <summary>取消 <paramref name="templateId"/> 对 <paramref name="includeId"/> 的引用并保存。</summary>
+    public void RemoveInclude(string templateId, string includeId)
+    {
+        lock (_lock)
+        {
+            WebDeviceTemplate? t = _items.FirstOrDefault(x => x.Id == templateId);
+            if (t is null) return;
+
+            if (t.Includes.RemoveAll(x => string.Equals(x, includeId, StringComparison.OrdinalIgnoreCase)) == 0) return;
+            Persist_NoLock();
+        }
+
+        Changed?.Invoke();
     }
 
     /// <summary>from 沿引用链能否到达 target。调用方须持有 <see cref="_lock"/>。</summary>

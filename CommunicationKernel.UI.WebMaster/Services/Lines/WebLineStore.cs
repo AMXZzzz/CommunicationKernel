@@ -164,9 +164,26 @@ public sealed class WebAlarmRule
 
     /// <summary>处理建议，出现在报警详情弹窗里。</summary>
     public string Advice { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 换一条被判断的变量，并让比较方式与它的数据类型相符。
+    /// </summary>
+    /// <param name="variableId">新变量 Id。</param>
+    /// <param name="dataType">新变量的数据类型；变量不存在时传空串。</param>
+    /// <remarks>
+    /// 原来判的是一个报警字（「第 3 位 = 1」），改成一个线圈之后那个条件就无从谈起了。
+    /// 不纠正的话，下拉里显示一个不在选项中的值——浏览器会把它显示成第一项，
+    /// 而存下去的仍是旧值，界面和配置从此对不上。
+    /// 纠正时落到该类型最常用的那一个：线圈是「接通 ON」，整数是「第 N 位 = 1」。
+    /// </remarks>
+    public void UseVariable(string variableId, string dataType)
+    {
+        VariableId = variableId ?? string.Empty;
+        if (!AlarmOpInfo.Applies(Op, dataType ?? string.Empty))
+            Op = AlarmOpInfo.For(dataType ?? string.Empty)[0];
+    }
 }
 
-/// <summary>工艺流上的一个工站。</summary>
 /// <summary>
 /// 一条产线上可以下发的一个参数。
 /// </summary>
@@ -224,6 +241,7 @@ public sealed class WebParamBind
     public string VariableId { get; set; } = string.Empty;
 }
 
+/// <summary>工艺流上的一个工站。</summary>
 public sealed class WebStation
 {
     /// <summary>
@@ -420,29 +438,241 @@ public sealed class WebLine
     [JsonIgnore]
     public int UnboundCount => Stations.Sum(s => 4 - s.BoundCount);
 
+    /// <summary>这台设备是否已在本线（工站或离散设备）。</summary>
+    /// <param name="routeId">设备路由 Id，不分大小写。</param>
+    /// <remarks>
+    /// 加工站与加离散设备的候选都要排除它：同一台设备既是工站又是离散设备的话，
+    /// 一屏上会出现两张卡画着同一个值，而其中一张不参与报警与控制。
+    /// 只看<b>本线</b>——一台设备可以同时出现在两条线上（例如公用的上下料机械手）。
+    /// </remarks>
+    public bool UsesDevice(string routeId) =>
+        Stations.Any(s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase))
+        || Solo.Any(s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// 换整线控制器。换了就清掉所有指向旧设备变量的选择。
+    /// </summary>
+    /// <param name="routeId">新线主控的路由 Id；空串表示不用线主控。</param>
+    /// <returns>真的换了为 true；同一台设备（大小写不同也算）为 false，什么都不动。</returns>
+    /// <remarks>
+    /// 不清的话它们仍指向<b>旧设备</b>的变量 Id，界面上看还是「已选择」，实际却读不到——
+    /// 而这种错要等到现场按下启动才发现。
+    /// <para>
+    /// 只清变量引用。KPI 的单位和常量与是哪台 PLC 无关——连着一起重置的话，
+    /// 换一次控制器，操作员填的目标产量就被悄悄改回 1500。
+    /// 按不区分大小写比：用 Ordinal 的话，大小写不同的同一个 RouteId 会被当成
+    /// 「换了设备」，把绑定连同报警规则一起清掉，而操作员什么都没改。
+    /// </para>
+    /// </remarks>
+    public bool ChangeController(string routeId)
+    {
+        string id = routeId ?? string.Empty;
+        if (string.Equals(id, ControllerRouteId, StringComparison.OrdinalIgnoreCase)) return false;
+
+        ControllerRouteId = id;
+        State = new WebPointRef();
+        Alarms.Clear();
+
+        Output.VariableId = string.Empty;
+        Target.VariableId = string.Empty;
+        Yield.VariableId = string.Empty;
+        Cycle.VariableId = string.Empty;
+        return true;
+    }
+
+    /// <summary>把一台设备作为工站插进工艺流。</summary>
+    /// <param name="routeId">设备路由 Id。</param>
+    /// <param name="at">插入位置；越界时钳到两端。</param>
+    /// <returns>实际插入的位置。</returns>
+    public int InsertStation(string routeId, int at)
+    {
+        int i = Math.Clamp(at, 0, Stations.Count);
+        Stations.Insert(i, new WebStation { RouteId = routeId });
+        return i;
+    }
+
+    /// <summary>
+    /// 移动一个工站。列表顺序就是工艺顺序，这是真配置，不只是界面。
+    /// </summary>
+    /// <returns>真的动了为 true；下标越界或原地不动为 false。</returns>
+    public bool MoveStation(int from, int to)
+    {
+        if (from < 0 || from >= Stations.Count || from == to) return false;
+
+        WebStation moving = Stations[from];
+        Stations.RemoveAt(from);
+        Stations.Insert(Math.Clamp(to, 0, Stations.Count), moving);
+        return true;
+    }
+
+    /// <summary>
+    /// 删掉一个可下发参数，连同各工站对它的绑定。
+    /// </summary>
+    /// <remarks>
+    /// 绑定必须一起删。只删参数定义的话，各工站的 Params 里会留下一堆
+    /// 指向不存在参数的条目——界面上看不见，却会跟着配置一路存下去，
+    /// 而下一个同名参数拿到的是新 Id，永远对不上它们。
+    /// </remarks>
+    public void RemoveParam(string paramId)
+    {
+        Params.RemoveAll(p => p.Id == paramId);
+        foreach (WebStation st in Stations)
+            st.BindParam(paramId, string.Empty);
+    }
+
     /// <summary>报警规则总数（产线级 + 各工站）。</summary>
     /// <remarks>派生量，不落盘。</remarks>
     [JsonIgnore]
     public int AlarmCount => Alarms.Count + Stations.Sum(s => s.Alarms.Count);
 }
 
+/// <summary>保存一次编辑会话的结果。三个清单里都是产线 Id。</summary>
+/// <param name="Saved">保存了的。</param>
+/// <param name="Conflicted">
+/// 在本次编辑期间被别处保存过、因此<b>没有</b>保存的。
+/// 别处可能是另一个浏览器，也可能是 MES 页改了线内离散设备。
+/// </param>
+/// <param name="Gone">在本次编辑期间被别处删掉、因此没有保存的。</param>
+public sealed record LineCommitResult(
+    IReadOnlyList<string> Saved, IReadOnlyList<string> Conflicted, IReadOnlyList<string> Gone)
+{
+    /// <summary>有没有没保存成的。</summary>
+    public bool HasProblems => Conflicted.Count > 0 || Gone.Count > 0;
+}
+
+/// <summary>
+/// 产线编辑会话：一份可以随便改的深拷贝，外加每条产线开始编辑时的原样。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 产线页改的是这份草稿，<b>不是</b>存储里那份。MES 监控与下发读的是存储里已保存的配置——
+/// 此前两边是同一批对象：改到一半、还没点保存的点位，MES 页按「启动」时就已经在用了；
+/// 产线页在界面线程上增删工站的同时，别的页面在另一个线程遍历同一个列表，会抛「集合已修改」。
+/// </para>
+/// <para>
+/// 「原样」用来回答两个问题：这条改没改（没改的保存时不提交，免得把别处刚保存的
+/// 改动用一份过期的副本盖掉）；存储里那份在我编辑期间有没有被别处保存过（有就不覆盖）。
+/// </para>
+/// </remarks>
+public sealed class WebLineEditSession
+{
+    /// <summary>所属存储。</summary>
+    private readonly WebLineStore _store;
+
+    /// <summary>草稿，顺序即左栏顺序。</summary>
+    private readonly List<WebLine> _drafts = new();
+
+    /// <summary>每条产线开始编辑时（或上次保存后）的原样，Key = 产线 Id。</summary>
+    private readonly Dictionary<string, string> _baseline = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <param name="store">所属存储。</param>
+    /// <param name="published">存储里当前已发布的产线。</param>
+    internal WebLineEditSession(WebLineStore store, IEnumerable<WebLine> published)
+    {
+        _store = store;
+        foreach (WebLine line in published) Adopt(line);
+    }
+
+    /// <summary>草稿。可以直接改，改完调 <see cref="Save"/>。</summary>
+    public IReadOnlyList<WebLine> Lines => _drafts;
+
+    /// <summary>按 Id 取草稿。</summary>
+    public WebLine? Get(string id) =>
+        _drafts.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>有没有还没保存的改动。</summary>
+    public bool IsDirty => _drafts.Any(IsChanged);
+
+    /// <summary>
+    /// 保存改过的那几条。
+    /// </summary>
+    /// <remarks>
+    /// 只提交改过的：没改的也提交的话，别人刚在另一个浏览器保存的那条会被
+    /// 我这份开页时的旧副本盖掉，而我根本没碰过它。
+    /// </remarks>
+    public LineCommitResult Save()
+    {
+        List<(WebLine Draft, string Baseline)> changed = _drafts
+            .Where(IsChanged)
+            .Select(d => (d, _baseline.TryGetValue(d.Id, out string? b) ? b : string.Empty))
+            .ToList();
+
+        LineCommitResult r = _store.Commit(changed);
+
+        // 存进去了的，原样随之更新：再点一次保存不会重复提交，也不会误报冲突
+        foreach ((WebLine draft, _) in changed)
+        {
+            if (r.Saved.Contains(draft.Id, StringComparer.OrdinalIgnoreCase))
+                _baseline[draft.Id] = WebLineStore.Json(draft);
+        }
+        return r;
+    }
+
+    /// <summary>新建一条产线（立即保存）并加入草稿。</summary>
+    /// <param name="name">产线名；留空时自动编号。</param>
+    /// <returns>新产线的草稿。</returns>
+    public WebLine AddLine(string name) => Adopt(_store.Add(name));
+
+    /// <summary>
+    /// 复制一条产线（立即保存）并加入草稿。复制的是<b>草稿</b>里眼前这个样子。
+    /// </summary>
+    /// <param name="id">被复制的产线 Id。</param>
+    /// <returns>副本的草稿；源不存在时为 null。</returns>
+    public WebLine? DuplicateLine(string id)
+    {
+        WebLine? src = Get(id);
+        return src is null ? null : Adopt(_store.AddCopyOf(src));
+    }
+
+    /// <summary>删除一条产线（立即保存），并从草稿里去掉。</summary>
+    public void DeleteLine(string id)
+    {
+        _store.Remove(id);
+        _drafts.RemoveAll(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
+        _baseline.Remove(id);
+    }
+
+    /// <summary>把一条已发布的产线收进草稿：深拷贝一份，记下原样。</summary>
+    private WebLine Adopt(WebLine published)
+    {
+        WebLine draft = WebLineStore.Clone(published);
+        _drafts.Add(draft);
+        _baseline[draft.Id] = WebLineStore.Json(published);
+        return draft;
+    }
+
+    /// <summary>这条草稿与开始编辑时比有没有变化。</summary>
+    private bool IsChanged(WebLine draft) =>
+        !_baseline.TryGetValue(draft.Id, out string? b) || b != WebLineStore.Json(draft);
+}
+
 /// <summary>产线编排的持久化存储。单例。</summary>
 /// <remarks>
-/// 与 <see cref="WebDeviceStore"/>、<see cref="WebVariableStore"/> 同一套写法：
-/// 内存态加锁，落盘走 <c>JsonFileStore</c> 的原子替换，变更后广播 <see cref="Changed"/>。
+/// <para>
+/// <b>写时复制。</b>存储里已发布的产线对象一经发布就不再修改：
+/// 要改，就换上一份新的（<see cref="Commit"/>、<see cref="UpdateLine"/> 等）。
+/// 于是 MES 监控与下发拿到的永远是一份完整、已保存的配置，
+/// 也不会和别的线程上的编辑撞在同一个列表上。
+/// </para>
+/// <para>
+/// 编辑页不直接改这里的对象，而是 <see cref="BeginEdit"/> 拿一份深拷贝去改。
+/// </para>
 /// </remarks>
 public sealed class WebLineStore
 {
+    /// <summary>序列化选项：比较与深拷贝共用，保证同一份内容得到同一段文本。</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions CopyOptions = new();
+
     /// <summary>保护 <see cref="_lines"/> 的锁。</summary>
     private readonly object _lock = new();
 
-    /// <summary>全部产线，顺序即左栏显示顺序。</summary>
+    /// <summary>已发布的全部产线，顺序即左栏显示顺序。列表可增删，里面的对象不改。</summary>
     private readonly List<WebLine> _lines = new();
 
     /// <summary>框架日志器，用于报落盘失败。</summary>
     private readonly ILogger<WebLineStore> _logger;
 
-    /// <summary>配置变化时触发，供页面重绘。</summary>
+    /// <summary>配置变化时触发，供页面重绘。可能来自别的电路的线程。</summary>
     public event Action? Changed;
 
     /// <param name="logger">框架日志器。</param>
@@ -455,11 +685,14 @@ public sealed class WebLineStore
     /// <summary>配置文件的完整路径，显示在界面上供排查。</summary>
     public static string FilePath => WebPaths.LinesFile;
 
-    /// <summary>取全部产线的快照。</summary>
+    // ========================================================================
+    // 读
+    // ========================================================================
+
+    /// <summary>取全部已保存的产线。</summary>
     /// <remarks>
-    /// 返回的是<b>内部对象本身</b>而非深拷贝：编辑页要直接改这些对象再调 <see cref="Save"/>，
-    /// 拷来拷去会让「改了但没生效」这种问题层出不穷。
-    /// 代价是调用方必须自觉——本存储只服务编辑页一个使用者。
+    /// 返回的是已发布的对象本身（不拷贝，MES 页每秒要取好几次）。
+    /// <b>只读</b>：要改请走 <see cref="BeginEdit"/> 或 <see cref="UpdateLine"/>。
     /// </remarks>
     public IReadOnlyList<WebLine> GetAll()
     {
@@ -467,7 +700,7 @@ public sealed class WebLineStore
             return _lines.ToList();
     }
 
-    /// <summary>按 Id 取一条产线，找不到返回 null。</summary>
+    /// <summary>按 Id 取一条已保存的产线（只读），找不到返回 null。</summary>
     public WebLine? Get(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;
@@ -476,8 +709,78 @@ public sealed class WebLineStore
             return _lines.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>新建一条产线并返回它。</summary>
+    // ========================================================================
+    // 编辑
+    // ========================================================================
+
+    /// <summary>开一个编辑会话：全部产线的深拷贝。</summary>
+    public WebLineEditSession BeginEdit()
+    {
+        lock (_lock)
+            return new WebLineEditSession(this, _lines);
+    }
+
+    /// <summary>
+    /// 提交编辑会话里改过的产线。
+    /// </summary>
+    /// <param name="changed">改过的草稿，以及它开始编辑时的原样。</param>
+    /// <remarks>
+    /// 存储里那份若已不是「原样」，说明编辑期间被别处保存过：不覆盖，报冲突。
+    /// 静默覆盖的话，另一处刚保存的改动就这么没了，而谁也不知道。
+    /// </remarks>
+    internal LineCommitResult Commit(IReadOnlyList<(WebLine Draft, string Baseline)> changed)
+    {
+        List<string> saved = new(), conflicted = new(), gone = new();
+        if (changed.Count == 0) return new LineCommitResult(saved, conflicted, gone);
+
+        lock (_lock)
+        {
+            foreach ((WebLine draft, string baseline) in changed)
+            {
+                int i = _lines.FindIndex(l => string.Equals(l.Id, draft.Id, StringComparison.OrdinalIgnoreCase));
+                if (i < 0) { gone.Add(draft.Id); continue; }
+                if (Json(_lines[i]) != baseline) { conflicted.Add(draft.Id); continue; }
+
+                // 存一份新的拷贝：草稿还在编辑页手里，继续改它不能改到已发布的这份
+                _lines[i] = Clone(draft);
+                saved.Add(draft.Id);
+            }
+
+            if (saved.Count > 0) Persist_NoLock();
+        }
+
+        if (saved.Count > 0) Changed?.Invoke();
+        return new LineCommitResult(saved, conflicted, gone);
+    }
+
+    /// <summary>
+    /// 原子地改一条产线并保存：拷一份、改拷贝、换上去。
+    /// </summary>
+    /// <param name="id">产线 Id。</param>
+    /// <param name="edit">对拷贝做的修改。</param>
+    /// <returns>产线存在并已保存为 true。</returns>
+    public bool UpdateLine(string id, Action<WebLine> edit)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+
+        lock (_lock)
+        {
+            int i = _lines.FindIndex(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) return false;
+
+            WebLine copy = Clone(_lines[i]);
+            edit(copy);
+            _lines[i] = copy;
+            Persist_NoLock();
+        }
+
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>新建一条产线并立即保存。</summary>
     /// <param name="name">产线名。留空时自动编号。</param>
+    /// <returns>已发布的新产线（只读）。</returns>
     public WebLine Add(string name)
     {
         WebLine line;
@@ -496,30 +799,28 @@ public sealed class WebLineStore
     }
 
     /// <summary>
-    /// 复制一条产线。
+    /// 按给定内容复制出一条新产线并立即保存。
     /// </summary>
-    /// <param name="id">被复制的产线 Id。</param>
-    /// <returns>新产线；源不存在时返回 null。</returns>
+    /// <param name="source">复制的来源（通常是编辑页的草稿）。</param>
+    /// <returns>已发布的副本（只读）。</returns>
     /// <remarks>
     /// 同型号的第二条线绝大部分配置是一样的，复制再改比从头选一遍快得多。
     /// 复制的是<b>编排</b>——工站仍指向同一批设备，需要手动改成第二条线的设备。
     /// 不自动改是有意的：猜错设备比留空更难发现。
     /// </remarks>
-    public WebLine? Duplicate(string id)
+    public WebLine AddCopyOf(WebLine source)
     {
-        WebLine copy;
+        ArgumentNullException.ThrowIfNull(source);
+
+        // 经 json 往返做深拷贝：手写拷贝在加字段时必然漏，而漏掉的那个
+        // 字段会在两条线之间意外共享同一个对象引用
+        WebLine copy = Clone(source);
+        copy.Id = Guid.NewGuid().ToString("N")[..8];
+        copy.Name = source.Name + " 副本";
+        ReassignIds(copy);
+
         lock (_lock)
         {
-            WebLine? src = _lines.FirstOrDefault(l => l.Id == id);
-            if (src is null) return null;
-
-            // 经 json 往返做深拷贝：手写拷贝在加字段时必然漏，而漏掉的那个
-            // 字段会在两条线之间意外共享同一个对象引用
-            copy = JsonClone(src);
-            copy.Id = Guid.NewGuid().ToString("N")[..8];
-            copy.Name = src.Name + " 副本";
-            ReassignIds(copy);
-
             _lines.Add(copy);
             Persist_NoLock();
         }
@@ -528,37 +829,63 @@ public sealed class WebLineStore
         return copy;
     }
 
-    /// <summary>删除一条产线。</summary>
+    /// <summary>删除一条产线并立即保存。</summary>
     public void Remove(string id)
     {
         lock (_lock)
         {
-            if (_lines.RemoveAll(l => l.Id == id) == 0) return;
+            if (_lines.RemoveAll(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase)) == 0) return;
             Persist_NoLock();
         }
 
         Changed?.Invoke();
     }
 
-    /// <summary>把内存中的改动落盘并通知订阅方。</summary>
-    /// <remarks>
-    /// 编辑页直接改 <see cref="GetAll"/> 拿到的对象，改完调这里。
-    /// 每改一个字段就落一次盘代价太高（整份 json 重写），
-    /// 因此由页面在「保存」时统一调用。
-    /// </remarks>
-    public void Save()
-    {
-        lock (_lock)
-            Persist_NoLock();
+    // ========================================================================
+    // 线内离散设备
+    // ========================================================================
 
-        Changed?.Invoke();
+    /// <summary>
+    /// 把一台设备设为某条线的离散设备（已在就更新它的显示字段）并保存。
+    /// </summary>
+    /// <param name="lineId">产线 Id。</param>
+    /// <param name="routeId">设备路由 Id。</param>
+    /// <param name="fieldVariableIds">卡片上显示的变量 Id，按格位顺序。</param>
+    /// <returns>产线存在并已保存为 true。</returns>
+    public bool UpsertSolo(string lineId, string routeId, IReadOnlyList<string> fieldVariableIds)
+    {
+        if (string.IsNullOrWhiteSpace(routeId)) return false;
+
+        List<string> fields = fieldVariableIds.Where(x => !string.IsNullOrEmpty(x)).ToList();
+        return UpdateLine(lineId, line =>
+        {
+            WebSoloDevice? existing = line.Solo.FirstOrDefault(
+                s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null)
+                existing.FieldVariableIds = fields;
+            else
+                line.Solo.Add(new WebSoloDevice { RouteId = routeId, FieldVariableIds = fields });
+        });
     }
 
-    /// <summary>丢弃内存改动，从磁盘重新读一遍。</summary>
+    /// <summary>
+    /// 把一台设备移出某条线的离散设备并保存。
+    /// </summary>
     /// <remarks>
-    /// 编辑页直接改的是 <see cref="GetAll"/> 返回的对象本身，
-    /// 所以「还原」必须真的重读文件——只把界面刷新一遍没有用，
-    /// 内存里已经是改过的样子了。
+    /// 只解除「归属这条线」，不动设备本身——设备管理里那条记录、它的变量与轮询都照旧。
+    /// </remarks>
+    public bool RemoveSolo(string lineId, string routeId) =>
+        UpdateLine(lineId, line => line.Solo.RemoveAll(
+            s => string.Equals(s.RouteId, routeId, StringComparison.OrdinalIgnoreCase)));
+
+    // ========================================================================
+    // 磁盘
+    // ========================================================================
+
+    /// <summary>从磁盘重新读一遍，替换已发布的全部产线。</summary>
+    /// <remarks>
+    /// 编辑页的「还原」用它：先让存储回到磁盘上的样子，再开一个新的编辑会话。
     /// </remarks>
     /// <returns>读成功为 true；磁盘上的文件读不出来时为 false，此时内存保持原样。</returns>
     public bool Reload()
@@ -602,12 +929,17 @@ public sealed class WebLineStore
             _logger.LogError("产线配置写入失败: {Error}", error);
     }
 
+    // ========================================================================
+    // 拷贝与比较
+    // ========================================================================
+
+    /// <summary>一条产线的内容文本：比较「改没改」与深拷贝共用同一套序列化。</summary>
+    internal static string Json(WebLine line) =>
+        System.Text.Json.JsonSerializer.Serialize(line, CopyOptions);
+
     /// <summary>经 json 往返做深拷贝。</summary>
-    private static WebLine JsonClone(WebLine src)
-    {
-        string json = System.Text.Json.JsonSerializer.Serialize(src);
-        return System.Text.Json.JsonSerializer.Deserialize<WebLine>(json) ?? new WebLine();
-    }
+    internal static WebLine Clone(WebLine src) =>
+        System.Text.Json.JsonSerializer.Deserialize<WebLine>(Json(src), CopyOptions) ?? new WebLine();
 
     /// <summary>给复制出来的产线里所有报警规则换新 Id。</summary>
     /// <remarks>

@@ -86,6 +86,28 @@ public sealed record WebProxySettings(
         if (!s.StartsWith('/')) s = "/" + s;
         return s.TrimEnd('/');
     }
+
+    /// <summary>
+    /// 把界面上填的可信代理（每行一个，也允许逗号分隔）解析成 IP 列表。
+    /// </summary>
+    /// <param name="text">原文。</param>
+    /// <param name="bad">第一个不是合法 IP 的条目；全部合法时为空串。</param>
+    /// <returns>去掉空行与首尾空白后的条目。</returns>
+    /// <remarks>
+    /// 要在落盘前挡住：写进去一个解析不了的 IP，启动时只会在日志里
+    /// 留一行警告然后被忽略，用户在界面上看不出哪里错了。
+    /// </remarks>
+    public static IReadOnlyList<string> ParseTrustedProxies(string? text, out string bad)
+    {
+        string[] items = (text ?? string.Empty)
+            .Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .ToArray();
+
+        bad = items.FirstOrDefault(s => !System.Net.IPAddress.TryParse(s, out _)) ?? string.Empty;
+        return items;
+    }
 }
 
 /// <summary>读写 exe 旁 <c>config/web-proxy.json</c>。</summary>

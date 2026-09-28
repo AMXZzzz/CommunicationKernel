@@ -221,6 +221,9 @@ try {
     // 变量读写：页面与后台轮询器共用，保证字节序处理不再分叉。
     builder.Services.AddSingleton<IWebVariableService, WebVariableService>();
 
+    // 变量表的改动入口（增改删、模板、导入、批量改地址）：变量页对变量表只读
+    builder.Services.AddSingleton<IWebVariableEditor, WebVariableEditor>();
+
     // 变量轮询：Host 离线时跳过
     builder.Services.AddHostedService<VariablePoller>();
 
