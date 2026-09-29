@@ -315,6 +315,7 @@
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"
                                Margin="0,12,0,4"/>
                     <ComboBox x:Name="cmbByteOrder"
+                              SelectionChanged="CmbByteOrder_SelectionChanged"
                               Style="{StaticResource SF.Style.ComboBox}"/>
                     <TextBlock Text="多字节数值（Int32 / Float）在寄存器里的排列。选协议时会自动带上该协议的默认值；读到的数明显不对（例如 32 位值高低半截颠倒）时改这里。"
                                FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
