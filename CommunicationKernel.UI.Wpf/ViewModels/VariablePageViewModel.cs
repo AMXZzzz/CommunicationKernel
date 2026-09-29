@@ -153,26 +153,38 @@ public sealed class VariablePageViewModel : ViewModelBase {
     /// <paramref name="item"/> 的 DeviceId 若为空则补当前选中设备。
     /// 校验失败或操作异常时通过 <see cref="RequestShowInfo"/> 通知页面。
     /// </summary>
-    /// <param name="item">待保存的变量。</param>
+    /// <param name="item">编辑面板给出的变量；更新时只认表单上有的几项，见 <see cref="VariableItem.EditedBy"/>。</param>
     /// <param name="isNew">true = 新增；false = 更新。</param>
     public void SaveVariable(VariableItem item, bool isNew) {
         // 空对象无法入库
         if (item == null) return;
 
-        // 编辑面板未填 DeviceId 时补当前选中设备
-        if (string.IsNullOrEmpty(item.DeviceId))
-            item.DeviceId = SelectedDeviceId;
+        if (isNew) {
+            // 编辑面板未填 DeviceId 时补当前选中设备
+            if (string.IsNullOrEmpty(item.DeviceId))
+                item.DeviceId = SelectedDeviceId;
 
-        // 仍无设备则无法确定读写目标路由
-        if (string.IsNullOrEmpty(item.DeviceId)) {
-            RaiseInfo("提示", "请先选择左侧设备");
-            return;
+            // 仍无设备则无法确定读写目标路由
+            if (string.IsNullOrEmpty(item.DeviceId)) {
+                RaiseInfo("提示", "请先选择左侧设备");
+                return;
+            }
         }
 
         try {
-            // 新增或更新本地列表，并触发轮询集合重建
-            if (isNew) _variables.Add(item);
-            else       _variables.Update(item);
+            if (isNew) {
+                _variables.Add(item);
+            } else {
+                // 在原变量上改表单管的那几项：拿表单对象整条替换的话，
+                // 轮询开关、扫描周期、小数位、模板标记全会回到默认值。
+                // 设备也由原变量决定，不看左侧此刻选中的是哪台
+                VariableItem current = _variables.Variables.FirstOrDefault(v => v != null && v.Id == item.Id);
+                if (current == null) {
+                    RaiseInfo("保存失败", "这条变量已被删除（可能是模板同步或删除设备时连带删掉的）");
+                    return;
+                }
+                _variables.Update(current.EditedBy(item));
+            }
 
             // 通知页面刷新变量表
             RequestRefresh?.Invoke();

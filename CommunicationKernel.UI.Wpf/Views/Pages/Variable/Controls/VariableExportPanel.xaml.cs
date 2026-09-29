@@ -3,19 +3,19 @@
 // -----------------------------------------------------------------------------
 // 文件: Views/Pages/Variable/Controls/VariableExportPanel.xaml.cs
 // 层级: UI 层 — WPF Views
-// 作用: 导出变量弹层（一期仅 JSON）；成功路径通过事件交给页面展示。
+// 作用: 导出变量弹层（一期仅 JSON）：选范围、勾字段、弹保存框、写文件；成功路径通过事件交给页面展示。
+//       JSON 怎么写（字段、转义）在 VariableExchange，这里只把勾选框换成字段集合。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
-using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services;
 using Microsoft.Win32;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
@@ -135,21 +135,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             if (VariableService == null)
                 return;
 
-            // 先丢掉 null 项，再按范围收窄
-            IEnumerable<VariableItem> query = VariableService.Variables
-                .Where(v => v != null);
-
-            if (_scopeCurrent) {
-                // 当前设备模式必须已选设备
-                if (string.IsNullOrEmpty(_deviceId)) {
-                    InfoRequested?.Invoke("提示", "请先选择设备");
-                    return;
-                }
-                // 只导出挂在当前 RouteId 下的变量
-                query = query.Where(v => v.DeviceId == _deviceId);
+            // 当前设备模式必须已选设备
+            if (_scopeCurrent && string.IsNullOrEmpty(_deviceId)) {
+                InfoRequested?.Invoke("提示", "请先选择设备");
+                return;
             }
 
-            List<VariableItem> list = query.ToList();
+            IReadOnlyList<VariableItem> list = VariableExchange.Select(
+                VariableService.Variables, _scopeCurrent ? _deviceId : null);
             // 范围内没有变量时不弹出保存框
             if (list.Count == 0) {
                 InfoRequested?.Invoke("提示", "没有可导出的变量");
@@ -183,7 +176,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 
             try {
                 // 写出无 BOM 的 UTF-8 JSON
-                string json = BuildJson(list);
+                string json = VariableExchange.ToJson(list, SelectedFields());
                 File.WriteAllText(dlg.FileName, json, new UTF8Encoding(false));
                 // 先关弹层，再让页面弹成功框（含「打开目录」）
                 CloseRequested?.Invoke();
@@ -194,78 +187,19 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             }
         }
 
-        // ============================================================================
-        // JSON 序列化
-        // ============================================================================
-
-        /// <summary>把变量列表拼成 JSON 数组文本。</summary>
-        /// <remarks>
-        /// 手写拼串而非用序列化器：字段是否输出由界面上的复选框逐项决定，
-        /// 用 <c>JsonSerializer</c> 得为每种勾选组合建一个类型或写自定义转换器，
-        /// 反而更绕。字段少、结构扁平，值一律按字符串写出并转义。
-        /// <para>
-        /// <c>deviceId</c> 无视勾选<b>始终写出</b>：没有它，导出的文件再导入时
-        /// 不知道该挂到哪台设备上。
-        /// </para>
-        /// </remarks>
-        /// <param name="list">要导出的变量。</param>
-        /// <returns>JSON 文本。</returns>
-        private string BuildJson (List<VariableItem> list) {
-            var sb = new StringBuilder();
-            sb.Append("[\n");
-            // 按勾选字段拼扁平对象，deviceId 始终写出便于再导入
-            for (int i = 0; i < list.Count; i++) {
-                VariableItem v = list[i];
-                sb.Append("  {");
-                bool first = true;
-                Append(sb, ref first, "deviceId", v.DeviceId);
-                if (chkName.IsChecked == true) Append(sb, ref first, "name", v.Name);
-                if (chkAddress.IsChecked == true) Append(sb, ref first, "address", v.Address);
-                if (chkType.IsChecked == true) Append(sb, ref first, "dataType", v.DataType.ToString());
-                if (chkAccess.IsChecked == true) Append(sb, ref first, "access", AccessToString(v.Access));
-                if (chkUnit.IsChecked == true) Append(sb, ref first, "unit", v.Unit ?? "");
-                if (chkCategory.IsChecked == true) Append(sb, ref first, "category", v.Category ?? "");
-                if (chkDesc.IsChecked == true) Append(sb, ref first, "description", v.Description ?? "");
-                sb.Append("}");
-                // 末项不加逗号，保持合法 JSON 数组
-                if (i < list.Count - 1) sb.Append(",");
-                sb.Append("\n");
-            }
-            sb.Append("]\n");
-            return sb.ToString();
-        }
-
-        /// <summary>追加一个 <c>"键": "值"</c> 对，自动处理字段间的逗号。</summary>
-        /// <param name="sb">目标缓冲。</param>
-        /// <param name="first">是否为本对象的首个字段；调用后被置为 false。</param>
-        /// <param name="key">字段名。</param>
-        /// <param name="value">字段值，null 按空串处理。</param>
-        private static void Append (StringBuilder sb, ref bool first, string key, string value) {
-            // 字段之间用逗号分隔，首字段前面不加
-            if (!first) sb.Append(", ");
-            first = false;
-            sb.Append("\"").Append(key).Append("\": \"")
-              .Append(Escape(value ?? "")).Append("\"");
-        }
-
-        /// <summary>转义 JSON 字符串值。</summary>
-        /// <remarks>
-        /// 反斜杠必须<b>第一个</b>替换：放到后面会把前几步刚插入的转义符再转义一遍。
-        /// 只处理这四类——备注里可能带换行和引号，其余字符按 UTF-8 原样写出。
-        /// </remarks>
-        /// <param name="s">原始值。</param>
-        /// <returns>可直接放进双引号里的文本。</returns>
-        private static string Escape (string s) =>
-            s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
-
-        /// <summary>权限枚举 → 导出文案。与导入面板约定同一套：R / W / R/W。</summary>
-        /// <param name="a">权限。</param>
-        /// <returns>文案。</returns>
-        private static string AccessToString (VariableAccess a) {
-            // 与导入面板约定同一套文案：R / W / R/W
-            if (a == VariableAccess.ReadOnly) return "R";
-            if (a == VariableAccess.WriteOnly) return "W";
-            return "R/W";
+        /// <summary>勾选框 → 要写的字段。写法与转义规则在 <see cref="VariableExchange.ToJson"/>。</summary>
+        /// <returns>字段集合；设备 Id 不在其中，总是写。</returns>
+        private VariableExportFields SelectedFields () {
+            VariableExportFields f = VariableExportFields.None;
+            if (chkName.IsChecked == true) f |= VariableExportFields.Name;
+            if (chkAddress.IsChecked == true) f |= VariableExportFields.Address;
+            if (chkType.IsChecked == true) f |= VariableExportFields.Type;
+            if (chkAccess.IsChecked == true) f |= VariableExportFields.Access;
+            if (chkUnit.IsChecked == true) f |= VariableExportFields.Unit;
+            if (chkCategory.IsChecked == true) f |= VariableExportFields.Category;
+            if (chkDesc.IsChecked == true) f |= VariableExportFields.Description;
+            if (chkPolling.IsChecked == true) f |= VariableExportFields.Polling;
+            return f;
         }
 
         /// <summary>把设备名清洗成合法文件名。</summary>

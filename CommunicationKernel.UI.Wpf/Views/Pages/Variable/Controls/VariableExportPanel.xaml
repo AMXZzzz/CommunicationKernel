@@ -59,58 +59,65 @@
             </Border>
 
             <!-- 表单 -->
-            <StackPanel Margin="20,18">
-                <TextBlock Text="导出范围" FontSize="12" Margin="0,0,0,6"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                <UniformGrid Columns="2" Margin="0,0,0,6">
-                    <Button x:Name="btnScopeCurrent" Content="当前设备"
-                            Height="36" Margin="0,0,6,0"
-                            Click="BtnScope_Click" Tag="Current"/>
-                    <Button x:Name="btnScopeAll" Content="全部设备"
-                            Height="36"
-                            Click="BtnScope_Click" Tag="All"/>
-                </UniformGrid>
-                <TextBlock x:Name="txtScopeHint" FontSize="11" Margin="0,0,0,16"
-                           TextWrapping="Wrap"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-
-                <TextBlock Text="导出格式" FontSize="12" Margin="0,0,0,6"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                <UniformGrid Columns="3" Margin="0,0,0,16">
-                    <Button Content="CSV" Height="36" Margin="0,0,6,0"
-                            IsEnabled="False" Style="{StaticResource SF.Style.DarkButton}"
-                            ToolTip="后续开放"/>
-                    <Button Content="Excel" Height="36" Margin="0,0,6,0"
-                            IsEnabled="False" Style="{StaticResource SF.Style.DarkButton}"
-                            ToolTip="后续开放"/>
-                    <Button x:Name="btnFmtJson" Content="JSON" Height="36"
-                            Click="BtnFormat_Click" Tag="Json"/>
-                </UniformGrid>
-
-                <TextBlock Text="包含字段" FontSize="12" Margin="0,0,0,10"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                <WrapPanel Margin="0,0,0,16">
-                    <CheckBox x:Name="chkName" Content="显示名称" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkAddress" Content="地址" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkType" Content="类型" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkAccess" Content="读写" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkUnit" Content="单位" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkCategory" Content="分类" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                    <CheckBox x:Name="chkDesc" Content="用途说明" IsChecked="True"
-                              Style="{StaticResource SF.Style.DarkCheckBox}"/>
-                </WrapPanel>
-
-                <TextBlock Text="文件名" FontSize="12" Margin="0,0,0,6"
-                           Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                <TextBox x:Name="txtFileName"
-                         Style="{StaticResource SF.Style.DialogTextBox}"/>
-            </StackPanel>
+            <!-- 可滚动：窗口压到最小高度时，预检 / 字段不会被截掉 -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                <StackPanel Margin="20,18">
+                    <TextBlock Text="导出范围" FontSize="12" Margin="0,0,0,6"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <Button x:Name="btnScopeCurrent" Content="当前设备"
+                                Height="36" Margin="0,0,6,0"
+                                Click="BtnScope_Click" Tag="Current"/>
+                        <Button x:Name="btnScopeAll" Content="全部设备"
+                                Height="36"
+                                Click="BtnScope_Click" Tag="All"/>
+                    </UniformGrid>
+                    <TextBlock x:Name="txtScopeHint" FontSize="11" Margin="0,0,0,16"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+    
+                    <TextBlock Text="导出格式" FontSize="12" Margin="0,0,0,6"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    <UniformGrid Columns="3" Margin="0,0,0,16">
+                        <Button Content="CSV" Height="36" Margin="0,0,6,0"
+                                IsEnabled="False" Style="{StaticResource SF.Style.DarkButton}"
+                                ToolTip="后续开放"/>
+                        <Button Content="Excel" Height="36" Margin="0,0,6,0"
+                                IsEnabled="False" Style="{StaticResource SF.Style.DarkButton}"
+                                ToolTip="后续开放"/>
+                        <Button x:Name="btnFmtJson" Content="JSON" Height="36"
+                                Click="BtnFormat_Click" Tag="Json"/>
+                    </UniformGrid>
+    
+                    <TextBlock Text="包含字段" FontSize="12" Margin="0,0,0,10"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    <WrapPanel Margin="0,0,0,16">
+                        <CheckBox x:Name="chkName" Content="显示名称" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkAddress" Content="地址" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkType" Content="类型" IsChecked="True"
+                                  ToolTip="数据类型，连同读取长度与小数位"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkAccess" Content="读写" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkUnit" Content="单位" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkCategory" Content="分类" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkDesc" Content="用途说明" IsChecked="True"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                        <CheckBox x:Name="chkPolling" Content="轮询设置" IsChecked="True"
+                                  ToolTip="轮询开关与扫描周期"
+                                  Style="{StaticResource SF.Style.DarkCheckBox}"/>
+                    </WrapPanel>
+    
+                    <TextBlock Text="文件名" FontSize="12" Margin="0,0,0,6"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    <TextBox x:Name="txtFileName"
+                             Style="{StaticResource SF.Style.DialogTextBox}"/>
+                </StackPanel>
+            </ScrollViewer>
         </DockPanel>
     </Border>
 </UserControl>

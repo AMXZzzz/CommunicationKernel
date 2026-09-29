@@ -164,6 +164,9 @@ namespace CommunicationKernel.UI.Wpf.Services
             if (string.IsNullOrWhiteSpace(item.Id))
                 item.Id = Guid.NewGuid().ToString();
 
+            // 读取长度按类型定，见 LengthFor
+            item.Length = LengthFor(item.DataType, item.Length);
+
             lock (_lock)
             {
                 _items.Add(item);
@@ -184,6 +187,9 @@ namespace CommunicationKernel.UI.Wpf.Services
             // 空对象无法更新
             if (item == null)
                 throw new ArgumentNullException(nameof(item));
+
+            // 类型可能改了：长度随之重算，见 LengthFor
+            item.Length = LengthFor(item.DataType, item.Length);
 
             bool found = false;
             lock (_lock)
@@ -379,18 +385,34 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// </summary>
         /// <param name="slot">槽位。</param>
         /// <returns>长度。</returns>
+        private static int LengthOf(TemplateSlot slot) => LengthFor(slot.DataType, slot.Length);
+
+        /// <summary>
+        /// 一条变量该读几个字节。
+        /// </summary>
+        /// <param name="dataType">数据类型。</param>
+        /// <param name="requested">填的长度；0 或负数表示没填。</param>
+        /// <returns>
+        /// 定长类型按类型算（Bool 1、Int16 2、Float 4、Double 8……），不看填的值；
+        /// String 用填的值，没填给一个起始值。
+        /// </returns>
         /// <remarks>
-        /// 定长类型一律按类型算，忽略槽位上填的值——否则一个填了 8 的 Int16
-        /// 会去读 8 个寄存器，读回来的多半是隔壁那几个功能的数据。
+        /// 定长类型不看填的值：否则一个填了 8 的 Int16 会去读 8 个寄存器，
+        /// 读回来的多半是隔壁那几个功能的数据。
+        /// <para>
+        /// 变量表的每个入口（Add / Update / 载入）都过这一道。此前只有模板同步算长度，
+        /// 手动添加、批量添加、导入出来的变量一律是模型默认的 2：Float / Int32 只读回
+        /// 2 个字节解不出来，界面上显示成一串十六进制；Double / Int64 同理。
+        /// </para>
         /// </remarks>
-        private static int LengthOf(TemplateSlot slot)
+        public static int LengthFor(VariableDataType dataType, int requested)
         {
-            string codecType = ValueParser.ToCodecType(slot.DataType);
+            string codecType = ValueParser.ToCodecType(dataType);
 
             if (!ValueCodec.IsVariableLength(codecType))
                 return ValueCodec.DefaultLength(codecType);
 
-            return Math.Max(1, slot.Length == 0 ? ValueCodec.DefaultLength(codecType) : slot.Length);
+            return requested > 0 ? requested : ValueCodec.DefaultLength(codecType);
         }
 
         /// <summary>
@@ -484,6 +506,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                 if (loaded == null || loaded.Count == 0)
                     return;
 
+                int corrected = 0;
                 lock (_lock)
                 {
                     _items.Clear();
@@ -495,10 +518,22 @@ namespace CommunicationKernel.UI.Wpf.Services
                             // 清除运行时状态，避免上次崩溃时的错误值显示在界面上
                             item.LastValue = null;
                             item.LastError = null;
+
+                            // 早先手动加的 Float / Int32 等存的是默认长度 2，这里一并纠正（见 LengthFor）。
+                            // 只改内存，下次有改动落盘时自然写回
+                            int length = LengthFor(item.DataType, item.Length);
+                            if (length != item.Length)
+                            {
+                                item.Length = length;
+                                corrected++;
+                            }
                             _items.Add(item);
                         }
                     }
                 }
+
+                if (corrected > 0)
+                    _log?.Info("Variable", "已按数据类型纠正 " + corrected + " 条变量的读取长度");
             }
             catch (Exception ex)
             {
@@ -516,10 +551,10 @@ namespace CommunicationKernel.UI.Wpf.Services
         {
             lock (_persistLock)
             {
-                // PersistAsync 自己吞掉所有异常，队列不会因为某一次写失败而断掉
+                // Persist 不抛异常（失败记日志），队列不会因为某一次写失败而断掉
                 _persistTail = _persistTail.ContinueWith(
-                    _ => PersistAsync(), CancellationToken.None,
-                    TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+                    _ => Persist(), CancellationToken.None,
+                    TaskContinuationOptions.None, TaskScheduler.Default);
             }
         }
 
@@ -537,37 +572,28 @@ namespace CommunicationKernel.UI.Wpf.Services
         }
 
         /// <summary>
-        /// 将当前内存变量列表异步写入磁盘。
-        /// 先写到同目录临时文件，成功后再原子替换，防止写入中断导致文件损坏。
+        /// 将当前内存变量列表写入磁盘（在落盘队列的后台线程上执行）。
         /// </summary>
-        private async Task PersistAsync()
+        /// <remarks>
+        /// 原子写入交给 <see cref="JsonFileStore"/>，与设备、产线、模板同一条路径。
+        /// <para>
+        /// 失败<b>要记日志</b>：此前这里 <c>catch { }</c> 整个吞掉——磁盘满、目录没权限、
+        /// 文件被杀毒软件占着，界面上一切照常，重启后这段时间的改动全没了，
+        /// 而日志里一个字都没有，没人知道从哪查起。
+        /// 失败不抛：内存里的变量表仍然有效，下次改动会再写一次。
+        /// </para>
+        /// </remarks>
+        private void Persist()
         {
-            try
+            // 获取当前列表快照，避免持锁时进行 I/O 操作
+            VariableItem[] snapshot;
+            lock (_lock)
             {
-                // 获取当前列表快照，避免持锁时进行 I/O 操作
-                VariableItem[] snapshot;
-                lock (_lock)
-                {
-                    snapshot = _items.ToArray();
-                }
-
-                string json = JsonSerializer.Serialize(snapshot, JsonOpts);
-
-                // 确保目录存在
-                string dir = Path.GetDirectoryName(_persistPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-
-                // 先写临时文件，再原子替换，防止部分写入损坏数据
-                string tmp = _persistPath + ".tmp";
-                await File.WriteAllTextAsync(tmp, json, Encoding.UTF8).ConfigureAwait(false);
-                File.Move(tmp, _persistPath, overwrite: true);
+                snapshot = _items.ToArray();
             }
-            catch
-            {
-                // 持久化失败时静默处理，不影响正常业务流程
-                // 内存中的变量列表仍然有效，下次成功持久化时会覆盖
-            }
+
+            if (!JsonFileStore.Save(_persistPath, snapshot, JsonOpts, out string error))
+                _log?.Warn("Variable", error + "；内存里的变量表仍然有效，下次改动时会再写一次");
         }
 
         // ============================================================================
