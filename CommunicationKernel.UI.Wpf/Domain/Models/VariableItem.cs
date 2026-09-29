@@ -196,27 +196,29 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// 用编辑表单的内容生成这条变量的新版本。
     /// </summary>
     /// <param name="form">
-    /// 编辑面板给出的对象，只认表单上有的几项：名称、地址、类型、读写、单位、分类、说明。
+    /// 编辑面板给出的对象，只认表单上有的几项：名称、地址、类型、读写、单位、分类、说明、小数位。
     /// </param>
     /// <returns>新对象；本对象不动。</returns>
     /// <remarks>
     /// 此前编辑保存是拿表单新建的对象<b>整条替换</b>，表单上没有的字段全回到默认值：
-    /// 表格里开着的轮询被悄悄关掉、扫描周期回到 1000、模板带来的小数位清零、
-    /// 模板标记丢失（之后模板删掉这个功能时这行成了孤儿）。改个单位就这样，且没有任何提示。
+    /// 表格里开着的轮询被悄悄关掉、扫描周期回到 1000、模板标记丢失
+    /// （之后模板删掉这个功能时这行成了孤儿）。改个单位就这样，且没有任何提示。
     /// <para>
     /// 现在只改表单管的那几项，其余原样带过来。类型换成不支持小数的，小数位清零——
-    /// 否则那一格从界面上消失了，值却还在生效。
-    /// 读取长度不在这里算，由变量表入库时按类型统一纠正。
+    /// 否则那一格从界面上消失了，值却还在生效。模板生成的变量，编辑面板上小数位是只读的，
+    /// 表单带回来的就是原值。读取长度不在这里算，由变量表入库时按类型统一纠正。
     /// </para>
     /// <para>
-    /// 地址和类型都没变时，运行期的最近读值也带过来，免得保存后那一格空一下；
-    /// 变了的话旧值读的是另一个寄存器、或按另一种类型解出来的，带过来就是错的数。
+    /// 地址、类型、小数位都没变时，运行期的最近读值也带过来，免得保存后那一格空一下；
+    /// 变了的话旧值读的是另一个寄存器、按另一种类型解出来的、或按另一个位数换算的，带过来就是错的数。
     /// </para>
     /// </remarks>
     public VariableItem EditedBy(VariableItem form) {
         if (form == null) throw new ArgumentNullException(nameof(form));
 
+        int decimals = SupportsDecimals(form.DataType) ? Math.Clamp(form.Decimals, 0, MaxDecimals) : 0;
         bool sameSource = form.DataType == DataType
+            && decimals == Decimals
             && string.Equals(form.Address, Address, StringComparison.Ordinal);
 
         VariableItem edited = new VariableItem {
@@ -233,10 +235,10 @@ public sealed class VariableItem : INotifyPropertyChanged {
             Unit = form.Unit,
             Category = form.Category,
             Description = form.Description,
+            Decimals = decimals,
 
             // 表单管不到的
             Length = Length,
-            Decimals = SupportsDecimals(form.DataType) ? Decimals : 0,
             IsPollingEnabled = IsPollingEnabled,
             ScanRateMs = ScanRateMs,
         };

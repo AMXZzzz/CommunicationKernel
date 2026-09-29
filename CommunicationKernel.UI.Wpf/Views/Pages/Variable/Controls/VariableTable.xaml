@@ -162,15 +162,23 @@
                                                FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource SF.Brush.Var.Addr}"/>
 
-                                    <!-- 类型徽章：纯 XAML DataTrigger -->
-                                    <Border Grid.Column="3" CornerRadius="3" Padding="6,2"
-                                            HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <Border.Style>
-                                            <StaticResource ResourceKey="SF.Style.VarTypeBadgeBorder"/>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding DataType}" FontSize="11"
-                                                   Style="{StaticResource SF.Style.VarTypeBadgeText}"/>
-                                    </Border>
+                                    <!-- 类型徽章：纯 XAML DataTrigger（按 DataType 文本配色，所以小数位另起一个标记，不拼进徽章文字） -->
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border CornerRadius="3" Padding="6,2"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <StaticResource ResourceKey="SF.Style.VarTypeBadgeBorder"/>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding DataType}" FontSize="11"
+                                                       Style="{StaticResource SF.Style.VarTypeBadgeText}"/>
+                                        </Border>
+                                        <!-- 小数位：「.1」表示按 1 位小数显示与输入；悬停看是否换算 -->
+                                        <TextBlock Text="{Binding DecimalsText}" FontSize="11" FontFamily="Consolas"
+                                                   Margin="3,0,0,0" VerticalAlignment="Center"
+                                                   Visibility="{Binding DecimalsVisibility}"
+                                                   ToolTip="{Binding DecimalsHint}"
+                                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                    </StackPanel>
 
                                     <!-- 读写徽章 -->
                                     <Border Grid.Column="4" CornerRadius="3" Padding="6,2"
@@ -195,7 +203,8 @@
                                                  Width="90" Height="26"
                                                  Visibility="{Binding WriteEditorVisibility}"
                                                  Style="{StaticResource SF.Style.DialogTextBox}"
-                                                 Tag="新值"
+                                                 Tag="{Binding WritePlaceholder}"
+                                                 ToolTip="{Binding WritePlaceholder}"
                                                  GotKeyboardFocus="WriteTextBox_FocusChanged"
                                                  LostKeyboardFocus="WriteTextBox_FocusChanged"
                                                  PreviewKeyDown="WriteTextBox_PreviewKeyDown"/>

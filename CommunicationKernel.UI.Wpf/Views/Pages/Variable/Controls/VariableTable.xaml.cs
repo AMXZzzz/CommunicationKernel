@@ -15,6 +15,7 @@ using System.Windows.Input;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
     /// <summary>
@@ -338,6 +339,20 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             public Visibility WriteEditorVisibility { get; set; }
             /// <summary>备注 tooltip 是否可见；无备注时隐藏，避免弹出空气泡。</summary>
             public Visibility DescToolTipVisibility { get; set; }
+            /// <summary>类型徽章旁的小数位标记，如「.1」；没配小数位时为空串。</summary>
+            public string DecimalsText { get; set; }
+            /// <summary>小数位标记的悬停说明（整数点位写明「设备里存 ×10」）。</summary>
+            public string DecimalsHint { get; set; }
+            /// <summary>小数位标记是否可见。</summary>
+            public Visibility DecimalsVisibility { get; set; }
+            /// <summary>
+            /// 写入框的占位提示。
+            /// </summary>
+            /// <remarks>
+            /// 配了小数位时写明「值 · 1 位小数」：这一格填的是工程量（50.4），
+            /// 照着 PLC 手册上的原始整数（504）填进来，写下去的就是 5040——读回之前完全看不出来。
+            /// </remarks>
+            public string WritePlaceholder { get; set; }
 
             /// <summary>
             /// 是否启用轮询。绑定 CheckBox.IsChecked（OneWay），
@@ -432,6 +447,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 string desc = v.Description ?? "";
                 string val = v.LastValue != null ? v.LastValue.ToString() : "—";
                 string write = v.LastValue != null ? v.LastValue.ToString() : "";
+                bool scaled = VariableScale.IsActive(v.DataType, v.Decimals);
 
                 var row = new Row {
                     Id = v.Id,
@@ -446,7 +462,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                     ValueTextVisibility = Visibility.Visible,  // 始终显示实时值，写入编辑器独立
                     WriteEditorVisibility = canWrite ? Visibility.Visible : Visibility.Collapsed,
                     DescToolTipVisibility = string.IsNullOrWhiteSpace(desc)
-                        ? Visibility.Collapsed : Visibility.Visible
+                        ? Visibility.Collapsed : Visibility.Visible,
+                    DecimalsText = scaled ? "." + v.Decimals : "",
+                    DecimalsHint = VariableScale.Hint(v.DataType, v.Decimals),
+                    DecimalsVisibility = scaled ? Visibility.Visible : Visibility.Collapsed,
+                    WritePlaceholder = scaled ? "值 · " + v.Decimals + " 位小数" : "新值",
                 };
                 row._valueText = val;
                 row._writeText = write;

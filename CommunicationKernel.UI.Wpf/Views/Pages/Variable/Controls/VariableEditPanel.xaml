@@ -133,7 +133,8 @@
                             </TextBlock>
                             <ComboBox x:Name="cmbDataType"
                                       Style="{StaticResource SF.Style.ComboBox}"
-                                      Height="36"/>
+                                      Height="36"
+                                      SelectionChanged="CmbDataType_SelectionChanged"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="单位" FontSize="12" Margin="0,0,0,6"
@@ -141,6 +142,21 @@
                             <TextBox x:Name="txtUnit" Style="{StaticResource SF.Style.DialogTextBox}"/>
                         </StackPanel>
                     </Grid>
+
+                    <!-- 小数位：只对数值类型出现（Bool / String 没有小数可言）。
+                         整数类型是「设备里存 ×10ⁿ」的换算，浮点只定显示位数——下拉项与下面的例子会说清是哪一种 -->
+                    <StackPanel x:Name="panelDecimals" Margin="0,14,0,0" Visibility="Collapsed">
+                        <TextBlock FontSize="12" Margin="0,0,0,6">
+                            <Run Text="小数位 " Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                            <Run x:Name="runDecimalsNote" FontSize="11" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                        </TextBlock>
+                        <ComboBox x:Name="cmbDecimals"
+                                  Style="{StaticResource SF.Style.ComboBox}"
+                                  Height="36"
+                                  SelectionChanged="CmbDecimals_SelectionChanged"/>
+                        <TextBlock x:Name="txtDecimalsHint" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    </StackPanel>
 
                     <TextBlock FontSize="12" Margin="0,14,0,6">
                         <Run Text="读写属性 " Foreground="{StaticResource SF.Brush.Text.Secondary}"/>

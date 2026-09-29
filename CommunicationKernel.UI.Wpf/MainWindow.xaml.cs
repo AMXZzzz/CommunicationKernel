@@ -253,6 +253,24 @@ public partial class MainWindow : Window {
             DragMove();
     }
 
+    /// <summary>
+    /// 标题栏上的项目地址：用系统默认浏览器打开。
+    /// </summary>
+    /// <remarks>
+    /// Hyperlink 在普通窗口里不会自己打开浏览器（那只在 NavigationWindow / Frame 里生效），
+    /// 必须经 Shell 打开。打不开（没有默认浏览器、被组策略拦了）时说一声并给出地址，
+    /// 不能点了没反应——那看起来像链接坏了。
+    /// </remarks>
+    private void LnkGithub_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e) {
+        e.Handled = true;
+        try {
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        } catch (Exception ex) {
+            AppDialog.Warn(this, "打开链接", "没能打开浏览器，可手动访问：" + e.Uri.AbsoluteUri, ex.Message);
+        }
+    }
+
     /// <summary>最小化按钮。</summary>
     private void BtnMinimize_Click(object sender, RoutedEventArgs e)
         => WindowState = WindowState.Minimized;

@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -432,13 +433,20 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <summary>
         /// 向 PLC 写入指定变量的值。
-        /// 根据变量的 DataType 将 value 序列化为字节数组（大端序），
+        /// 按小数位换算、再按 DataType 与设备字节序编成字节（见 <see cref="EncodeForWrite"/>），
         /// 然后通过 gRPC WriteAsync 发送到 Hosting.App。
         /// </summary>
         /// <param name="id">目标变量的 Id。</param>
-        /// <param name="value">要写入的值，类型应与变量 DataType 匹配。</param>
+        /// <param name="value">
+        /// 要写入的<b>工程量</b>——界面上看到的那个数（配了小数位的整数点位，填 50.4 而不是 504）。
+        /// 可以是文本，也可以是已解析的值。
+        /// </param>
         /// <param name="ct">取消令牌。</param>
         /// <returns>操作结果，Success = true 表示写入成功。</returns>
+        /// <remarks>
+        /// 换算放在这里而不是各个调用方：变量页的「写入」与 MES 的参数下发都经过这一个入口，
+        /// 各自换算的话，漏掉一处就是写进 PLC 的数差 10 的 n 次方倍，且不报任何错。
+        /// </remarks>
         public async Task<HostingOperationResult> WriteAsync(string id, object value, CancellationToken ct)
         {
             VariableItem variable = null;
@@ -461,13 +469,13 @@ namespace CommunicationKernel.UI.Wpf.Services
             byte[] bytes;
             try
             {
-                // 按 DataType 与「目标设备的字节序」把界面值编成字节。
+                // 按小数位换算、再按 DataType 与「目标设备的字节序」编成字节。
                 // 字节序取自设备配置而非写死大端——见 SerializeValue 的注释。
-                bytes = SerializeValue(variable.DataType, value, OrderOf(variable.DeviceId));
+                bytes = EncodeForWrite(variable, value, OrderOf(variable.DeviceId));
             }
             catch (Exception ex)
             {
-                // 类型转换失败（例如把 "abc" 当 Int16）
+                // 类型转换失败（例如把 "abc" 当 Int16），或配了小数位的点位填的不是数
                 return HostingOperationResult.Fail("PARSE_ERROR", ex.Message);
             }
 
@@ -599,6 +607,39 @@ namespace CommunicationKernel.UI.Wpf.Services
         // ============================================================================
         // 私有辅助方法
         // ============================================================================
+
+        /// <summary>
+        /// 把要写入的工程量编成设备字节：先按小数位换算，再按类型与字节序编码。
+        /// </summary>
+        /// <param name="variable">目标变量（取其类型与小数位）。</param>
+        /// <param name="value">工程量，文本或已解析的值。</param>
+        /// <param name="order">目标设备的字节序。</param>
+        /// <returns>写入设备的字节。</returns>
+        /// <exception cref="InvalidOperationException">不是数、类型不支持或数值超范围；消息可直接给人看。</exception>
+        /// <remarks>
+        /// 整数点位配了小数位时，50.4 → 504 再编码（见 <see cref="VariableScale.TryToRaw"/>）；
+        /// 浮点与没配小数位的原样编码。换算后编码失败（多半是超出类型范围），
+        /// 消息里带上「输入 X 按 N 位小数换算为 Y」——不说的话，人看到的是一个自己从没填过的数越界了。
+        /// </remarks>
+        internal static byte[] EncodeForWrite(VariableItem variable, object value, ByteOrder order)
+        {
+            if (!VariableScale.ConvertsOnWrite(variable.DataType, variable.Decimals))
+                return SerializeValue(variable.DataType, value, order);
+
+            string text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+            if (!VariableScale.TryToRaw(text, variable.DataType, variable.Decimals, out string raw, out string error))
+                throw new InvalidOperationException(error);
+
+            try
+            {
+                return SerializeValue(variable.DataType, raw, order);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException(
+                    ex.Message + "（输入 " + text.Trim() + " 按 " + variable.Decimals + " 位小数换算为 " + raw + "）", ex);
+            }
+        }
 
         /// <summary>
         /// 把界面值编成写入设备的字节。

@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
+using CommunicationKernel.UI.Wpf.Services;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
     /// <summary>
@@ -39,6 +40,21 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 
         /// <summary>分类。决定 <see cref="cmbDataType"/> 里能选哪些数据类型。</summary>
         private string _category = "状态点";
+
+        /// <summary>小数位，0 表示不换算，见 <see cref="VariableScale"/>。</summary>
+        private int _decimals;
+
+        /// <summary>
+        /// 正在编辑的变量是模板生成的。
+        /// </summary>
+        /// <remarks>
+        /// 这时小数位由模板维护、这里只读（与 Web 端一致）：在这里改了，下一次同步模板又会被改回去，
+        /// 而人会以为自己改过了。
+        /// </remarks>
+        private bool _fromTemplate;
+
+        /// <summary>正在重建小数位下拉，期间的 SelectionChanged 不算人的选择。</summary>
+        private bool _refreshingDecimals;
 
         /// <summary>当前是否为「新增变量」。</summary>
         public bool IsNew => string.IsNullOrEmpty(_editingId);
@@ -78,9 +94,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             // 默认只读状态点，数据类型刷成 Bool
             _access = VariableAccess.ReadOnly;
             _category = "状态点";
+            _decimals = 0;
+            _fromTemplate = false;
             UpdateAccessButtons();
             UpdateCategoryButtons();
             RefreshDataTypeList(preferred: VariableDataType.Bool);
+            RefreshDecimals();
         }
 
         /// <summary>切到编辑态并填入变量。</summary>
@@ -107,10 +126,13 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             _access = v.Access;
             // 旧数据可能没分类，回落到状态点
             _category = string.IsNullOrEmpty(v.Category) ? "状态点" : v.Category;
+            _decimals = v.Decimals;
+            _fromTemplate = v.FromTemplate;
             UpdateAccessButtons();
             UpdateCategoryButtons();
             // 尽量保留原数据类型；若与分类不允许则 Refresh 内会回落到允许的第一项
             RefreshDataTypeList(preferred: v.DataType);
+            RefreshDecimals();
         }
 
         /// <summary>从表单构建变量对象。</summary>
@@ -138,7 +160,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 Description = (txtDesc.Text ?? "").Trim(),
                 DataType = dt,
                 Access = _access,
-                Category = _category
+                Category = _category,
+                // 类型不支持小数时清零：那一栏已从界面上消失，值却还留着的话仍会生效
+                Decimals = VariableScale.Supports(dt) ? _decimals : 0,
             };
 
             // 编辑模式带回原 Id，页面据此走 Update 而不是 Add
@@ -182,6 +206,53 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             else
                 cmbDataType.SelectedItem = allowed[0];
         }
+
+        /// <summary>换了数据类型：小数位那一栏跟着显隐，选项文字与例子也跟着换（整数是换算，浮点只定位数）。</summary>
+        /// <param name="sender">事件源。</param>
+        /// <param name="e">事件参数。</param>
+        private void CmbDataType_SelectionChanged (object sender, SelectionChangedEventArgs e) => RefreshDecimals();
+
+        /// <summary>人选了小数位。</summary>
+        /// <param name="sender">事件源。</param>
+        /// <param name="e">事件参数。</param>
+        private void CmbDecimals_SelectionChanged (object sender, SelectionChangedEventArgs e) {
+            if (_refreshingDecimals) return;
+            if ((cmbDecimals.SelectedItem as ComboBoxItem)?.Tag is int d) {
+                _decimals = d;
+                txtDecimalsHint.Text = VariableScale.Explain(CurrentDataType(), _decimals);
+            }
+        }
+
+        /// <summary>按当前数据类型重画「小数位」一栏。</summary>
+        private void RefreshDecimals () {
+            // 构造期 InitializeComponent 途中下拉的 SelectionChanged 就会进来，那时这一栏还没生成
+            if (panelDecimals == null || cmbDecimals == null) return;
+
+            VariableDataType dt = CurrentDataType();
+            bool supports = VariableScale.Supports(dt);
+            panelDecimals.Visibility = supports ? Visibility.Visible : Visibility.Collapsed;
+            if (!supports) return;
+
+            _refreshingDecimals = true;
+            try {
+                cmbDecimals.Items.Clear();
+                for (int d = 0; d <= VariableScale.MaxDecimals; d++)
+                    cmbDecimals.Items.Add(new ComboBoxItem { Content = VariableScale.OptionLabel(dt, d), Tag = d });
+                cmbDecimals.SelectedIndex = Math.Clamp(_decimals, 0, VariableScale.MaxDecimals);
+            } finally {
+                _refreshingDecimals = false;
+            }
+
+            cmbDecimals.IsEnabled = !_fromTemplate;
+            runDecimalsNote.Text = _fromTemplate ? "（由模板维护）"
+                : VariableScale.Scales(dt) ? "（0 = 不换算）" : "（0 = 不限位数）";
+            txtDecimalsHint.Text = VariableScale.Explain(dt, _decimals);
+        }
+
+        /// <summary>数据类型下拉当前选中的类型；没选时按分类给默认（状态点 Bool，其余 Int16）。</summary>
+        private VariableDataType CurrentDataType () =>
+            cmbDataType?.SelectedItem is VariableDataType t ? t
+            : _category == "状态点" ? VariableDataType.Bool : VariableDataType.Int16;
 
         /// <summary>某分类下允许的数据类型。</summary>
         /// <param name="category">分类名。</param>

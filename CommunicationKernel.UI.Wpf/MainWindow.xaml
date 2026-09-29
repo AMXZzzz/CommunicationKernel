@@ -6,7 +6,7 @@
 
     与 Web 端的关系：
       外壳结构对齐 WebMaster 的 MainLayout：
-        .titlebar   高 40，左「≡ CommunicationKernel  当前页名」，右「● Host 已连接  地址」
+        .titlebar   高 40，左「≡ CommunicationKernel  当前页名」，中「作者 · GitHub 地址」，右「● Host 已连接  地址」
         .sidebar    宽 168，「导航」小标题 + 七个导航项
         .statusbar  高 26，左「就绪 · N 条路由」，右「Host 版本」
       版本号与路由数原先挤在标题栏正中，现在挪到状态栏——标题栏只回答
@@ -119,6 +119,36 @@
                                VerticalAlignment="Center"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                 </StackPanel>
+
+                <!-- 中：作者与项目地址。整条标题栏都是拖动区（WindowChrome 的 caption），
+                     链接所在的这段文字必须声明 IsHitTestVisibleInChrome，点击才进得来，否则按下去只会拖窗口 -->
+                <TextBlock x:Name="txtAbout" Grid.Column="1"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Margin="16,0" FontSize="11"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{StaticResource SF.Brush.Text.Dim}"
+                           shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Run Text="作者 E.T."/>
+                    <Run Text="  ·  "/>
+                    <Hyperlink x:Name="lnkGithub"
+                               NavigateUri="https://github.com/AMXZzzz/CommunicationKernel"
+                               RequestNavigate="LnkGithub_RequestNavigate"
+                               ToolTip="在浏览器中打开 https://github.com/AMXZzzz/CommunicationKernel">
+                        <Hyperlink.Style>
+                            <Style TargetType="Hyperlink">
+                                <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+                                <Setter Property="TextDecorations" Value="{x:Null}"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Accent.Default}"/>
+                                        <Setter Property="TextDecorations" Value="Underline"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Hyperlink.Style>
+                        <Run Text="github.com/AMXZzzz/CommunicationKernel"/>
+                    </Hyperlink>
+                </TextBlock>
 
                 <!-- 右：引擎状态 + 窗口按钮 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">

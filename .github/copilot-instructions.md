@@ -87,7 +87,7 @@
 - **WPF 的 `DeviceRecord → DeviceInfo` 映射有四个入口**（`DeviceConfigStore.Save`、`GrpcDeviceService.ToDeviceInfo`、
   `GrpcDeviceService.BuildSnapshot`、`DeviceListModel.ApplyItem_OnUi`），新增字段必须四处同步。
   漏一处的表现是"改了能保存、下次打开又变回默认值"，不报任何错。
-- **编辑保存不能拿表单对象整条替换**：表单上没有的字段（轮询开关、周期、小数位、模板标记）会全回到默认值。
+- **编辑保存不能拿表单对象整条替换**：表单上没有的字段（轮询开关、周期、模板标记）会全回到默认值。
   在原对象上只改表单管的那几项（WPF `VariableItem.EditedBy`）。
 - **异步到达的数据不能重置正在编辑的表单**（例如协议清单晚到时把编辑中的设备改成第一个协议）。
 - **`IHostedService.StartAsync` 是串行 `await`**。在里面 `await` 长循环，排在后面的 HostedService 与

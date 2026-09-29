@@ -103,18 +103,18 @@ public class VariableRulesTests
     // ============================================================================
 
     [TestMethod]
-    public void 编辑_只改表单字段_轮询周期小数位模板标记原样保留()
+    public void 编辑_只改表单字段_轮询周期模板标记原样保留()
     {
         VariableItem old = new VariableItem {
             Id = "v1", DeviceId = "plc1", TemplateId = "tpl",
             Name = "温度", Address = "40001", DataType = VariableDataType.Int16, Unit = "",
             Length = 2, Decimals = 1, IsPollingEnabled = true, ScanRateMs = 500,
-            LastValue = "235",
+            LastValue = "23.5",
         };
 
-        // 编辑面板给出的对象只填了表单上有的几项
+        // 编辑面板给出的对象只填了表单上有的几项（模板生成的变量，小数位一栏只读，带回的是原值）
         VariableItem form = new VariableItem {
-            Id = "v1", Name = "炉温", Address = "40001", DataType = VariableDataType.Int16,
+            Id = "v1", Name = "炉温", Address = "40001", DataType = VariableDataType.Int16, Decimals = 1,
             Access = VariableAccess.ReadOnly, Unit = "℃", Category = "测量", Description = "说明",
         };
 
@@ -125,10 +125,10 @@ public class VariableRulesTests
         Assert.AreEqual(VariableAccess.ReadOnly, edited.Access);
         Assert.IsTrue(edited.IsPollingEnabled, "此前改个单位，开着的轮询就被悄悄关了");
         Assert.AreEqual(500, edited.ScanRateMs);
-        Assert.AreEqual(1, edited.Decimals, "模板带来的小数位此前被清零");
+        Assert.AreEqual(1, edited.Decimals);
         Assert.AreEqual("tpl", edited.TemplateId, "模板标记丢了，模板删掉这个功能时这行成了孤儿");
         Assert.AreEqual("plc1", edited.DeviceId);
-        Assert.AreEqual("235", edited.LastValue, "地址和类型都没变，读值带过来");
+        Assert.AreEqual("23.5", edited.LastValue, "地址、类型、小数位都没变，读值带过来");
         Assert.AreNotSame(old, edited);
         Assert.AreEqual("温度", old.Name, "原对象不动");
     }
@@ -140,13 +140,20 @@ public class VariableRulesTests
             Name = "A", Address = "1", DataType = VariableDataType.Int16, Decimals = 2, LastValue = "12",
         };
 
-        VariableItem toBool = old.EditedBy(new VariableItem { Name = "A", Address = "1", DataType = VariableDataType.Bool });
+        VariableItem toBool = old.EditedBy(new VariableItem { Name = "A", Address = "1", DataType = VariableDataType.Bool, Decimals = 2 });
         Assert.AreEqual(0, toBool.Decimals, "那一格从界面上消失了，值却还在生效");
         Assert.AreEqual(string.Empty, toBool.LastValue ?? string.Empty, "按另一种类型解出来的旧值是错的数");
 
-        VariableItem moved = old.EditedBy(new VariableItem { Name = "A", Address = "2", DataType = VariableDataType.Int16 });
+        VariableItem moved = old.EditedBy(new VariableItem { Name = "A", Address = "2", DataType = VariableDataType.Int16, Decimals = 2 });
         Assert.AreEqual(2, moved.Decimals);
         Assert.AreEqual(string.Empty, moved.LastValue ?? string.Empty, "旧值读的是另一个寄存器");
+
+        VariableItem rescaled = old.EditedBy(new VariableItem { Name = "A", Address = "1", DataType = VariableDataType.Int16, Decimals = 1 });
+        Assert.AreEqual(1, rescaled.Decimals, "小数位由表单决定");
+        Assert.AreEqual(string.Empty, rescaled.LastValue ?? string.Empty, "旧值是按 2 位换算的，带过来就差十倍");
+
+        VariableItem clamped = old.EditedBy(new VariableItem { Name = "A", Address = "1", DataType = VariableDataType.Int16, Decimals = 9 });
+        Assert.AreEqual(VariableItem.MaxDecimals, clamped.Decimals);
     }
 
     [TestMethod]

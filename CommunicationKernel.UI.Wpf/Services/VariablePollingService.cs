@@ -355,7 +355,12 @@ namespace CommunicationKernel.UI.Wpf.Services
                         // 解析不出来时显示 "?" 而不是原始字节：这一格显示的是
                         // 「值」，摆一串十六进制只会让操作员以为设备坏了。
                         // 真正的排查线索在日志里，不在这一格。
-                        Publish(variableId, parsed ? display : "?", string.Empty);
+                        //
+                        // 解出来的按小数位整理成工程量（寄存器 504、一位小数 → 50.4），见 VariableScale。
+                        // MES 页读的也是这一格，报警阈值因此按工程量比较——与 Web 端一致
+                        Publish(variableId,
+                            parsed ? VariableScale.Display(display, item.DataType, item.Decimals) : "?",
+                            string.Empty);
                     }
                     else if (string.Equals(result.ErrorCode, RouteNotFoundCode, StringComparison.Ordinal)
                              && _reconciler != null)

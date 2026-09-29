@@ -247,8 +247,15 @@ public sealed class VariablePageViewModel : ViewModelBase {
             return;
         }
 
-        // 按 DataType 把界面字符串解析为强类型值
-        if (!ValueParser.TryParse(variable.DataType, writeText, out object value, out string parseError)) {
+        // 按 DataType 把界面字符串解析为强类型值。
+        //
+        // 例外：配了小数位的整数点位，填的是工程量（50.4），按原始类型（Int16）解析必然失败。
+        // 这时把文本原样交给变量表，由它按小数位换算成设备里的整数（504）再编码，
+        // 格式不对的提示也由那边给出——换算只在那一处做，MES 下发走的也是它
+        object value;
+        if (VariableScale.ConvertsOnWrite(variable.DataType, variable.Decimals)) {
+            value = writeText ?? string.Empty;
+        } else if (!ValueParser.TryParse(variable.DataType, writeText, out value, out string parseError)) {
             RaiseInfo("写入失败", parseError ?? "格式不正确");
             return;
         }
