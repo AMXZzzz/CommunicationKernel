@@ -47,8 +47,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         private void Fill (CommandAsk ask) {
             bool start = ask.Command == MesCommand.Start;
 
-            txtTitle.Text = ask.Title;
-            txtTitle.Foreground = (Brush)FindResource(start ? "SF.Brush.Status.SuccessInk" : "SF.Brush.Status.WarningInk");
+            // 启动绿、复位琥珀：颜色放在标题色条上，与其它弹窗表达性质的方式一致
+            frame.Title = ask.Title;
+            frame.Accent = (Brush)FindResource(start ? "SF.Brush.Status.Success" : "SF.Brush.Status.Warning");
 
             AddRow("对象", ask.Target, mono: false);
             AddRow("将执行", ask.Detail, mono: true);
@@ -104,7 +105,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
             DialogResult = true;
         }
 
-        /// <summary>取消。</summary>
+        /// <summary>取消（含右上角 ×）。</summary>
         /// <param name="sender">事件源。</param>
         /// <param name="e">事件参数。</param>
         private void Cancel_Click (object sender, RoutedEventArgs e) {

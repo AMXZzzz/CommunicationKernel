@@ -23,6 +23,7 @@
                 <ResourceDictionary Source="Resources/Styles/CheckBox.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/ComboBox.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/DataGrid.xaml"/>
+                <ResourceDictionary Source="Resources/Styles/Dialog.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/Icon.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/ScrollBar.xaml"/>
                 <ResourceDictionary Source="Resources/Styles/SlideIndicatorBar.xaml"/>

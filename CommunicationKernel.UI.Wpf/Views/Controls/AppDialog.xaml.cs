@@ -8,11 +8,15 @@
 // 用法（都在 UI 线程上调用，都是模态）:
 //     AppDialog.Info(owner, "导出文本", "已导出 128 条。");
 //     AppDialog.Error(owner, "导出失败", "写文件时出错。", ex.Message);
+//     if (AppDialog.Success(owner, "导出完成", "已导出 128 条", path, actionText: "打开目录")) …
 //     if (AppDialog.Confirm(owner, "清空日志", "清空后不可恢复。", okText: "清空", danger: true)) …
 //     switch (AppDialog.Choose(owner, "导入模板", "同名模板已存在。", "替换", "合并")) …
 //
 // owner 允许为 null（居中于屏幕），但能给就给：给了才会压在主窗口正中，
 // 也才会随主窗口一起最小化。
+//
+// 模态而不是页面内弹层：页面里开着的编辑弹层不会被它收掉，
+// 「确认之后做什么」直接写在调用处，不必再记一个「待办动作」等按钮回调。
 // -----------------------------------------------------------------------------
 
 using System.Windows;
@@ -34,16 +38,19 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         Cancel
     }
 
-    /// <summary>提示框的性质，决定标题左侧色带的颜色。</summary>
+    /// <summary>提示框的性质，决定标题色条与图标的颜色和符号。</summary>
     public enum AppDialogKind {
 
-        /// <summary>一般信息。</summary>
+        /// <summary>一般信息（i）。</summary>
         Info,
 
-        /// <summary>警告：能继续，但要留意。</summary>
+        /// <summary>做成了（✓）。</summary>
+        Success,
+
+        /// <summary>警告：能继续，但要留意（!）。</summary>
         Warning,
 
-        /// <summary>出错了。</summary>
+        /// <summary>出错了，或者要确认的是不可逆的危险动作（!，红色）。</summary>
         Error
     }
 
@@ -92,6 +99,29 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
             => Show(owner, AppDialogKind.Error, title, message, detail);
 
         /// <summary>
+        /// 报一句「做成了」，可以再带一个顺手的动作（例如导出后「打开目录」）。
+        /// </summary>
+        /// <param name="owner">所属窗口，可为 null。</param>
+        /// <param name="title">标题。</param>
+        /// <param name="message">正文。</param>
+        /// <param name="detail">可选的细节（例如文件路径），等宽显示。</param>
+        /// <param name="actionText">附加动作的按钮文字；为空则只有「确定」。</param>
+        /// <returns>点了附加动作为 true；点确定或关掉为 false。</returns>
+        public static bool Success (Window owner, string title, string message,
+                                    string detail = null, string actionText = null) {
+            AppDialog dlg = Create(owner, AppDialogKind.Success, title, message, detail);
+
+            if (!string.IsNullOrWhiteSpace(actionText)) {
+                dlg.btnNo.Content = actionText;
+                dlg.btnNo.Visibility = Visibility.Visible;
+            }
+            dlg.Loaded += (_, __) => dlg.btnOk.Focus();
+
+            dlg.ShowDialog();
+            return dlg._choice == AppDialogChoice.No;
+        }
+
+        /// <summary>
         /// 问一句「要不要」。
         /// </summary>
         /// <param name="owner">所属窗口，可为 null。</param>
@@ -103,13 +133,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         /// <returns>点了主按钮为 true。</returns>
         /// <remarks>
         /// 焦点默认给「取消」：这类框按下去多半是不可逆的，连敲两下回车不该把事做了。
+        /// 危险动作整个框是红色（色条、图标、主按钮），一眼看得出这一下不能随手点。
         /// </remarks>
         public static bool Confirm (Window owner, string title, string message,
                                     string detail = null, string okText = "确定", bool danger = false) {
-            AppDialog dlg = Create(owner, danger ? AppDialogKind.Warning : AppDialogKind.Info,
-                                   title, message, detail);
+            AppDialog dlg = Create(owner, danger ? AppDialogKind.Error : AppDialogKind.Info,
+                                   title, message, detail, detailIsNote: true);
 
-            dlg.btnOk.Content = okText;
+            dlg.btnOk.Content = string.IsNullOrWhiteSpace(okText) ? "确定" : okText;
             if (danger) dlg.btnOk.Style = (Style)dlg.FindResource("SF.Style.DangerButton");
 
             dlg.btnCancel.Visibility = Visibility.Visible;
@@ -130,7 +161,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         /// <returns>选了哪个；关窗口等同取消。</returns>
         public static AppDialogChoice Choose (Window owner, string title, string message,
                                               string yesText, string noText, string detail = null) {
-            AppDialog dlg = Create(owner, AppDialogKind.Info, title, message, detail);
+            AppDialog dlg = Create(owner, AppDialogKind.Info, title, message, detail, detailIsNote: true);
 
             dlg.btnOk.Content = yesText;
             dlg.btnNo.Content = noText;
@@ -165,41 +196,65 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         /// <param name="title">标题。</param>
         /// <param name="message">正文。</param>
         /// <param name="detail">细节。</param>
+        /// <param name="detailIsNote">细节是一句解释（灰字）而不是数据（等宽框）。</param>
         /// <returns>填好内容的窗口。</returns>
+        /// <remarks>
+        /// 细节分两种摆法，由性质决定：确认 / 三选一里的细节是一句解释（「设备本身不受影响」），
+        /// 用普通灰字；提示 / 警告 / 错误 / 成功里的细节是数据（异常信息、文件路径），
+        /// 放进等宽框。句子塞进等宽框读起来像日志，路径混在正文里又分不清从哪到哪。
+        /// </remarks>
         private static AppDialog Create (Window owner, AppDialogKind kind,
-                                         string title, string message, string detail) {
+                                         string title, string message, string detail,
+                                         bool detailIsNote = false) {
             AppDialog dlg = new AppDialog();
 
             if (owner != null && owner.IsLoaded) dlg.Owner = owner;
             else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-            dlg.txtTitle.Text = string.IsNullOrWhiteSpace(title) ? "提示" : title;
+            dlg.frame.Title = string.IsNullOrWhiteSpace(title) ? "提示" : title;
             dlg.txtMessage.Text = message ?? "";
 
             if (!string.IsNullOrWhiteSpace(detail)) {
-                dlg.txtDetail.Text = detail;
-                dlg.detailBox.Visibility = Visibility.Visible;
+                if (detailIsNote) {
+                    dlg.txtNote.Text = detail;
+                    dlg.txtNote.Visibility = Visibility.Visible;
+                } else {
+                    dlg.txtDetail.Text = detail;
+                    dlg.detailBox.Visibility = Visibility.Visible;
+                }
             }
 
-            dlg.kindBar.Background = dlg.KindBrush(kind);
+            // 色条、图标底色、图标符号按性质一起换——三处颜色不一致的话，人会不知道该信哪个
+            Brush brush = dlg.KindBrush(kind);
+            dlg.frame.Accent = brush;
+            dlg.iconCircle.Background = brush;
+            dlg.txtIcon.Text = kind switch {
+                AppDialogKind.Success => "✓",
+                AppDialogKind.Warning => "!",
+                AppDialogKind.Error   => "!",
+                _                     => "i",
+            };
             return dlg;
         }
 
-        /// <summary>性质对应的色带画刷；主题里缺资源时回落到强调色。</summary>
+        /// <summary>性质对应的画刷；主题里缺资源时回落到强调色。</summary>
         /// <param name="kind">性质。</param>
         /// <returns>画刷。</returns>
         private Brush KindBrush (AppDialogKind kind) {
             string key = kind switch {
+                AppDialogKind.Success => "SF.Brush.Status.Success",
                 AppDialogKind.Warning => "SF.Brush.Status.Warning",
                 AppDialogKind.Error   => "SF.Brush.Status.Error",
                 _                     => "SF.Brush.Accent.Default"
             };
 
-            try {
-                return (Brush)FindResource(key);
-            } catch {
-                return (Brush)FindResource("SF.Brush.Accent.Default");
-            }
+            return TryFindResource(key) as Brush ?? (Brush)FindResource("SF.Brush.Accent.Default");
+        }
+
+        /// <summary>右上角 ×：等同取消。</summary>
+        private void Frame_CloseRequested (object sender, RoutedEventArgs e) {
+            _choice = AppDialogChoice.Cancel;
+            DialogResult = false;
         }
 
         /// <summary>主按钮。</summary>

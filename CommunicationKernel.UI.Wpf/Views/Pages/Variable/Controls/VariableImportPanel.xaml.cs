@@ -204,7 +204,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             if (_plan.ClearCount > 0) {
                 // 委托父页面弹出确认对话框；确认后由父页面调用 ExecuteImport()
                 ConfirmClearRequested?.Invoke(
-                    "注意",
+                    "清空后导入",
                     "将先删除目标范围内已有的 " + _plan.ClearCount + " 条变量，再导入 "
                     + _plan.Items.Count + " 条。删除的不可恢复，请确认已备份。");
                 return;

@@ -71,7 +71,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.MesMonitor {
             if (ok) Finish(_vm.Remove());
         }
 
-        /// <summary>取消。</summary>
+        /// <summary>取消（含右上角 ×）。</summary>
         private void Cancel_Click (object sender, RoutedEventArgs e) => DialogResult = false;
 
         /// <summary>成功就关；失败把原因写在弹窗里，不关——人还要看着它改。</summary>

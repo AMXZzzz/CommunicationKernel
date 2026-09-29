@@ -468,7 +468,8 @@
                     Style="{StaticResource SF.Style.PrimaryButton}" Command="{Binding AddCommand}"/>
         </StackPanel>
 
-        <!-- ============= 遮罩 + 编辑面板 / 消息框 ============= -->
+        <!-- ============= 遮罩 + 编辑面板 ============= -->
+        <!-- 提示框不在这里：统一用 AppDialog（模态窗口），它不会把开着的编辑面板收掉 -->
         <Border x:Name="editOverlay"
                 Grid.Row="0" Grid.RowSpan="2"
                 Background="{StaticResource SF.Brush.Overlay}"
@@ -480,12 +481,6 @@
                                         VerticalAlignment="Center"
                                         Visibility="Collapsed"
                                         MouseLeftButtonDown="Panel_MouseLeftButtonDown"/>
-
-                <controls:AppMessageDialog x:Name="msgDialog"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Visibility="Collapsed"
-                                           MouseLeftButtonDown="Panel_MouseLeftButtonDown"/>
             </Grid>
         </Border>
     </Grid>

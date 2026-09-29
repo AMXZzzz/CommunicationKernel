@@ -195,7 +195,8 @@ public partial class App : Application {
         //
         // 这一处<b>刻意</b>仍用系统 MessageBox，不用 AppDialog：走到这里说明启动
         // 已经失败，主题资源、主窗口都未必就绪，再去构造一个自绘窗口可能二次抛异常，
-        // 那样连这条原因都看不到了。其余地方一律用 AppDialog。
+        // 那样连这条原因都看不到了。其余地方一律用 AppDialog（全局异常处理里 AppDialog
+        // 自己弹不出来时，同样退回系统 MessageBox）。
         MessageBox.Show(
             "应用启动失败：\n\n" + ex.Message,
             "启动错误", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -217,7 +218,15 @@ public partial class App : Application {
         // UI 线程异常：弹框提示并标记已处理，避免单个界面异常拖垮整个进程
         DispatcherUnhandledException += (_, args) => {
             TryLog("UI", args.Exception);
-            AppDialog.Error(MainWindow, "错误", "发生未处理的界面异常。", args.Exception.Message);
+            try {
+                AppDialog.Error(MainWindow, "错误", "发生未处理的界面异常。", args.Exception.Message);
+            } catch (Exception dialogEx) {
+                // 弹窗自己坏了（例如弹窗样式加载失败）：原异常很可能就是它，再用它报错只会在这里
+                // 二次抛出、进程直接退出。退回系统 MessageBox，至少让人看到原因
+                TryLog("UI", dialogEx);
+                MessageBox.Show("发生未处理的界面异常：\n\n" + args.Exception.Message,
+                    "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
             args.Handled = true;
         };
 

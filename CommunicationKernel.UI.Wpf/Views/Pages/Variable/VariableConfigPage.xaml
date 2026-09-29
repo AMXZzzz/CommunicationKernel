@@ -51,7 +51,7 @@
             </Border>
         </Grid>
 
-        <!-- 遮罩 + 编辑 / 批量 / 导入导出 / 消息弹层 -->
+        <!-- 遮罩 + 编辑 / 批量 / 导入导出弹层。提示框不在这里：统一用 AppDialog（模态窗口），不会把开着的弹层收掉 -->
         <Border x:Name="editOverlay"
                 Grid.Row="0" Grid.RowSpan="2"
                 Background="#99000000"
@@ -77,11 +77,6 @@
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
                                           Visibility="Collapsed"/>
-
-                <controls:AppMessageDialog x:Name="msgDialog"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Visibility="Collapsed"/>
             </Grid>
         </Border>
     </Grid>

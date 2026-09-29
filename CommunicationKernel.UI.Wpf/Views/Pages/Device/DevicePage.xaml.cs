@@ -68,7 +68,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             editPanel.ProtocolResolver   = protocols;
             editPanel.SerialPortProvider = serialPorts;
             WireEditPanel();
-            WireMessageDialog();
 
             // Loaded / Unloaded 成对管理单例 ViewModel 的订阅：
             // 页面重新进入可视树时恢复订阅，离开时立即退订，杜绝重复处理器累积
@@ -156,7 +155,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
 
         /// <summary>ViewModel 请求显示错误。</summary>
         /// <param name="msg">错误文字。</param>
-        private void OnRequestShowError (string msg) => ShowWarning("提示", msg ?? "");
+        /// <remarks>
+        /// 用模态的 AppDialog：此前是页面内的消息弹层，弹出时先把编辑面板收掉——
+        /// 人刚填的一屏参数就这么没了。模态窗口压在上面，面板原样留着。
+        /// </remarks>
+        private void OnRequestShowError (string msg) =>
+            AppDialog.Warn(Window.GetWindow(this), "提示", msg ?? "");
 
         /// <summary>删除确认：弹出确认框，问清要不要连带删变量。</summary>
         /// <param name="ask">设备与它名下的变量条数。</param>
@@ -207,74 +211,19 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
         /// <param name="isNew">true 为新增，false 为编辑。</param>
         /// <param name="info">编辑模式下用于回填的设备；新增时为 null。</param>
         private void ShowEditPanel (bool isNew, DeviceInfo info) {
-            HideMessageDialogOnly();
-
             editPanel.LoadData(isNew ? new DeviceInfo() : info, isNew);
             editPanel.Visibility = Visibility.Visible;
             editOverlay.Visibility = Visibility.Visible;
         }
 
-        /// <summary>收起编辑面板，并在没有其它弹层时一并收起遮罩。</summary>
+        /// <summary>收起编辑面板与遮罩。</summary>
         private void CloseEditPanel () {
             editPanel.Visibility = Visibility.Collapsed;
-            HideOverlayIfIdle();
-        }
-
-        // ============================================================================
-        // 消息框
-        // ============================================================================
-
-        /// <summary>订阅通用消息框的按钮事件。</summary>
-        private void WireMessageDialog () {
-            msgDialog.CloseRequested     += CloseMessageDialog;
-            msgDialog.PrimaryRequested   += CloseMessageDialog;
-            msgDialog.SecondaryRequested += CloseMessageDialog;
-        }
-
-        /// <summary>弹出警告消息框。</summary>
-        /// <param name="title">标题。</param>
-        /// <param name="message">正文。</param>
-        private void ShowWarning (string title, string message) {
-            // 先收起编辑面板，再显示消息，与变量页一致
-            editPanel.Visibility = Visibility.Collapsed;
-
-            msgDialog.Setup(
-                AppMessageKind.Warning,
-                title,
-                message,
-                detail: null,
-                primaryText: "确定",
-                secondaryText: null,
-                showSecondary: false);
-
-            msgDialog.Visibility = Visibility.Visible;
-            editOverlay.Visibility = Visibility.Visible;
-        }
-
-        /// <summary>关闭消息框并收起遮罩。</summary>
-        private void CloseMessageDialog () {
-            HideMessageDialogOnly();
-            HideOverlayIfIdle();
-        }
-
-        /// <summary>只收起消息框，保留遮罩——编辑面板可能还开着。</summary>
-        private void HideMessageDialogOnly () => msgDialog.Visibility = Visibility.Collapsed;
-
-        /// <summary>仅当编辑面板与消息框都已收起时才隐藏遮罩。</summary>
-        /// <remarks>无条件隐藏会在两个弹层交替时闪一下露出底下的卡片列表。</remarks>
-        private void HideOverlayIfIdle () {
-            bool busy = editPanel.Visibility == Visibility.Visible
-                     || msgDialog.Visibility == Visibility.Visible;
-
-            if (!busy) editOverlay.Visibility = Visibility.Collapsed;
-        }
-
-        /// <summary>点击遮罩空白处：收起编辑面板与消息框。</summary>
-        private void EditOverlay_MouseLeftButtonDown (object sender, MouseButtonEventArgs e) {
-            editPanel.Visibility = Visibility.Collapsed;
-            HideMessageDialogOnly();
             editOverlay.Visibility = Visibility.Collapsed;
         }
+
+        /// <summary>点击遮罩空白处：收起编辑面板。</summary>
+        private void EditOverlay_MouseLeftButtonDown (object sender, MouseButtonEventArgs e) => CloseEditPanel();
 
         /// <summary>吞掉面板内的点击，避免冒泡到遮罩把面板关掉。</summary>
         private void Panel_MouseLeftButtonDown (object sender, MouseButtonEventArgs e) => e.Handled = true;

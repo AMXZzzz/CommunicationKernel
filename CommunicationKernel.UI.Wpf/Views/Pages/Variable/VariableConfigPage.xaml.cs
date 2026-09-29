@@ -23,35 +23,8 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
     /// 业务（CRUD / 写入）全部在 <see cref="VariablePageViewModel"/>。
     /// </summary>
     public partial class VariableConfigPage : Page {
-        /// <summary>
-        /// 消息框的待办动作。
-        /// </summary>
-        /// <remarks>
-        /// 主题消息框是异步的（点确定才回调），确认后要做什么必须先记下来。
-        /// 只有一个待办槽位——同时只允许一个弹层，不会有第二件事在排队。
-        /// </remarks>
-        private enum MsgPending {
-
-            /// <summary>无待办，点确定只是关掉。</summary>
-            None,
-
-            /// <summary>确认后清空当前设备的变量再导入。</summary>
-            ImportClear
-        }
-
         /// <summary>页面 ViewModel，单例——切页不重建，因此订阅必须成对退订。</summary>
         private readonly VariablePageViewModel _vm;
-        /// <summary>最近一次导出的文件路径，供成功提示里的「打开目录」使用。</summary>
-        private string _lastExportPath;
-        /// <summary>
-        /// 通用消息框当前代表哪一个待决操作。
-        /// </summary>
-        /// <remarks>
-        /// 同一个消息框被导入确认、导出成功等多处复用，
-        /// 按钮回调必须靠本字段判断"这次点的确定是要干什么"，
-        /// 否则点确定会执行上一次遗留的动作。关闭弹层时务必清回 None。
-        /// </remarks>
-        private MsgPending _msgPending;
 
         /// <summary>是否已订阅单例 ViewModel 的事件，保证订阅/退订幂等。</summary>
         private bool _vmWired;
@@ -212,15 +185,6 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
                 importPanel.ImportSucceeded += OnImportSucceeded;
                 importPanel.InfoRequested += OnPanelInfo;
             }
-
-            if (msgDialog != null) {
-                msgDialog.CloseRequested -= OnMsgClose;
-                msgDialog.PrimaryRequested -= OnMsgPrimary;
-                msgDialog.SecondaryRequested -= OnMessageSecondary;
-                msgDialog.CloseRequested += OnMsgClose;
-                msgDialog.PrimaryRequested += OnMsgPrimary;
-                msgDialog.SecondaryRequested += OnMessageSecondary;
-            }
         }
 
         // ============================================================================
@@ -350,31 +314,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             ShowExportSuccess(path, count);
         }
 
-        /// <summary>
-        /// 弹出导出成功框，附带「打开目录」次按钮。
-        /// </summary>
-        /// <remarks>
-        /// 记住 <see cref="_lastExportPath"/> 是必须的：次按钮的回调拿不到参数，
-        /// 只能从字段读路径。同时把 pending 清成 None——
-        /// 这个框的主按钮只是确认，不该触发任何待决动作。
-        /// </remarks>
+        /// <summary>弹出导出成功框：路径放在等宽框里，附带「打开目录」。</summary>
         private void ShowExportSuccess (string path, int count) {
-            if (msgDialog == null)
-                return;
-            // 记住路径，次按钮用来开资源管理器
-            _lastExportPath = path;
-            _msgPending = MsgPending.None;
-            // 路径放详情框，次按钮用于打开目录
-            msgDialog.Setup(
-                AppMessageKind.Success,
-                "导出完成",
-                "已导出 " + count + " 条变量",
-                path,
-                primaryText: "确定",
-                secondaryText: "打开目录",
-                showSecondary: true,
-                detailAsBox: true);
-            ShowPanel(msgDialog);
+            if (AppDialog.Success(Window.GetWindow(this), "导出完成", "已导出 " + count + " 条变量",
+                                  path, actionText: "打开目录"))
+                OpenFolderOf(path);
         }
 
         /// <summary>打开导入弹层，以当前所选设备作为默认导入范围。</summary>
@@ -390,78 +334,36 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
         private void CloseImport () => HidePanel(importPanel);
 
         /// <summary>
-        /// 导入前的覆盖确认。
+        /// 导入前的清空确认。
         /// </summary>
         /// <remarks>
-        /// 导入会覆盖当前范围内的变量，且不可撤销，因此必须二次确认。
-        /// 置 <c>MsgPending.ImportClear</c> 让主按钮回调知道该执行导入——
-        /// 消息框是复用的，不靠这个标记就分不清这次的确定是要干什么。
+        /// 清空不可撤销，必须二次确认。确认框是模态的，确认之后直接在这里执行导入——
+        /// 此前是页面内弹层，得先记一个「待办动作」等按钮回调，记错或忘了清就会误触发一次清空导入。
+        /// 导入弹层留在确认框后面，取消后人还能改选项。
         /// </remarks>
+        /// <param name="title">标题。</param>
+        /// <param name="detail">将删除几条、导入几条。</param>
         private void OnImportConfirmClear (string title, string detail) {
-            if (msgDialog == null)
-                return;
-            // 记下 pending，主按钮确认后才真正 ExecuteImport
-            _msgPending = MsgPending.ImportClear;
-            msgDialog.Setup(
-                AppMessageKind.Warning,
-                title,
-                "导入将覆盖当前范围内变量",
-                detail,
-                primaryText: "继续导入",
-                secondaryText: "取消",
-                showSecondary: true);
-            ShowPanel(msgDialog);
+            if (AppDialog.Confirm(Window.GetWindow(this), title, "导入前将清空目标范围内已有的变量。",
+                                  detail, okText: "继续导入", danger: true))
+                importPanel?.ExecuteImport();
         }
 
         /// <summary>导入成功：先刷表与左侧计数，再弹成功框。</summary>
         /// <remarks>先刷新再弹框——反过来会让操作员点掉提示后才看到数据变化。</remarks>
         private void OnImportSucceeded (int count) {
-            // 先刷表和左侧计数，再弹成功框
             RefreshList();
-            if (msgDialog == null)
-                return;
-            _msgPending = MsgPending.None;
-            msgDialog.Setup(
-                AppMessageKind.Success,
-                "导入完成",
-                "已导入 " + count + " 条变量",
-                detail: null,
-                primaryText: "确定",
-                showSecondary: false);
-            ShowPanel(msgDialog);
+            AppDialog.Success(Window.GetWindow(this), "导入完成", "已导入 " + count + " 条变量");
         }
 
-        /// <summary>
-        /// 消息框主按钮：取出待决动作并执行。
-        /// </summary>
-        /// <remarks>
-        /// <b>先取出再清空，然后才执行。</b>执行中若再次弹框（例如导入失败提示），
-        /// 残留的 pending 会让那个框的确定又跑一次导入。
-        /// </remarks>
-        private void OnMsgPrimary () {
-            MsgPending pending = _msgPending;
-            _msgPending = MsgPending.None;
-            HidePanel(msgDialog);
-            // 导入前清空确认：用户点确定后才真正写入
-            if (pending == MsgPending.ImportClear)
-                importPanel?.ExecuteImport();
-        }
-
-        /// <summary>消息框取消/关闭：清掉待决动作，避免下次误触发。</summary>
-        private void OnMsgClose () {
-            // 取消/关框：清掉 pending，避免下次误触发导入
-            _msgPending = MsgPending.None;
-            HidePanel(msgDialog);
-        }
-
-        /// <summary>次按钮，目前只用于「打开导出目录」。</summary>
+        /// <summary>用资源管理器打开导出文件所在的目录。</summary>
+        /// <param name="path">导出的文件。</param>
         /// <remarks>目录可能在弹框期间被删掉，因此打开前要再确认一次存在性。</remarks>
-        private void OnMessageSecondary () {
-            // 次按钮只用于「打开导出目录」
-            if (string.IsNullOrEmpty(_lastExportPath))
+        private void OpenFolderOf (string path) {
+            if (string.IsNullOrEmpty(path))
                 return;
 
-            string dir = Path.GetDirectoryName(_lastExportPath);
+            string dir = Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) {
                 ShowInfo("提示", "目录不存在或已被删除");
                 return;
@@ -507,20 +409,23 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
         private void OnPanelInfo (string title, string message) =>
             ShowInfo(title, message);
 
-        /// <summary>弹一个只有确定按钮的信息框。</summary>
+        /// <summary>
+        /// 弹一个只有确定按钮的提示框。
+        /// </summary>
+        /// <remarks>
+        /// 模态窗口压在页面上，<b>不收起</b>开着的编辑 / 批量 / 导入弹层——
+        /// 此前是页面内的消息弹层，弹出时先把它们全收掉，人刚填的内容就没了。
+        /// 标题带「失败」的按错误显示（红色），其余按提示：提示来自 ViewModel 与子面板，
+        /// 它们只给标题和正文，性质只能从标题看出来。
+        /// </remarks>
         private void ShowInfo (string title, string message) {
-            if (msgDialog == null)
-                return;
-            // 普通提示不带 pending，避免和导入确认串台
-            _msgPending = MsgPending.None;
-            msgDialog.Setup(
-                AppMessageKind.Info,
-                title ?? "提示",
-                message ?? "",
-                detail: null,
-                primaryText: "确定",
-                showSecondary: false);
-            ShowPanel(msgDialog);
+            Window owner = Window.GetWindow(this);
+            title = string.IsNullOrWhiteSpace(title) ? "提示" : title;
+
+            if (title.Contains("失败"))
+                AppDialog.Error(owner, title, message ?? "");
+            else
+                AppDialog.Info(owner, title, message ?? "");
         }
 
         /// <summary>点击遮罩空白处关闭全部弹层。</summary>
@@ -560,15 +465,10 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             SetCollapsed(batchPanel);
             SetCollapsed(exportPanel);
             SetCollapsed(importPanel);
-            SetCollapsed(msgDialog);
         }
 
-        /// <summary>关闭全部弹层与遮罩，并清掉待决操作。</summary>
-        /// <remarks>清 pending 是关键：不清的话下次弹消息框点确定，
-        /// 会执行上一次遗留的动作（例如意外触发一次清空导入）。</remarks>
+        /// <summary>关闭全部弹层与遮罩。</summary>
         private void CloseAllPanels () {
-            // 点遮罩关闭时清掉导入确认 pending
-            _msgPending = MsgPending.None;
             HideAllPanels();
             if (editOverlay != null)
                 editOverlay.Visibility = Visibility.Collapsed;
@@ -579,8 +479,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
         private void HideOverlayIfIdle () {
             bool busy =
                 IsShown(editPanel) || IsShown(batchPanel) ||
-                IsShown(exportPanel) || IsShown(importPanel) ||
-                IsShown(msgDialog);
+                IsShown(exportPanel) || IsShown(importPanel);
 
             // 仍有弹层则保留遮罩
             if (!busy && editOverlay != null)

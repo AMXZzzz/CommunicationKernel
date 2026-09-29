@@ -43,7 +43,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
             if (owner != null && owner.IsLoaded) dlg.Owner = owner;
             else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-            dlg.txtTitle.Text = string.IsNullOrWhiteSpace(name) ? "删除设备" : "删除设备「" + name + "」";
+            dlg.frame.Title = string.IsNullOrWhiteSpace(name) ? "删除设备" : "删除设备「" + name + "」";
             dlg.runRoute.Text = routeId ?? string.Empty;
             dlg.runWhat.Text = onEngine
                 ? " 的本地配置，并从引擎注销该路由。"
@@ -75,7 +75,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Controls {
         /// <summary>确认。</summary>
         private void Ok_Click (object sender, RoutedEventArgs e) => DialogResult = true;
 
-        /// <summary>取消。</summary>
+        /// <summary>取消（含右上角 ×）。</summary>
         private void Cancel_Click (object sender, RoutedEventArgs e) => DialogResult = false;
     }
 }

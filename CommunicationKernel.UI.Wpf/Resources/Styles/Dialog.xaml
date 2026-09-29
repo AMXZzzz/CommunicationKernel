@@ -1,0 +1,113 @@
+<!--
+  文件: Resources/Styles/Dialog.xaml
+  层级: UI 层 — WPF 样式
+  作用: 所有弹窗共用的外观：弹窗窗口本身（SF.Style.DialogWindow）与外框 DialogFrame 的模板。
+
+  样子（与页面上的编辑弹层一致）:
+    标题栏  浅一档的底色、性质色条 + 标题 + 灰色副标题，右上角 ×
+    正文    面板底色
+    底栏    深一档的底色，右对齐一排按钮（主按钮在最右）
+  外框只在这里定义一次，四个弹窗窗口都套它——改样式只改这里。
+-->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="clr-namespace:CommunicationKernel.UI.Wpf.Views.Controls">
+
+    <!-- 弹窗窗口：无边框、透明底（圆角与阴影由 DialogFrame 画）、不进任务栏、高度随内容。
+         WindowStartupLocation 不是依赖属性，样式里设不了（设了整个样式加载失败，
+         表现为「找不到资源 SF.Style.DialogWindow」）——各窗口自己写 WindowStartupLocation="CenterOwner" -->
+    <Style x:Key="SF.Style.DialogWindow" TargetType="Window">
+        <Setter Property="WindowStyle" Value="None"/>
+        <Setter Property="AllowsTransparency" Value="True"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="ResizeMode" Value="NoResize"/>
+        <Setter Property="ShowInTaskbar" Value="False"/>
+        <Setter Property="SizeToContent" Value="Height"/>
+        <Setter Property="FontFamily" Value="{StaticResource SF.Font.Ui}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+    </Style>
+
+    <!-- 标题栏右上角的 ×：透明底，悬停泛白 -->
+    <Style x:Key="SF.Style.DialogCloseButton" TargetType="Button">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="Transparent" CornerRadius="6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource SF.Brush.Bg.Surface}"/>
+                            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 弹窗外框 -->
+    <Style TargetType="{x:Type controls:DialogFrame}">
+        <Setter Property="Accent" Value="{StaticResource SF.Brush.Accent.Default}"/>
+        <Setter Property="Padding" Value="20,18"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type controls:DialogFrame}">
+                    <!-- Margin 给阴影留地方：窗口是透明的，阴影画在窗口范围之内 -->
+                    <Border Background="{StaticResource SF.Brush.Bg.Surface}"
+                            BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                            BorderThickness="1" CornerRadius="10" Margin="12">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="Black"/>
+                        </Border.Effect>
+                        <DockPanel>
+                            <!-- 标题栏 -->
+                            <Border DockPanel.Dock="Top"
+                                    Background="{StaticResource SF.Brush.Bg.Hover}"
+                                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                    BorderThickness="0,0,0,1"
+                                    CornerRadius="10,10,0,0"
+                                    Padding="18,14">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,36,0">
+                                        <Border Width="3" Height="16" CornerRadius="2" Margin="0,0,8,0"
+                                                Background="{TemplateBinding Accent}"/>
+                                        <TextBlock Text="{TemplateBinding Title}" FontSize="15" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                        <TextBlock Text="{TemplateBinding SubTitle}" Margin="10,0,0,0" FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                    </StackPanel>
+                                    <Button x:Name="PART_Close" Content="×" HorizontalAlignment="Right"
+                                            ToolTip="关闭" Style="{StaticResource SF.Style.DialogCloseButton}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 底栏 -->
+                            <Border DockPanel.Dock="Bottom"
+                                    Background="{StaticResource SF.Brush.Bg.App}"
+                                    BorderBrush="{StaticResource SF.Brush.Border.Default}"
+                                    BorderThickness="0,1,0,0"
+                                    CornerRadius="0,0,10,10"
+                                    Padding="20,14">
+                                <ContentPresenter Content="{TemplateBinding Footer}"/>
+                            </Border>
+
+                            <!-- 正文 -->
+                            <ContentPresenter Margin="{TemplateBinding Padding}"/>
+                        </DockPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

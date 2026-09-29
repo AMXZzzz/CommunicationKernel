@@ -90,6 +90,8 @@
 - **编辑保存不能拿表单对象整条替换**：表单上没有的字段（轮询开关、周期、模板标记）会全回到默认值。
   在原对象上只改表单管的那几项（WPF `VariableItem.EditedBy`）。
 - **异步到达的数据不能重置正在编辑的表单**（例如协议清单晚到时把编辑中的设备改成第一个协议）。
+- **WPF 弹窗只有一种长相**：提示 / 确认用 `AppDialog`，专用弹窗套 `DialogFrame`，样式只在 `Resources/Styles/Dialog.xaml`。
+  不用系统 `MessageBox`、不在页面里摆弹层。样式 Setter 只能设依赖属性（`WindowStartupLocation` 就不是），设错了运行时才报「找不到资源」。
 - **`IHostedService.StartAsync` 是串行 `await`**。在里面 `await` 长循环，排在后面的 HostedService 与
   `ApplicationStarted` 回调都不会执行。一律 `Task.Run` 后立即返回。
 - **即发即忘的事件不缓存。** 在组合根里触发这类操作（如 `IDeviceService.Load()`）之前，
