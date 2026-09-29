@@ -17,7 +17,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWpf>true</UseWpf>
     <!--
-      只为托盘图标（Services/Shell/WpfTrayIcon.cs）。WPF 自身没有托盘 API，
+      只为托盘图标（Views/Shell/WpfTrayIcon.cs）。WPF 自身没有托盘 API，
       官方做法就是用 WinForms 的 NotifyIcon。
       不增加产物体积：自包含发布带的是整个 Windows 桌面运行时，
       WinForms 的那几个程序集本来就在里面（见「打包发布」文档）。

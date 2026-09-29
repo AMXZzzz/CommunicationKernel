@@ -59,9 +59,9 @@
 | | 形态 A：SDK 嵌入 | 形态 B：独立宿主 |
 |---|---|---|
 | 上位机在哪 | 与 PLC 通讯的同一台机器 | 另一台机器 |
-| 进程数 | 1（WebMaster 或自有程序直连） | 2（上位机 + Hosting.App） |
-| 通讯方式 | 进程内 Runtime，或 WebMaster 回环 gRPC | gRPC over HTTP/2 |
-| 插件目录 | 嵌入 SDK 时不需要；WebMaster 需要 | 需要 |
+| 进程数 | 1（Web 版 / 桌面版自带引擎，或自有程序直连） | 2（上位机 + Hosting.App） |
+| 通讯方式 | 进程内 Runtime，或 Web 版 / 桌面版的回环 gRPC | gRPC over HTTP/2 |
+| 插件目录 | 嵌入 SDK 时不需要；Web 版 / 桌面版需要 | 需要 |
 | 协议解析发生在 | 上位机进程内 | **Hosting.App 所在机器** |
 | 典型场景 | 树莓派上跑控制程序直连 PLC | 现场网关 + 远端上位机 |
 
@@ -69,19 +69,20 @@
 
 用一句话判断：**跑界面的那台机器，是不是就是接 PLC 那台？**
 
-- **是** → 形态 A。Windows 本机监控用 `UI.WebMaster`（已内嵌宿主）。
+- **是** → 形态 A。Windows 本机监控用 Web 版（`UI.WebMaster`）或桌面版（`UI.Wpf`），两者都已内嵌宿主。
   树莓派上自有控制程序直连 PLC 则引用 `Core.EngineRuntime`，不需要 gRPC。
 - **不是** → 形态 B，直接看 [实战走查](#实战走查树莓派当现场网关远端电脑当上位机)。
   最典型的就是「树莓派在车间接 PLC，人在办公室用电脑看」。
 
 多台上位机同时访问同一批 PLC 时只能用形态 B——
 形态 A 里每个进程各自持有串口/socket，两个进程会直接抢同一个句柄。
+（同一台 Windows 上同时开 Web 版和桌面版不算：后开的那个发现本机已有引擎，就共用它，不会再起一份。）
 
 ---
 
 ## 形态 A：把内核当 SDK 嵌进上位机
 
-有界面的本机监控走 `UI.WebMaster`（同进程 Hosting.App，不必再开 exe）。
+有界面的本机监控走 Web 版 `UI.WebMaster` 或桌面版 `UI.Wpf`（同进程带起引擎，不必再开 Hosting.App.exe）。
 
 下面是**无界面程序**直连 PLC 的写法：不经过 gRPC，编译期交出工厂。
 树莓派控制程序属于这一类。
@@ -326,14 +327,18 @@ systemctl status communication-kernel
 
 ### 第 5 步：PC 侧指向树莓派
 
-启动 WPF 或 Web 上位机，到**系统设置**页把 Host 地址改成
-`http://<树莓派IP>:5000`，点「测试连接」确认通了再保存。
+启动**桌面版（WPF）**，到**系统设置**页把 Host 地址改成
+`http://<树莓派IP>:5000`，点「测试连接」确认通了再保存，重启桌面版生效。
+测试连接走临时客户端，不会把正在用的会话切走。
 
-Web 上位机本机默认是 `http://localhost:64000`（Blazor Server，跑在办公室这台 PC 上，
-不是树莓派上）。测试连接走临时客户端，不会把正在用的会话切走。
+地址指向别的机器时，桌面版**不在本机起引擎**，只连过去（设置页会写明「远端」）；
+改回 `http://localhost:5000` 并重启，才会重新在本机带起引擎。
 
-Web 与 WPF 各有一份自己的配置，互不影响。保存后写在**该 exe 旁边的 `config/`**
-（例如 `config/settings.json`）。也可以不改界面，直接改该项目的 `appsettings.json`：
+**Web 版不能指向树莓派。** 它总是把引擎带进自己的进程、连本机回环（设置页里没有 Host 地址这一项），
+驱动的是**它所在那台 Windows 电脑旁边**的 PLC；它还带 Windows 托盘，也不能装到树莓派上。
+树莓派网关上的设备，用桌面版连。
+
+桌面版的地址保存后写在**该 exe 旁边的 `config/settings.json`**。也可以不改界面，直接改 `appsettings.json`：
 
 ```json
 "Hosting.App": { "Address": "http://192.168.1.50:5000" }

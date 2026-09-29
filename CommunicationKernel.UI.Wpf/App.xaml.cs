@@ -4,20 +4,18 @@
 // 文件: App.xaml.cs
 // 层级: UI 层 — WPF 应用程序启动入口（组合根 Composition Root）
 // 作用: 构建 IHost + DI 容器，注册所有服务、ViewModel、Page；
-//       从 settings.json / 本项目 appsettings.json 读取 Hosting.App 地址；
-//       启动主机后预加载设备列表并显示主窗口。
-// 启动顺序:
+//       从 settings.json / 本项目 appsettings.json 读取宿主地址，按需在本进程带起通讯引擎；
+//       启动主机后预加载设备列表、起后台循环，显示主窗口并挂托盘。
+// 启动顺序（详见 架构.md §8.1，每一步的先后都有理由，写在各步注释里）:
 //   Application_Startup
-//     → WpfAppSettings.ReadAddress() 读 config/settings.json / appsettings.json
-//     → IHostBuilder.Build()
-//       → DI 注册: HostingClient（使用持久化地址）
-//       → DI 注册: IDeviceService / IVariableService / IProtocolResolver / IAppLogger
-//       → DI 注册: ViewModels（Device / Log / Variable / DataMonitor / Settings）
-//       → DI 注册: Pages（DataMonitor / Device / Variable / Log / Settings）
-//       → DI 注册: MainWindow（单例）
+//     → IHostBuilder.Build()：设备 / 变量 / 产线 / MES / 模板 各服务与 ViewModel、七个页面、MainWindow
 //     → host.StartAsync()
-//     → IDeviceService.Load() 后台预加载路由列表
-//     → 显示 MainWindow
+//     → EmbeddedEngineHost.StartAsync()：地址是本机回环且没有别的引擎在跑时，本进程起一份
+//     → DeviceListModel 先建，再 IDeviceService.Load() 后台对账
+//     → VariableLiveValueModel 先建，再 VariablePollingService.Start()
+//     → HostingSessionService.Start()：每 10 秒健康检查
+//     → DeviceAutoConnector.Start()：每 5 秒把本地有、宿主没有的设备注册回去
+//     → 显示 MainWindow，挂托盘（关窗口收进托盘，不退出）
 // -----------------------------------------------------------------------------
 
 using System;
@@ -69,7 +67,7 @@ public partial class App : Application {
     /// <summary>
     /// 托盘图标。关主窗口时收进托盘而不是退出——后台的轮询与保持还得接着跑。
     /// </summary>
-    private Services.Shell.WpfTrayIcon _tray;
+    private Views.Shell.WpfTrayIcon _tray;
 
     // =========================================================================
     // 启动
@@ -188,7 +186,7 @@ public partial class App : Application {
         // 7. 挂托盘。必须在窗口显示<b>之后</b>：它要接管窗口的 Closing 事件，
         //    而这之前窗口可能还没准备好接事件。托盘建不起来不影响使用，
         //    只是关窗口即退出（见 WpfTrayIcon.Attach）
-        _tray = new Services.Shell.WpfTrayIcon(_host.Services.GetService<IAppLogger>());
+        _tray = new Views.Shell.WpfTrayIcon(_host.Services.GetService<IAppLogger>());
         _tray.Attach(mainWindow);
       } catch (Exception ex) {
         // Application_Startup 是 async void：首个 await 之后抛出的异常

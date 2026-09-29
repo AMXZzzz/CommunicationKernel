@@ -32,16 +32,20 @@ L1  Core.Transport + 传输插件 字节级收发（Tcp / Serial）
 L0  Core.Abstractions         契约根，零工程引用
 ```
 
-## 两种运行形态
+## 运行形态
 
-| | 形态 A | 形态 B |
-|---|---|---|
-| 谁持有引擎 | `UI.WebMaster` 同进程带上 `Hosting.App` | 现场独立 `Hosting.App.exe` |
-| 口 | Blazor `:64000` + gRPC `:5000` | 仅 gRPC `:5000` |
-| UI 怎么连 | `HostingClient` → `127.0.0.1:5000` | `HostingClient` → 现场地址 |
-| 适用 | 本机监控、手机同一 WiFi | 树莓派网关 + 办公室 WPF；多台上位机 |
+| | Web 版 | 桌面版 | 现场网关 |
+|---|---|---|---|
+| 谁持有引擎 | `UI.WebMaster` 同进程带上 `Hosting.App` | `UI.Wpf` 同进程带起引擎（地址是本机回环时） | 独立 `Hosting.App.exe` |
+| 口 | Blazor `:64000` + gRPC `:5000` | gRPC `127.0.0.1:5000`，**只绑回环** | 仅 gRPC `:5000`（默认 `localhost`，跨机要改监听地址） |
+| UI 怎么连 | `HostingClient` → `127.0.0.1:5000` | `HostingClient` → 设置里的地址 | 桌面版把地址改成现场机器 |
+| 适用 | 本机监控、手机同一 WiFi | 单机上位机 | 树莓派网关 + 办公室桌面版；多台上位机 |
 
-本机同时只能有一份引擎：开着 WebMaster 就不要再开 `Hosting.App.exe`（有互斥量拦着，但会看到启动失败）。
+本机同时只能有一份引擎，由全机唯一的宿主互斥量保证：
+- Web 版或 `Hosting.App.exe` 抢不到就**拒绝启动**（它们是服务端，两份引擎对同一批 PLC 下发是危险的）；
+- 桌面版抢不到就**不起自己的引擎，直接连已经在跑的那个**；地址指向别的机器时也只连接、不在本机起。
+
+两个上位机即使与引擎同进程，也一律经 gRPC 回环访问它，不直接调引擎类型。
 第三方嵌入直连 `EngineRuntime`（`StaticRouteAssemblyService`）见部署文档形态 A。
 
 ## 怎么跑
@@ -50,7 +54,7 @@ L0  Core.Abstractions         契约根，零工程引用
 # 本机上位机（托盘 + 浏览器 :64000，内含宿主 :5000）
 dotnet run --project CommunicationKernel.UI.WebMaster
 
-# 本机再开 WPF，默认连 http://localhost:5000
+# 桌面版：单独开时自带引擎；本机已开着 Web 版时共用它的引擎（默认地址 http://localhost:5000）
 dotnet run --project CommunicationKernel.UI.Wpf
 
 # 无界面现场网关（不要和 WebMaster 同时开）
@@ -65,7 +69,7 @@ Web：`http://localhost:64000`，同一 WiFi 手机 `http://<电脑IP>:64000`。
 
 - 设备配置保存后，后台每 5 秒对账一次，把「本地有配置、宿主上没有」的设备注册上去；
   连不上按 10 → 20 → 40 → 60 秒退避，PLC 上电后自己接上，不必逐台点「连接」。
-  WPF 端「添加」还会当场注册一次，Web 端交给下一拍对账。
+  桌面版「添加」还会当场注册一次；Web 版点「保存并连接」当场连，只点「保存」的交给下一拍对账。
 - 「断开」会从宿主**注销**路由（真的松开串口与 socket），配置保留；本次运行期间后台不再自动连它，
   卡片显示「已断开 · 不自动重连」。点「连接」或「一键连接」恢复；程序重启后照常自动连接。
 - 「一键断开」连同正在后台重试的设备一起保持住——检修、换线时上位机不会再去抢串口。
@@ -101,11 +105,20 @@ protobuf 只有一份：[`Protos/V1/hosting.proto`](Protos/V1/hosting.proto)。
 
 ```bash
 dotnet build CommunicationKernel.slnx -c Release
-dotnet test CommunicationKernel.Tests -c Release
+dotnet test CommunicationKernel.slnx -c Release
 ```
 
+三套测试：
+
+| 工程 | 覆盖 | 目标框架 |
+|---|---|---|
+| `CommunicationKernel.Tests` | 引擎、路由、插件、SDK、公共 API 基线 | `net8.0` |
+| `CommunicationKernel.Tests.WebMaster` | Web 版的服务与存储（可见 WebMaster 的 internal 成员） | `net8.0-windows` |
+| `CommunicationKernel.Tests.Wpf` | 桌面版的服务、存储、ViewModel 与表单模型（不含 XAML 视图） | `net8.0-windows` |
+
 `TreatWarningsAsErrors=true`——未使用的 using、未使用的参数、不可达代码都会让构建失败。
-WPF 只能在 Windows 构建。
+两个上位机（Web 版带 WinForms 托盘）与它们的测试工程都是 `net8.0-windows`，只能在 Windows 构建；
+引擎、插件、SDK 与 `Hosting.App` 是 `net8.0`，可在 Linux / 树莓派上构建运行。
 
 改 `Hosting.Sdk` / `Core.EngineRuntime` 公共 API 须同步 `Tests/ApiBaselines/`：
 
@@ -113,8 +126,10 @@ WPF 只能在 Windows 构建。
 UPDATE_API_BASELINE=1 dotnet test CommunicationKernel.Tests -c Release --filter PublicApiSurface
 ```
 
-> **测试项目是 `net8.0`，`UI.Wpf` 是 `net8.0-windows`，框架不兼容因而无法引用——
-> WPF 层零自动化覆盖。** 改动 `UI.Wpf` 之后必须手动跑一遍界面验证。
+PowerShell 里写作 `$env:UPDATE_API_BASELINE='1'; dotnet test …`。
+
+> 视图层（XAML、Razor 页面）没有自动化测试。改了界面之后要在真程序上走一遍：
+> 桌面版用 UIAutomation 脚本点控件、读文字、截图；Web 版用浏览器；需要设备时用本机的 Modbus 应答器。
 
 ### 压测
 

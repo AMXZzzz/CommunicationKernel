@@ -1,9 +1,14 @@
 #nullable disable
 
 // -----------------------------------------------------------------------------
-// 文件: Services/Shell/WpfTrayIcon.cs
+// 文件: Views/Shell/WpfTrayIcon.cs
 // 层级: UI 层 — WPF 外壳
 // 作用: 右下角托盘图标。关窗口不等于退出——通讯引擎、变量轮询、MES 保持都还在跑。
+//
+// 为什么在 Views/ 而不在 Services/:
+//   它接管主窗口的 Closing、显示 / 隐藏窗口，本身就是界面的一部分，要引用 System.Windows。
+//   规范第 4 条以「Services/ 下不得出现 using System.Windows」判定服务是否认识视图，
+//   放在 Services/ 下会让这条判据失效。
 //
 // 为什么桌面版也需要托盘（与 Web 版 TrayHost 同一个理由）:
 //   这个程序在现场是长期挂着的：变量在轮询、产线在保持启停指令、报警在攒。
@@ -25,7 +30,7 @@ using System.Windows.Forms;
 
 using CommunicationKernel.UI.Wpf.Services.Logging;
 
-namespace CommunicationKernel.UI.Wpf.Services.Shell {
+namespace CommunicationKernel.UI.Wpf.Views.Shell {
 
     /// <summary>托盘图标：显示主界面、退出程序。</summary>
     [SupportedOSPlatform("windows")]

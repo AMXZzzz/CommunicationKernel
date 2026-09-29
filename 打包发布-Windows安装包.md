@@ -462,7 +462,7 @@ WebMaster 自包含发布时会引用 `Hosting.App`（一个框架依赖的 exe 
 | 桌面版：`混进了 CommunicationKernel.Hosting.App.exe` | csproj 的 `DropHostAppHost` 目标没生效 |
 | 桌面版：`自包含发布未生效：缺少运行时文件` | `-r win-x64` 或 `-p:SelfContained=true` 没传到。文件夹式发布不能像 Web 那样靠 exe 体积判断 |
 | 桌面版：`PublishReadyToRun 要求 RuntimeIdentifier` | 手工 `dotnet publish` 没带 `-r win-x64`。走 `build-installer.ps1` 不会遇到 |
-| 桌面版：启动后一直「Host 未连接」 | 5000 端口被占（多半是另一个实例或 Web 版）。任务管理器结束掉，或改 `appsettings.json` 的 `Hosting:GrpcPort` |
+| 桌面版：启动后一直「Host 未连接」 | 5000 端口被别的程序占了（本机开着 Web 版不算：那时桌面版会共用它的引擎）。结束占用者；或在「系统设置」里把宿主地址改成另一个本机端口（如 `http://localhost:5001`）后重启桌面版——内嵌引擎的端口取自这个地址。设置页会说明这次引擎是「本进程自带 / 共用已有 / 远端 / 没起来」中的哪一种 |
 | 桌面版：开机自启起不来引擎 | 自启的工作目录是 `System32`。当前版本已固定内容根，若改过那段需用自启实测 |
 | VS 报`未能找到元数据文件 Hosting.App.dll` | 实为 `NETSDK1150`，见上一节。别去找那个 dll |
 | `Unknown value "x64compatible"` | Inno Setup 版本低于 6.3，升级即可 |

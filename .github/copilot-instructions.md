@@ -20,6 +20,8 @@
   协议层来自 DLL 插件，外层一律禁知帧格式与地址语义。
   UI.WebMaster 把 Hosting.App 带进同一进程，HostingClient 打 127.0.0.1:5000；
   不要再给 Web 做「切换远端 Host 地址」——拆开时只改客户端目标。
+  UI.Wpf 在地址是本机回环时也在进程内带起引擎（`EmbeddedEngineHost`，只绑回环）；本机已有引擎或地址指向别处时只连接。
+  两个 UI 即使与引擎同进程，也一律经 gRPC 回环访问，**不直接调引擎类型**。
 
 ## 结构纪律
 
@@ -46,14 +48,20 @@
   公共 API 禁止返回匿名 `ValueTuple`。
 - 字节序换算一律走 `Hosting.Sdk.ValueCodec` 并显式传入设备配置的 `ByteOrder`，
   禁止直接用 `BitConverter`——本机是小端，协议插件上抛的是大端。
-- 两个 UI 的平行实现**刻意不强行合并**（功能并不对等）；只抽取真正同源的 substrate。
-  **但功能可以不对等、纪律必须对等**，不允许其中一方违纪。
+- 两个 UI 是**完全独立的两个产品**：不抽共享业务层，各写各的；对齐的是**行为**，不是代码。
+  两端唯一共用的是 SDK 里的通讯客户端。同一条规则两端各一份时，文件头写明对应另一端的哪个文件。
+  **实现可以不同、纪律必须对等**，不允许其中一方违纪。
+- **页面只读存储，改动一律走服务或存储自己的方法**；校验写成 `Check / Problem / Validate` 方法，页面与保存共用。
+- **被后台线程读的配置写时复制**（产线：MES 保持循环在后台遍历它）。编辑页拿草稿（`BeginEdit()`），
+  保存只提交改过的，编辑期间被别处保存过的报冲突、不覆盖。
+- **业务规则写在能单测的地方**（服务、存储、模型、表单模型），不写在 code-behind 或 Razor 页面里。
 - 改动 `Hosting.Sdk` / `Core.EngineRuntime` 公共 API 需同步更新 `ApiBaselines/` 并让 diff 进评审。
   用 `UPDATE_API_BASELINE=1 dotnet test --filter PublicApiSurface` 重生成，不要手改。
 - **UI 不得硬编码协议列表或串口列表**。协议来自 `QueryProtocols`，串口来自 `QuerySerialPorts`（列的是宿主机器上的口）。
 - 串口三层命名必须分开：引擎 `SerialPortInfo`、gRPC `SerialPortDescriptor`、SDK `SerialPortDto`。禁止再引入第四个同义类型。
 - Panasonic 的 ProtocolId 是 `panasonic-mewtocol`（TCP 与串口共用），没有 `-tcp` / `-serial` 后缀。
-- `RegisterRoute` 会真正 `ConnectAsync`；连不上则整条路由不入表。UI「添加设备」只写本地配置。
+- `RegisterRoute` 会真正 `ConnectAsync`；连不上则整条路由不入表。保存设备配置不等于连接
+  （WPF「添加」会当场注册一次；Web「保存并连接」才当场连）；两端都有每 5 秒的后台对账补注册，人手动断开的不碰。
   失败用 `RegisterFailureKind` 区分不可达与配置错——不可达应保留配置。
 - 读写互斥在 `RouteEntry.ExecuteExclusiveAsync`（读+写同一把锁，内含串口帧间静默）。
   **不要**再引入 `WriteScheduler` / `SerialIoGate` / `SubscriptionHub`——这三件已经从 Router 层删除。
@@ -73,10 +81,15 @@
 - **`FrameReader` 的残留缓冲，在"读一帧之内"要保留、在"发新请求之前"要丢弃。** 两种相反处理取决于阶段。
   且 `DiscardResidual()` 够不着 socket 的**内核**缓冲——所以还需要 `DrainSocketBuffer()` 与 `_desynced` 标记。
 - **同一个 `KernelErrorCode` 的可重连性必须全链路一致。**
-  `EngineRuntime.ShouldAttemptReconnect`、`ProtocolProbe`、`Hosting.Sdk.RegisterFailure.Classify` 三处不得分叉。
+  引擎 `LinkHealth`、协议层 `ProtocolProbe`、`Hosting.Sdk.RegisterFailure.Classify` 三处不得分叉。
   分叉过一次：引擎准备重连，UI 却已把本地配置删了。
-- **`DeviceRecord → DeviceInfo` 的映射有三个入口**，新增字段必须三处同步。
+  另外，**PLC 回了话（`ProtocolError`）说明链路是通的**——一次写失败不能把设备标成离线（`LinkHealth.Judge`）。
+- **WPF 的 `DeviceRecord → DeviceInfo` 映射有四个入口**（`DeviceConfigStore.Save`、`GrpcDeviceService.ToDeviceInfo`、
+  `GrpcDeviceService.BuildSnapshot`、`DeviceListModel.ApplyItem_OnUi`），新增字段必须四处同步。
   漏一处的表现是"改了能保存、下次打开又变回默认值"，不报任何错。
+- **编辑保存不能拿表单对象整条替换**：表单上没有的字段（轮询开关、周期、小数位、模板标记）会全回到默认值。
+  在原对象上只改表单管的那几项（WPF `VariableItem.EditedBy`）。
+- **异步到达的数据不能重置正在编辑的表单**（例如协议清单晚到时把编辑中的设备改成第一个协议）。
 - **`IHostedService.StartAsync` 是串行 `await`**。在里面 `await` 长循环，排在后面的 HostedService 与
   `ApplicationStarted` 回调都不会执行。一律 `Task.Run` 后立即返回。
 - **即发即忘的事件不缓存。** 在组合根里触发这类操作（如 `IDeviceService.Load()`）之前，
@@ -88,7 +101,8 @@
 - **分支级注释**：解释**为什么**，不是复述代码在做什么。优先写清"这里写错会怎样"。
 - 注释风格：文件内保持一致。本仓库同时存在 `///` XML 文档与 `//!` 行注释两种，**不要在同一文件里混用**。
 - `TreatWarningsAsErrors=true`：未使用的 using、未使用的参数、不可达代码都会让构建失败。
-- **WPF 层零自动化测试覆盖**（测试项目 `net8.0` 无法引用 `net8.0-windows`）。
-  改 `UI.Wpf` 之后必须说明这一点，并给出手动冒烟的检查项。
+- 三套测试：`Tests`（引擎 / 插件 / SDK / API 基线）、`Tests.WebMaster`、`Tests.Wpf`，改动后三套都要跑。
+  视图层（XAML、Razor）没有自动化测试：改了界面必须在真程序上验证（桌面版 UIAutomation 脚本、Web 版浏览器），
+  不能只凭单测报告「改好了」。
 - 行尾：默认 CRLF；`*.sh` / `*.yml` / `ApiBaselines/*.txt` 为 LF。由 `.gitattributes` 强制。
   新建文件后确认行尾符合规则——`.sh` 带 CRLF 会让树莓派上的脚本直接无法执行。
