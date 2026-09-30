@@ -74,6 +74,10 @@ public partial class MainWindow : Window {
 
         InitializeComponent();
 
+        // 小屏（笔记本高缩放）上窗口比工作区大、最大化时溢出屏幕，自绘标题栏会被挤到屏幕外。
+        // 必须在显示之前挂上，见 WorkAreaFit
+        Views.Shell.WorkAreaFit.Attach(this);
+
         // 将 NavSidebar 的导航事件绑定到本窗口的 NavigateTo 方法
         if (navSidebar != null)
             navSidebar.NavigateRequested += NavigateTo;

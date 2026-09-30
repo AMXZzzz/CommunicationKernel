@@ -23,9 +23,12 @@
         <!-- 工具条：标题、导出 / 导入、变量计数 -->
         <ctrl:VariableToolBar x:Name="toolBar" Grid.Row="0"/>
 
-        <Grid Grid.Row="1">
+        <!-- 左右两块独立的圆角面板，四周与中间留缝（对齐 Web 的 .var-layout）。
+             此前左栏贴边、只靠一条竖线与右边分开，整片深色里看不出它是一块区域 -->
+        <Grid Grid.Row="1" Margin="{StaticResource SF.Thickness.PageBody}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="240"/>
+                <ColumnDefinition Width="14"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
@@ -33,8 +36,7 @@
             <ctrl:VariableDeviceList x:Name="deviceList" Grid.Column="0"/>
 
             <!-- 右侧：当前设备标题 + 变量表 -->
-            <Border Grid.Column="1"
-                    Margin="16,12,16,16"
+            <Border Grid.Column="2"
                     Padding="16"
                     Background="{StaticResource SF.Brush.Var.PanelBg}"
                     BorderBrush="{StaticResource SF.Brush.Var.PanelBorder}"

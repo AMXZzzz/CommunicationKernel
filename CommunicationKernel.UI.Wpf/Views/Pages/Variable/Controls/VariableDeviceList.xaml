@@ -7,32 +7,30 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Border Background="{StaticResource SF.Brush.Bg.Surface}"
-            BorderBrush="{StaticResource SF.Brush.Var.PanelBorder}"
-            BorderThickness="0,0,1,0">
+    <!-- 圆角面板，与右侧变量表那块同一种（对齐 Web 的 .device-panel） -->
+    <Border Style="{StaticResource SF.Style.Panel}">
         <DockPanel>
-            <!-- 标题 -->
+            <!-- 标题：比面板亮一档的底色，计数靠右（对齐 Web 的 .panel-hd）。
+                 圆角比外框小 1：外框有 1px 边，贴着画同样的圆角会在角上露出一道缝 -->
             <Border DockPanel.Dock="Top"
-                    Padding="16,12"
+                    Padding="14,10"
+                    Background="{StaticResource SF.Brush.Bg.Card}"
+                    CornerRadius="9,9,0,0"
                     BorderBrush="{StaticResource SF.Brush.Border.Default}"
                     BorderThickness="0,0,0,1">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="设备列表"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource SF.Brush.Text.Primary}"
-                               VerticalAlignment="Center"/>
-                    <Border Background="{StaticResource SF.Brush.Bg.Hover}"
-                            CornerRadius="8"
-                            Padding="8,2"
-                            Margin="8,0,0,0"
+                <DockPanel>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource SF.Style.Count}"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="txtCount"
                                    Text="0"
                                    FontSize="11"
                                    Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                     </Border>
-                </StackPanel>
+                    <TextBlock Text="设备列表"
+                               FontSize="12"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
             </Border>
 
             <!-- 列表：自带滚动，响应滚轮 -->
