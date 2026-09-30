@@ -14,7 +14,13 @@
 | 发布形态 | 单文件 | 文件夹（插件要从 exe 旁加载） |
 
 两个可以装在同一台机器上：`AppId` 与目录各自独立，各有各的 `config\`。
-先启动的那个带起通讯引擎，后启动的连过去共用（见 `EmbeddedEngineHost`）。
+各自单实例，互斥量互不相同（Web `Local\CommunicationKernel.UI.WebMaster`、桌面版 `Local\CommunicationKernel.UI.Wpf`）：
+同一个再双击只是唤出已在运行的那份，不会多开。
+
+通讯引擎全机一份（引擎互斥量 `Local\CommunicationKernel.Hosting.App`），两个同时开时看谁先起：
+
+- **Web 版先开**：桌面版后开时不起自己的引擎，连过去共用（见 `EmbeddedEngineHost`）。
+- **桌面版先开**：它带起了引擎，Web 版再开会**拒绝启动**——Web 版必须自己带引擎。要两个一起用，先开 Web 版。
 
 Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓派.md)，那边走的是发布目录 + systemd，不用安装包。
 

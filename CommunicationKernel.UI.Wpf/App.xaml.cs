@@ -8,6 +8,7 @@
 //       启动主机后预加载设备列表、起后台循环，显示主窗口并挂托盘。
 // 启动顺序（详见 架构.md §8.1，每一步的先后都有理由，写在各步注释里）:
 //   Application_Startup
+//     → SingleInstance.TryAcquire()：已有一份在跑就唤出它的主界面，本进程退出
 //     → IHostBuilder.Build()：设备 / 变量 / 产线 / MES / 模板 各服务与 ViewModel、七个页面、MainWindow
 //     → host.StartAsync()
 //     → EmbeddedEngineHost.StartAsync()：地址是本机回环且没有别的引擎在跑时，本进程起一份
@@ -16,6 +17,7 @@
 //     → HostingSessionService.Start()：每 10 秒健康检查
 //     → DeviceAutoConnector.Start()：每 5 秒把本地有、宿主没有的设备注册回去
 //     → 显示 MainWindow，挂托盘（关窗口收进托盘，不退出）
+//     → 开始等「再双击 exe」的唤起信号
 // -----------------------------------------------------------------------------
 
 using System;
@@ -69,6 +71,11 @@ public partial class App : Application {
     /// </summary>
     private Views.Shell.WpfTrayIcon _tray;
 
+    /// <summary>
+    /// 单实例持有者（每个登录会话只跑一份桌面版）。程序退出的最后才放，见 SingleInstance。
+    /// </summary>
+    private Views.Shell.SingleInstance _single;
+
     // =========================================================================
     // 启动
     // =========================================================================
@@ -81,6 +88,16 @@ public partial class App : Application {
       try {
         // 0. 先挂全局异常兜底，确保启动阶段的异常也能被捕获并展示
         InstallGlobalExceptionHandlers();
+
+        // 0.5 单实例：已有一份在跑（多半收在托盘里）时，把它的主界面唤出来，本进程直接退出。
+        //     必须在建主机、起引擎之前：第二份一旦往下走，就已经在读写同一份 config\、
+        //     往同一个引擎上注册设备、跑第二套轮询与 MES 保持了
+        _single = Views.Shell.SingleInstance.TryAcquire();
+        if (_single is null) {
+            Views.Shell.SingleInstance.NotifyRunningInstance();
+            Shutdown(0);
+            return;
+        }
 
         // 1. 构建主机（含 DI 容器）：注册服务、配置日志
         //
@@ -188,6 +205,10 @@ public partial class App : Application {
         //    只是关窗口即退出（见 WpfTrayIcon.Attach）
         _tray = new Views.Shell.WpfTrayIcon(_host.Services.GetService<IAppLogger>());
         _tray.Attach(mainWindow);
+
+        // 8. 开始等「请把主界面打开」：再双击 exe 的那一份置位信号后就退出了，这里把主界面唤出来。
+        //    放在窗口与托盘都就绪之后；启动期间到的信号留在事件上，一开始等就会收到
+        _single.ListenForShow(() => Dispatcher.InvokeAsync(() => Views.Shell.WpfTrayIcon.BringToFront(mainWindow)));
       } catch (Exception ex) {
         // Application_Startup 是 async void：首个 await 之后抛出的异常
         // 会被 post 回同步上下文成为未处理异常，直接闪退且不留任何提示。
@@ -540,6 +561,10 @@ public partial class App : Application {
     /// 在 async void 中即表现为退出时的未处理异常崩溃。
     /// </remarks>
     protected override async void OnExit(ExitEventArgs e) {
+        // 不再响应「再双击 exe」的唤起：主窗口正在关，再去显示它只会抛异常。
+        // 互斥量本身留到最后才放（见本方法末尾）
+        _single?.StopListening();
+
         // 托盘图标最先撤掉：它是个 Win32 通知区图标，进程结束时若没主动移除，
         // 会在托盘里留下一个点不动的「幽灵图标」，直到鼠标扫过去才消失
         _tray?.Dispose();
@@ -589,6 +614,10 @@ public partial class App : Application {
                 // 同上，退出阶段静默
             }
         }
+
+        // 单实例互斥量最后才放：停引擎要几秒，这期间再双击，
+        // 不该让新的一份起来去连一个正在拆的引擎
+        _single?.Dispose();
 
         // 交给 WPF 基类完成其余关闭流程
         base.OnExit(e);

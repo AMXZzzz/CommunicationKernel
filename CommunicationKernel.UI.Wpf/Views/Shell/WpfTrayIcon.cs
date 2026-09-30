@@ -108,16 +108,23 @@ namespace CommunicationKernel.UI.Wpf.Views.Shell {
         /// <summary>把主窗口显示出来并置前。</summary>
         private void ShowWindow () {
             if (_window == null) return;
+            BringToFront(_window);
+        }
 
-            _window.Show();
+        /// <summary>
+        /// 把窗口显示出来并置前：收在托盘里的显示出来，最小化的还原。
+        /// </summary>
+        /// <remarks>托盘双击与「再双击 exe 唤起已在运行的那份」（SingleInstance）共用这一段。</remarks>
+        public static void BringToFront (Window window) {
+            window.Show();
 
             // 最小化状态下 Show() 不会还原，得显式设回常规
-            if (_window.WindowState == WindowState.Minimized)
-                _window.WindowState = WindowState.Normal;
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
 
-            _window.Activate();
-            _window.Topmost = true;   // 抢一次前台，随即恢复——否则可能只是在任务栏闪一下
-            _window.Topmost = false;
+            window.Activate();
+            window.Topmost = true;   // 抢一次前台，随即恢复——否则可能只是在任务栏闪一下
+            window.Topmost = false;
         }
 
         /// <summary>
