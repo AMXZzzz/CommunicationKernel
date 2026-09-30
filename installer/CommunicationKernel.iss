@@ -7,12 +7,18 @@
 ;
 ; 输入：CommunicationKernel.UI.WebMaster\bin\Release\net8.0-windows\publish\win-x64
 ;      （必须先 dotnet publish，见 build-installer.ps1）
-; 输出：installer\output\CommunicationKernel-Setup-<版本>.exe
+; 输出：installer\output\CommunicationKernel.Web-Setup-<版本>.exe
 ; =============================================================================
 
-#define AppName        "CommunicationKernel"
-#define AppShortName   "CommunicationKernel"
+#define AppName        "CommunicationKernel.Web"
+#define AppShortName   "CommunicationKernel.Web"
 #define AppPublisher   "CommunicationKernel"
+
+; 更名前的名字（2026-09-30 之前的包叫 CommunicationKernel）。
+; AppId 没变，覆盖升级认得出旧版；但自启项、防火墙规则、快捷方式都是按名字建的，
+; 不清掉的话升级后新旧两份并存——开机起两个实例（后一个抢不到宿主互斥量）、
+; 桌面上两个图标。见下方 [InstallDelete] / [Registry] / [Run]。
+#define LegacyName     "CommunicationKernel"
 
 ; 版本号 = 打包时刻，精确到秒。同一时刻两种写法：
 ;   AppVersion     V20260919_113528   给人看：安装包文件名、「程序和功能」、产品版本
@@ -67,7 +73,11 @@ VersionInfoProductTextVersion={#AppVersion}
 ; 换机器拷贝整个目录即可」。装进 Program Files 会有两个后果：
 ;   · 普通用户对该目录只有读权限，保存设备/变量会直接失败；
 ;   · 内网穿透要求把 frpc.exe 放到 exe 旁边，每次都得管理员权限。
-; 因此默认装到 C:\CommunicationKernel。
+; 因此默认装到 C:\CommunicationKernel.Web。
+;
+; 更名前默认是 C:\CommunicationKernel。覆盖升级时 Inno 沿用上次的安装目录
+; （UsePreviousAppDir 默认开），程序与 config\ 原地不动，不会被「搬家」；
+; 只有全新安装才落到新目录。
 ;
 ; 若你确实要装进 Program Files，下面的 GrantConfigWritePermission 会给
 ; config\ 目录单独放开写权限，但 frpc.exe 仍需管理员才能放进去。
@@ -125,6 +135,13 @@ Source: "{#SrcDir}\*"; DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs; \
     Excludes: "*.pdb,*.xml,dotnet-tools.json,\config\*,frpc.exe,frpc.toml"
 
+[InstallDelete]
+; 更名前的快捷方式。覆盖升级时开始菜单沿用旧的程序组，不删就和新名字的并排两份。
+; 「卸载 %1」是中文语言包里 UninstallProgram 的写法
+Type: files; Name: "{group}\{#LegacyName}.lnk"
+Type: files; Name: "{group}\卸载 {#LegacyName}.lnk"
+Type: files; Name: "{autodesktop}\{#LegacyName}.lnk"
+
 [Dirs]
 ; config 目录由安装包建好并放开写权限。
 ; 不建的话，程序首次启动时 WebPaths.Root 会去 CreateDirectory，
@@ -138,6 +155,11 @@ Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Registry]
+; 更名前的自启项（值名 CommunicationKernel）先删掉，不论这次选没选自启：
+; 留着的话开机会起两个实例，后起的那个抢不到宿主互斥量、弹框报重复启动
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
+    ValueType: none; ValueName: "{#LegacyName}"; Flags: deletevalue
+
 ; 开机自启。用 HKLM\...\Run：本程序是现场工具，通常希望任何账户登录都起来。
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
     ValueType: string; ValueName: "{#AppShortName}"; ValueData: """{app}\{#AppExeName}"""; \
@@ -147,18 +169,30 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
 ; 防火墙：只放行 Web 端口。
 ; gRPC（{#GrpcPort}）刻意不放行——它没有任何认证，能连上就能写 PLC，
 ; 只应在本机回环使用。WPF 上位机跨机连接请走 VPN / 内网，不要图省事开这个口。
+;
+; 添加前先删同名规则：netsh 允许重名，每覆盖升级一次就多一条一模一样的。
+; 更名前的规则叫「CommunicationKernel Web (64000)」，一并删掉，不论这次选没选放行。
+; 规则不存在时 netsh 返回非 0，不影响安装。
 Filename: "{sys}\netsh.exe"; \
-    Parameters: "advfirewall firewall add rule name=""{#AppShortName} Web ({#WebPort})"" dir=in action=allow protocol=TCP localport={#WebPort}"; \
+    Parameters: "advfirewall firewall delete rule name=""{#LegacyName} Web ({#WebPort})"""; \
+    Flags: runhidden
+Filename: "{sys}\netsh.exe"; \
+    Parameters: "advfirewall firewall delete rule name=""{#AppShortName} ({#WebPort})"""; \
+    Flags: runhidden
+Filename: "{sys}\netsh.exe"; \
+    Parameters: "advfirewall firewall add rule name=""{#AppShortName} ({#WebPort})"" dir=in action=allow protocol=TCP localport={#WebPort}"; \
     Flags: runhidden; Tasks: firewall; StatusMsg: "正在添加防火墙规则…"
 
 Filename: "{app}\{#AppExeName}"; Description: "立即启动 {#AppName}"; \
     Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; 卸载前先删防火墙规则。删失败不阻断卸载（规则可能已被手工删掉）
+; 卸载前先删防火墙规则。删失败不阻断卸载（规则可能已被手工删掉）。
+; RunOnceId 与更名前的 "DelFirewallRule" 不同：覆盖升级后卸载日志里新旧两条都在，
+; 同名的只执行一条，万一执行的是旧那条（删旧规则名），新规则就留下了
 Filename: "{sys}\netsh.exe"; \
-    Parameters: "advfirewall firewall delete rule name=""{#AppShortName} Web ({#WebPort})"""; \
-    Flags: runhidden; RunOnceId: "DelFirewallRule"
+    Parameters: "advfirewall firewall delete rule name=""{#AppShortName} ({#WebPort})"""; \
+    Flags: runhidden; RunOnceId: "DelFirewallRuleWeb"
 
 [Code]
 

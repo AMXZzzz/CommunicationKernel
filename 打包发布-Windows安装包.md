@@ -8,8 +8,8 @@
 |---|---|---|
 | 界面 | 浏览器 / 手机访问 | Windows 桌面程序 |
 | 打包命令 | `-App Web`（默认） | `-App Wpf` |
-| 产物 | `CommunicationKernel-Setup-<版本>.exe`（约 55 MB） | `CommunicationKernel-Desktop-Setup-<版本>.exe`（约 56 MB） |
-| 装到 | `C:\CommunicationKernel` | `C:\CommunicationKernel-Desktop` |
+| 产物 | `CommunicationKernel.Web-Setup-<版本>.exe`（约 55 MB） | `CommunicationKernel-Desktop-Setup-<版本>.exe`（约 56 MB） |
+| 装到 | `C:\CommunicationKernel.Web`（更名前装的留在 `C:\CommunicationKernel`，见[升级](#升级配置不会被冲掉)） | `C:\CommunicationKernel-Desktop` |
 | 防火墙 | 放行 Web 口 64000（可不选） | **不放行任何端口** |
 | 发布形态 | 单文件 | 文件夹（插件要从 exe 旁加载） |
 
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App All
 ```
 
-产出 `installer\output\CommunicationKernel-Setup-V20260919_113528.exe` 这样的文件——版本号就是打包时刻，精确到秒（见[下文](#版本号打包时刻)）。可直接发给现场。
+产出 `installer\output\CommunicationKernel.Web-Setup-V20260919_113528.exe` 这样的文件——版本号就是打包时刻，精确到秒（见[下文](#版本号打包时刻)）。可直接发给现场。
 
 ---
 
@@ -119,7 +119,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
 ### 安装目录为什么不是 Program Files
 
-默认装到 **`C:\CommunicationKernel`**，这是有意的。
+默认装到 **`C:\CommunicationKernel.Web`**，这是有意的。
 
 本程序的配置——设备表、变量表、访问口令、穿透设置——存在 **exe 同目录的 `config\`** 下
 （见 `Services/WebPaths.cs`，设计上就是「跟 exe 走，换机器拷贝整个目录即可」）。
@@ -157,6 +157,17 @@ WPF 上位机跨机连接请走 VPN 或内网直连，不要图省事开这个�
    frpc 会活下来继续占着服务器上的远端口。
 3. 覆盖程序文件，**不碰 `config\`**（安装包根本不包含配置文件，只建空目录）。
 4. **不碰 `frpc.exe`**。那是用户自己放的，不是我们装的。
+
+**从更名前的版本升级**（2026-09-30 起 Web 版从 `CommunicationKernel` 改名为 `CommunicationKernel.Web`）：
+`AppId` 没变，照样直接覆盖安装。
+
+- 安装目录沿用上次的 `C:\CommunicationKernel`，程序与 `config\` 原地不动。只有全新安装才落到 `C:\CommunicationKernel.Web`。
+- 按名字建的几样东西，安装包会先把旧名字的清掉，免得新旧两份并存：
+  - 自启项 `HKLM\...\Run\CommunicationKernel`：留着的话开机会起两个实例。
+  - 防火墙规则 `CommunicationKernel Web (64000)`：新规则叫 `CommunicationKernel.Web (64000)`。
+  - 桌面与开始菜单里的旧快捷方式。
+- 开始菜单的程序组沿用旧的「CommunicationKernel」，里面的快捷方式换成新名字。
+- 每次安装都会先删同名防火墙规则再添加，重复升级不会累积出一模一样的多条规则。
 
 > 已实测：升级前在 `config\` 里放一份设备配置、旁边放一个 `frpc.exe`，
 > 升级后两者原样都在。
@@ -328,7 +339,7 @@ V20260919_113528      → 2026 年 9 月 19 日 11:35:28 打的包
 
 | 在哪看 | 显示 |
 |---|---|
-| 安装包文件名 | `CommunicationKernel-Setup-V20260919_113528.exe` |
+| 安装包文件名 | `CommunicationKernel.Web-Setup-V20260919_113528.exe` |
 | 控制面板 →「程序和功能」 | `V20260919_113528` |
 | 程序底部状态栏 / 系统设置页 | `Host V20260919_113528-grpc-v3` |
 | exe 右键 → 属性 →「产品版本」 | `V20260919_113528` |
@@ -374,7 +385,7 @@ installer/
 两个 `.iss` 的 `AppId` 必须不同，现在是：
 
 ```
-Web     {8F3A6C21-4B7D-4E29-9C15-2A6E8D7F4B90}   C:\CommunicationKernel
+Web     {8F3A6C21-4B7D-4E29-9C15-2A6E8D7F4B90}   C:\CommunicationKernel.Web（更名前 C:\CommunicationKernel）
 桌面版  {C4E1B9A7-2F53-4D86-A0B8-7E19D4C6F25A}   C:\CommunicationKernel-Desktop
 ```
 

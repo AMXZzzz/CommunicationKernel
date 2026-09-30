@@ -9,7 +9,7 @@
 #
 # 可选参数:
 #     -App Web|Wpf|All  打哪个的包（默认 Web，与以往行为一致）
-#                         Web  CommunicationKernel-Setup-<版本>.exe          （CommunicationKernel.iss）
+#                         Web  CommunicationKernel.Web-Setup-<版本>.exe      （CommunicationKernel.iss）
 #                         Wpf  CommunicationKernel-Desktop-Setup-<版本>.exe  （CommunicationKernel.Wpf.iss）
 #                         All  两个都打，用<b>同一个</b>版本号
 #     -SkipPublish      跳过 dotnet publish，直接用现有发布产物打包
@@ -287,7 +287,7 @@ if ($App -in 'Web', 'All') { Publish-Web }
 if ($App -in 'Wpf', 'All') { Publish-Wpf }
 
 $made = @()
-if ($App -in 'Web', 'All') { $made += Build-Setup 'CommunicationKernel.iss'     'CommunicationKernel'         'Web' }
+if ($App -in 'Web', 'All') { $made += Build-Setup 'CommunicationKernel.iss'     'CommunicationKernel.Web'     'Web' }
 if ($App -in 'Wpf', 'All') { $made += Build-Setup 'CommunicationKernel.Wpf.iss' 'CommunicationKernel-Desktop' 'Wpf' }
 
 Write-Host "`n全部完成：" -ForegroundColor Green
