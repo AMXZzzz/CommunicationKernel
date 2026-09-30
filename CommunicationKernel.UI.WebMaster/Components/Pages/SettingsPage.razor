@@ -64,7 +64,7 @@
                     <section class="set-sec">
                         <div class="sec-hd">
                             <h3>通讯引擎</h3>
-                            <span class="desc">同进程内的 Hosting.App，不必再开独立 exe</span>
+                            <span class="desc">@(Session.EngineShared ? "共用本机先开的那个程序的引擎" : "同进程内的 Hosting.App，不必再开独立 exe")</span>
                             <span class="pill @(Session.Online ? "on" : "warn")">@(Session.Online ? "在线" : "未就绪")</span>
                         </div>
                         <div class="sec-body">
@@ -88,11 +88,21 @@
                                    此前这里写死 127.0.0.1:5000，那种情况下显示的是错的 *@
                                 <div><div class="k">gRPC</div><div class="v small">@ShortAddress</div></div>
                             </div>
-                            <div class="notice info">
-                                协议插件放在 exe 旁的 <span class="mono">plugins</span> 目录；
-                                WPF 上位机连本机 <span class="mono">@Session.Address</span> 即可，
-                                <b>不需要</b>另外启动 Hosting.App。
-                            </div>
+                            @if (Session.EngineShared) {
+                                @* 后开的连先开的：本进程启动时本机已有引擎（桌面版先开了，或独立 Hosting.App 在跑） *@
+                                <div class="notice warn">
+                                    本程序启动时，本机已经有通讯引擎在运行（桌面版先开了，或独立 Hosting.App 在跑），
+                                    所以没有再起一份，而是连 <span class="mono">@Session.Address</span> 共用它。
+                                    引擎归先开的那个程序：它退出后这里会显示「未就绪」，重启本程序即可自己带起引擎。
+                                    协议插件以那个程序的 <span class="mono">plugins</span> 为准。
+                                </div>
+                            } else {
+                                <div class="notice info">
+                                    协议插件放在 exe 旁的 <span class="mono">plugins</span> 目录；
+                                    WPF 上位机连本机 <span class="mono">@Session.Address</span> 即可，
+                                    <b>不需要</b>另外启动 Hosting.App。
+                                </div>
+                            }
                             <div class="actions">
                                 <span class="msg"></span>
                                 <div class="right"><a class="btn ghost" href="/devices">查看路由 →</a></div>
@@ -119,7 +129,7 @@
                                     <input id="set-port" class="mono" @bind="_portText" placeholder="64000" inputmode="numeric" />
                                     <button class="btn primary" type="button" @onclick="SavePort">保存</button>
                                 </div>
-                                <span class="help">当前实际监听 <b class="mono">@_listenPort</b>。5000 已被本进程的 gRPC 占用，不能填。</span>
+                                <span class="help">当前实际监听 <b class="mono">@_listenPort</b>。@Runtime.GrpcPort 是通讯引擎的 gRPC 端口，不能填。</span>
                             </div>
                             <div class="row">
                                 <label>本机浏览器</label>
@@ -407,7 +417,7 @@
                         <div class="sec-body">
                             <div class="kv-strip">
                                 <div><div class="k">界面</div><div class="v small">Blazor Server</div></div>
-                                <div><div class="k">引擎</div><div class="v small">同进程 Hosting.App</div></div>
+                                <div><div class="k">引擎</div><div class="v small">@(Session.EngineShared ? "共用本机引擎" : "同进程 Hosting.App")</div></div>
                                 <div><div class="k">调用</div><div class="v small">Hosting.Sdk 回环</div></div>
                                 <div><div class="k">版本</div><div class="v small">@Session.HostVersion</div></div>
                             </div>

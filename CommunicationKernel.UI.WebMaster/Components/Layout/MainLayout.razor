@@ -34,7 +34,13 @@
     @if (!Session.Online)
     {
         <div class="offline-banner">
-            通讯引擎未就绪。请查看托盘日志：exe 旁 plugins 目录是否有协议插件。
+            @* 共用别人的引擎时，未就绪多半是先开的那个程序退出了，与本机 plugins 无关——
+               照旧提示去查插件，会把人引到一个根本没问题的地方 *@
+            @if (Session.EngineShared) {
+                @:通讯引擎未就绪。本程序共用的是先开的那个程序（桌面版或 Hosting.App）的引擎，它可能已经退出——重启本程序即可自己带起引擎。
+            } else {
+                @:通讯引擎未就绪。请查看托盘日志：exe 旁 plugins 目录是否有协议插件。
+            }
         </div>
     }
 

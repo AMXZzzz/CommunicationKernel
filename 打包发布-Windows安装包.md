@@ -17,10 +17,12 @@
 各自单实例，互斥量互不相同（Web `Local\CommunicationKernel.UI.WebMaster`、桌面版 `Local\CommunicationKernel.UI.Wpf`）：
 同一个再双击只是唤出已在运行的那份，不会多开。
 
-通讯引擎全机一份（引擎互斥量 `Local\CommunicationKernel.Hosting.App`），两个同时开时看谁先起：
+通讯引擎全机一份（引擎互斥量 `Local\CommunicationKernel.Hosting.App`），两个同时开时**后开的连先开的**：
+先开的那个带起引擎，后开的不再起一份，直接连过去共用。
 
-- **Web 版先开**：桌面版后开时不起自己的引擎，连过去共用（见 `EmbeddedEngineHost`）。
-- **桌面版先开**：它带起了引擎，Web 版再开会**拒绝启动**——Web 版必须自己带引擎。要两个一起用，先开 Web 版。
+- 引擎归先开的那个：它退出后，后开的那个显示「未就绪」，重启它即可自己带起引擎。
+- 桌面版先开时引擎只绑本机回环，别的机器连不上这台机器的 gRPC `:5000`；需要给别的机器用时先开 Web 版。
+- 两边的 gRPC 端口都要是默认的 5000（改过的话要改成一样），后开的才连得上。
 
 Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓派.md)，那边走的是发布目录 + systemd，不用安装包。
 

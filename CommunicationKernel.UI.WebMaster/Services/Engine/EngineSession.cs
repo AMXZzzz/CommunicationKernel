@@ -11,12 +11,11 @@
 // -----------------------------------------------------------------------------
 
 using System.Collections.Concurrent;
-using CommunicationKernel.Hosting.App;
 using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 
-/// <summary>Web UI 对内嵌 Hosting.App 的会话门面。经 HostingClient 连本进程 gRPC。</summary>
+/// <summary>Web UI 对通讯引擎的会话门面。经 HostingClient 连回环 gRPC（本进程的引擎，或共用的那个）。</summary>
 public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// <summary>框架日志器，记录会话循环自身的异常。</summary>
     private readonly ILogger<EngineSession> _logger;
@@ -37,7 +36,7 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// </remarks>
     private readonly ConcurrentDictionary<string, RouteStatusDto> _status = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>当前通讯客户端。连本进程 Hosting.App 的 gRPC。</summary>
+    /// <summary>当前通讯客户端。连引擎的回环 gRPC（本进程的，或共用的那个）。</summary>
     private readonly IHostingClient _client;
 
     /// <summary>保护 <see cref="_routes"/> 引用替换的锁。</summary>
@@ -52,29 +51,37 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// <summary>最近一次拉到的路由清单，见 <see cref="Routes"/>。</summary>
     private IReadOnlyList<RouteDto> _routes = Array.Empty<RouteDto>();
 
-    /// <param name="client">进程内引擎客户端，由组合根注入。</param>
+    /// <param name="client">引擎客户端，由组合根注入。</param>
     /// <param name="logger">框架日志器。</param>
     /// <param name="reconciler">设备对账器。</param>
     /// <param name="log">操作员日志。</param>
-    /// <param name="config">配置，取本进程 gRPC 端口。</param>
+    /// <param name="runtime">启动时定下的 gRPC 端口与引擎来源。</param>
+    /// <remarks>
+    /// 地址取启动时实际用的端口，而不是再读一遍配置：gRPC 端口与 Web 口撞车时 Main.cs 会改用 5001，
+    /// 此前这里读配置，那种情况下顶栏与设置页显示的是 5000，而客户端连的是 5001。
+    /// </remarks>
     public EngineSession (
         IHostingClient client,
         ILogger<EngineSession> logger,
         DeviceReconciler reconciler,
         AppLogStore log,
-        IConfiguration config) {
+        WebRuntimeInfo runtime) {
         _client = client;
         _logger = logger;
         _reconciler = reconciler;
         _log = log;
-        Address = "http://127.0.0.1:" + config.GetValue("Hosting:GrpcPort", HostingComposition.DefaultGrpcPort);
+        Address = runtime.GrpcAddress;
+        EngineShared = runtime.EngineShared;
     }
 
     /// <summary>当前通讯客户端。每次经本属性取用。</summary>
     public IHostingClient Client => _client;
 
-    /// <summary>本进程 Hosting.App 的回环地址。</summary>
+    /// <summary>引擎的回环地址（本进程的，或共用的那个）。</summary>
     public string Address { get; }
+
+    /// <summary>true = 引擎不在本进程，共用本机先开的那个程序的。</summary>
+    public bool EngineShared { get; }
 
     /// <summary>内嵌引擎是否就绪。由健康循环维护。</summary>
     public bool Online { get; private set; }
@@ -147,7 +154,9 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         _ = Task.Run(() => HealthLoopAsync(ct), ct);
         _ = Task.Run(() => WatchLoopAsync(ct), ct);
 
-        _log.Info("Host", "会话已启动，Hosting.App 内嵌于本进程 " + Address);
+        _log.Info("Host", EngineShared
+            ? "会话已启动，共用本机已在运行的引擎 " + Address
+            : "会话已启动，Hosting.App 内嵌于本进程 " + Address);
         return Task.CompletedTask;
     }
 
@@ -219,7 +228,7 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
         HostVersion = ok ? version : "--";
         RouteCount = count;
         PendingRouteCount = pending;
-        LastError = ok ? string.Empty : "本进程宿主无响应";
+        LastError = ok ? string.Empty : EngineShared ? "共用的引擎无响应" : "本进程宿主无响应";
 
         // 每个节拍都对账。看着像"注册风暴"，其实不是：已经在线的设备会被直接跳过，
         // 连不上的按退避来，被人手动断开的不碰，

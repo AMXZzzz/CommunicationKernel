@@ -14,6 +14,16 @@
 //   再双击一次 exe 会通知已在跑的实例打开界面，而不是再起一份去抢端口。
 //   从 VS / dotnet run 启动时会继承一个黑框，启动后立刻拆掉（HideAttachedConsole）。
 //
+// 通讯引擎: 后开的连先开的
+//   本机没有引擎在跑时，本进程自己带起（gRPC 绑全网卡，供别的机器上的 WPF 上位机连接）。
+//   已经有了——桌面版先开了，或独立 Hosting.App 在跑——就不再起一份，连过去共用：
+//   不注册引擎服务、不监听 gRPC 端口，HostingClient 连 127.0.0.1:<gRPC 端口>。
+//   此前这种情况下直接拒绝启动，于是「先开桌面版、再开 Web 版」这个顺序根本用不了。
+//   两个程序后台对账都只动自己配置里的设备，不会注销对方注册的路由，共用一个引擎是安全的。
+//
+//   代价：引擎归先开的那个程序。它退出，引擎就没了，本进程显示「未就绪」，要重启才会自己带起。
+//   桌面版的引擎只绑回环，所以桌面版先开时，别的机器连不上本机的 gRPC。
+//
 // 浏览器由谁打开:
 //   由 LanAccess.OpenBrowser 负责，受配置项 Web:LaunchBrowser 控制（默认开）。
 //   launchSettings.json 里的 launchBrowser 已相应改为 false——
@@ -65,18 +75,20 @@ try {
     showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TrayHost.ShowEventName);
     EventWaitHandle showSignal = showEvent;
 
-    // 本进程同时持有 Hosting.App 互斥量：独立 exe 再开会抢同一份引擎和 :5000
+    // 引擎互斥量（全机一份引擎）。抢到 = 本进程带起引擎并一直持有它，独立 exe 再开会被挡住；
+    // 抢不到 = 桌面版或独立 Hosting.App 已经带起了引擎：后开的连先开的，本进程不再起一份
+    bool engineShared = false;
     try {
         hostingLock = new Mutex(initiallyOwned: true, HostingComposition.InstanceMutexName, out bool hostingFree);
         if (!hostingFree) {
-            //! 弹出提示
-            ReportHostingAlreadyRunning();
-            return;
+            hostingLock.Dispose();
+            hostingLock = null;
+            engineShared = true;
         }
     } catch (AbandonedMutexException) {
-        // 上一份 Hosting.App 崩溃后互斥量被遗弃，本进程已经接手
+        // 上一份崩溃后互斥量被遗弃，本进程已经接手
     } catch {
-        // 没权限不因此放弃；后面绑 :5000 失败仍会接住
+        // 没权限不因此放弃；后面绑 gRPC 端口失败仍会接住
     }
 
     // ASPNETCORE_URLS 会压掉下面的双端口绑定
@@ -97,7 +109,9 @@ try {
     //! 配置协议
     builder.WebHost.ConfigureKestrel(options => {
         options.ListenAnyIP(listenPort, listen => listen.Protocols = HttpProtocols.Http1AndHttp2);
-        options.ListenAnyIP(grpcPort, HostingComposition.ListenGrpc);
+        // 共用别人的引擎时这个口是它在听，本进程再绑只会撞端口
+        if (!engineShared)
+            options.ListenAnyIP(grpcPort, HostingComposition.ListenGrpc);
     });
 
     // ============================================================================
@@ -127,7 +141,8 @@ try {
 
     // 把「实际」端口带给界面。设置页不能从浏览器地址栏推断——
     // 经反向代理访问时那是代理的端口，见 WebRuntimeInfo.cs 文件头。
-    builder.Services.AddSingleton(new WebRuntimeInfo(listenPort, grpcPort));
+    WebRuntimeInfo runtime = new(listenPort, grpcPort, engineShared);
+    builder.Services.AddSingleton(runtime);
 
     // 内网穿透：frpc.exe 不随包分发，由用户自行放到 exe 旁边（见 WebTunnelSettings.cs）。
     // 单例既供设置页读状态，也作为 HostedService 托管子进程。
@@ -201,8 +216,10 @@ try {
     builder.Services.AddSingleton<IMesControlService, MesControlService>();
 
     // 本进程带上 Hosting.App：同一份组合根，gRPC 对外，UI 经 HostingClient 走回环。
-    HostingComposition.AddServices(builder.Services, builder.Configuration);
-    string localGrpc = "http://127.0.0.1:" + grpcPort;
+    // 共用别人的引擎时不注册：界面本来就只经 HostingClient 访问引擎，连哪个都一样
+    if (!engineShared)
+        HostingComposition.AddServices(builder.Services, builder.Configuration);
+    string localGrpc = runtime.GrpcAddress;
     builder.Services.AddSingleton<IHostingClient>(sp =>
         new HostingClient(localGrpc, sp.GetRequiredService<ILogger<HostingClient>>()));
 
@@ -252,7 +269,11 @@ try {
 
     WebApplication app = builder.Build();
 
-    {
+    if (engineShared) {
+        logStore.Info("Engine",
+            "本机已有通讯引擎在运行（桌面版或 Hosting.App 先开了），本程序不再起一份，共用它：" + localGrpc
+            + "。它退出后引擎就没了，重启本程序会自己带起");
+    } else {
         var protocols = HostingComposition.Warmup(app);
         HostingComposition.MapEndpoints(app);
         if (protocols.Count == 0)
@@ -381,7 +402,7 @@ try {
     // 地址从 IServerAddressesFeature 取实际绑定值，不写死端口：
     // appsettings 或命令行随时可能改端口，写死会打开一个空白页。
     app.Lifetime.ApplicationStarted.Register(() => {
-        LogListenAddresses(app, listenPort, grpcPort);
+        LogListenAddresses(app, runtime);
         if (builder.Configuration.GetValue("Web:LaunchBrowser", defaultValue: true))
             LanAccess.OpenBrowser(app.Services.GetService<IServer>());
     });
@@ -414,7 +435,7 @@ try {
 /// 默认绑 <c>0.0.0.0</c> 之后，操作员最常问的就是「手机打开哪个地址」。
 /// 启动时直接写出来，避免再去跑 ipconfig。
 /// </remarks>
-static void LogListenAddresses (WebApplication app, int listenPort, int grpcPort) {
+static void LogListenAddresses (WebApplication app, WebRuntimeInfo runtime) {
     var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Web.Endpoint");
     ICollection<string>? addresses = app.Services
         .GetService<IServer>()?
@@ -429,29 +450,15 @@ static void LogListenAddresses (WebApplication app, int listenPort, int grpcPort
     foreach (string address in addresses)
         logger.LogInformation("Web 监听 {Address}", address);
 
-    logger.LogInformation("gRPC 监听 0.0.0.0:{Port}（WPF / 本机 HostingClient 连 127.0.0.1:{Port}）",
-        grpcPort, grpcPort);
+    if (runtime.EngineShared)
+        logger.LogInformation("gRPC 不在本进程：共用本机已在运行的引擎 127.0.0.1:{Port}", runtime.GrpcPort);
+    else
+        logger.LogInformation("gRPC 监听 0.0.0.0:{Port}（WPF / 本机 HostingClient 连 127.0.0.1:{Port}）",
+            runtime.GrpcPort, runtime.GrpcPort);
 
-    int port = listenPort;
+    int port = runtime.ListenPort;
     foreach (string ip in LanAccess.EnumerateIPv4())
         logger.LogInformation("同网段设备访问：http://{Address}:{Port}", ip, port);
-}
-
-/// <summary>
-/// 独立 Hosting.App.exe 已经占着引擎时的提示。
-/// </summary>
-static void ReportHostingAlreadyRunning () {
-    try {
-        _ = MessageBoxW(
-            IntPtr.Zero,
-            "Hosting.App 已经在运行。\n\n" +
-            "Web 上位机把宿主带在本进程里，不能再开一份独立 exe。\n" +
-            "请先结束 CommunicationKernel.Hosting.App，再打开本程序。\n" +
-            "树莓派现场网关才需要单独跑 Hosting.App。",
-            "CommunicationKernel Web",
-            0x00000040 | 0x00040000);
-    } catch {
-    }
 }
 
 /// <summary>

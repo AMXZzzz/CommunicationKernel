@@ -14,11 +14,23 @@
 //       操作员顺手点保存，下次启动就会去绑 443。
 //     · 启动时真正解析出来的值——只有它任何情况下都对。
 //   本类就是把第三个值带到界面上。
+//
+//   引擎在哪也是启动时才定下来的（见 Main.cs）：本机没有引擎在跑，本进程自己带起；
+//   已经有了（桌面版先开了，或独立 Hosting.App 在跑），后开的连先开的，共用它。
+//   界面上「引擎在本进程」「5000 被本进程占用」这类说法要跟着这个事实走。
 // -----------------------------------------------------------------------------
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 
-/// <summary>本进程启动时实际采用的端口。启动后不再变化。</summary>
+/// <summary>本进程启动时实际采用的端口与引擎来源。启动后不再变化。</summary>
 /// <param name="ListenPort">Web 界面监听的端口。</param>
-/// <param name="GrpcPort">内嵌 Hosting.App 的 gRPC 端口，供 WPF 上位机连接。</param>
-public sealed record WebRuntimeInfo(int ListenPort, int GrpcPort);
+/// <param name="GrpcPort">
+/// gRPC 端口。自带引擎时由本进程监听（绑全网卡，供 WPF 上位机连接）；
+/// 共用时是先开的那个程序的引擎端口，本进程只连不听。
+/// </param>
+/// <param name="EngineShared">true = 本机已有引擎在跑，本进程没有起自己的，共用它。</param>
+public sealed record WebRuntimeInfo(int ListenPort, int GrpcPort, bool EngineShared)
+{
+    /// <summary>引擎的回环地址，本进程的 HostingClient 连这里。</summary>
+    public string GrpcAddress => "http://127.0.0.1:" + GrpcPort;
+}

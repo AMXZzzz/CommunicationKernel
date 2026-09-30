@@ -4,7 +4,7 @@
 // 作用: 设备的保存、连接 / 断开（单台与一键）、删除，以及宿主侧清单查询，
 //       是 Blazor 页面唯一的设备改动入口。
 // 调用链:
-//   DevicesPage.razor → IWebDeviceService → IHostingClient → 本进程 Hosting.App
+//   DevicesPage.razor → IWebDeviceService → IHostingClient → 引擎（本进程的，或共用本机先开的那个）
 //
 // 为什么要有这个类:
 //   Web 端此前没有任何设备服务抽象，DevicesPage.razor 直接持有 Session.Client

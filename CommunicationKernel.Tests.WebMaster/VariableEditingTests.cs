@@ -15,7 +15,6 @@
 
 using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.WebMaster.Services;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CommunicationKernel.Tests.WebMaster;
@@ -338,7 +337,7 @@ public class VariableEditingTests
             EngineSession session = new(
                 Client, NullLogger<EngineSession>.Instance,
                 new DeviceReconciler(Client, Devices, Log), Log,
-                new ConfigurationBuilder().Build());
+                new WebRuntimeInfo(64000, 5000, EngineShared: false));
 
             Editor = new WebVariableEditor(Store, Devices, Templates, session, Log);
             Io = new WebVariableService(session, Devices, Store, Log);
