@@ -72,10 +72,10 @@ public static class ValueCodec
 {
     /// <summary>某数据类型默认占用的字节数，供「读取字节数」自动填充。</summary>
     /// <param name="dataType">
-    /// Bool / Int16 / UInt16 / Int32 / UInt32 / Float / Int64 / UInt64 / Double / String / Hex。
+    /// Bool / Int16 / UInt16 / Int32 / UInt32 / Float / Int64 / UInt64 / Double / String / StringFp / Hex。
     /// </param>
     /// <remarks>
-    /// String 与 Hex 是变长的，这里只给一个够用的起始值（16 字节），
+    /// String、StringFp 与 Hex 是变长的，这里只给一个够用的起始值，
     /// 实际长度由操作员按设备里那段区域的实际大小填。
     /// </remarks>
     public static int DefaultLength(string dataType) => dataType switch
@@ -84,13 +84,49 @@ public static class ValueCodec
         "Int16" or "UInt16" => 2,
         "Int32" or "UInt32" or "Float" => 4,
         "Int64" or "UInt64" or "Double" => 8,
+        // StringFp 的「长度」填的是 FPWIN 声明里 STRING[n] 的 n，
+        // 不是它在 PLC 里占的字节数——后者还要加 2 个字的长度头，见 ReadLength。
+        // 给 32 是因为 STRING[32] 是现场最常见的条码位宽。
+        "StringFp" => 32,
         "String" or "Hex" => 16,
         _ => 2,
     };
 
     /// <summary>该类型是否是变长的（字节数由操作员指定，而非由类型决定）。</summary>
     public static bool IsVariableLength(string dataType) =>
-        dataType is "String" or "Hex";
+        dataType is "String" or "Hex" or "StringFp";
+
+    /// <summary>
+    /// 松下 FP 的 <c>STRING[n]</c> 在 PLC 里占几个字（DT）。
+    /// </summary>
+    /// <remarks>
+    /// 松下官方公式：<c>2 字（长度头） + ⌈n/2⌉ 字（字符）</c>。
+    /// 头两个字分别是「为字符串保留的最大字节数」与「当前字节数」，
+    /// 各自是一个完整的 16 位整数，不是按字节拆开的。
+    /// 例如 <c>STRING[34]</c> 占 19 个 DT，<c>STRING[32]</c> 占 18 个。
+    /// </remarks>
+    /// <param name="maxBytes">声明里的 n，单位是<b>字节</b>——ASCII 一字符一字节，UTF-8 汉字 3 字节。</param>
+    public static int FpStringWords(int maxBytes) => 2 + (Math.Max(0, maxBytes) + 1) / 2;
+
+    /// <summary>松下 <c>STRING[n]</c> 占的字节数，即 <see cref="FpStringWords"/> 的两倍。</summary>
+    /// <param name="maxBytes">声明里的 n。</param>
+    public static int FpStringBytes(int maxBytes) => FpStringWords(maxBytes) * 2;
+
+    /// <summary>
+    /// 把变量上声明的长度换算成真正要向设备读取的字节数。
+    /// </summary>
+    /// <remarks>
+    /// 除 <c>StringFp</c> 外一律原样透传——只有松下字符串的「长度」语义不同：
+    /// 操作员填的是 FPWIN 里 <c>STRING[n]</c> 的 n，而线上要多读 2 个字的长度头。
+    /// 让操作员自己去加这 4 个字节迟早要错（而且错了只表现为内容少两个字符，
+    /// 不会报任何错），所以换算收在这里，各 UI 在发起读取前统一调用。
+    /// </remarks>
+    /// <param name="dataType">数据类型名。</param>
+    /// <param name="declaredLength">变量上声明的长度。</param>
+    public static int ReadLength(string dataType, int declaredLength) =>
+        dataType == "StringFp"
+            ? FpStringBytes(declaredLength > 0 ? declaredLength : DefaultLength("StringFp"))
+            : declaredLength;
 
     /// <summary>把 UI 里存的字符串解析成枚举；无法识别时回落到大端。</summary>
     public static ByteOrder ParseOrder(string? value) =>
@@ -110,6 +146,10 @@ public static class ValueCodec
             if (dataType == "Bool") return data[0] != 0 ? "ON" : "OFF";
 
             if (dataType == "String") return DecodeString(data, order);
+
+            // 松下 STRING 有自己的结构（2 个字的长度头 + 字内低字节是靠前那个字符），
+            // 与设备字节序无关，所以不走 ToHostOrder
+            if (dataType == "StringFp") return DecodeFpString(data);
 
             byte[] host = ToHostOrder(data, dataType, order);
 
@@ -146,7 +186,11 @@ public static class ValueCodec
         data = Array.Empty<byte>();
         error = string.Empty;
         string input = (text ?? string.Empty).Trim();
-        if (input.Length == 0)
+
+        // 文本类允许写空：把松下 STRING 的「当前字节数」写成 0 就是清空条码，
+        // 这是产线上真实的一步（收完一块板把板码清掉），没有别的写法能表达。
+        // 数值与 Hex 仍然不许空——那多半是手滑没填，写下去是另一回事。
+        if (input.Length == 0 && dataType is not ("String" or "StringFp"))
         {
             error = "写入值不能为空";
             return false;
@@ -161,6 +205,9 @@ public static class ValueCodec
 
             if (dataType == "String")
                 return TryEncodeString(input, length, order, out data, out error);
+
+            if (dataType == "StringFp")
+                return TryEncodeFpString(input, length, out data, out error);
 
             if (dataType == "Bool")
             {
@@ -226,6 +273,15 @@ public static class ValueCodec
                 data = new byte[] { Convert.ToBoolean(value, CultureInfo.InvariantCulture) ? (byte)1 : (byte)0 };
                 return true;
             }
+
+            // 三种文本类型的「值」本来就是字符串，没有强类型 → 字节的捷径，
+            // 转交 TryEncode 走同一条路。
+            // WPF 的写入管线只调 TryEncodeValue，这里漏掉就表现为
+            // 「下拉里选得到 String，一写就报不支持的数据类型」。
+            if (dataType is "String" or "StringFp" or "Hex")
+                return TryEncode(
+                    Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+                    dataType, length, out data, out error, order);
 
             // BitConverter 产出的是本机序（x86 即小端）
             byte[] host = dataType switch
@@ -342,6 +398,112 @@ public static class ValueCodec
         }
 
         return true;
+    }
+
+    // ========================================================================
+    // 松下 FP 字符串
+    // ========================================================================
+
+    /// <summary>松下 STRING 的长度头固定两个字。</summary>
+    private const int FpHeaderBytes = 4;
+
+    /// <summary>松下 STRING 字符区的字节数上限，超过即判为非法（官方口径）。</summary>
+    private const int FpMaxBytes = 32767;
+
+    /// <summary>
+    /// 把松下 FP 的 <c>STRING</c> 区解释成文本。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 结构（松下官方）：第 0 字 = 为字符串保留的最大字节数，第 1 字 = 当前字节数，
+    /// 从第 2 字起每字装两个字符，<b>低字节是靠前那个字符</b>。
+    /// </para>
+    /// <para>
+    /// 为什么这里要做字内两两交换：MEWTOCOL 插件已经把每个字统一成大端
+    /// （数值类型必须这样），于是到了这一层，字符对正好是颠倒的，
+    /// <c>AB</c> 读出来是 <c>BA</c>。这个颠倒<b>没法靠设备字节序扳回来</b>——
+    /// 松下设备的字节序必须配成 CDAB（32 位数值要它），
+    /// 而 CDAB 对字符串没有任何含义，通用 String 类型只认 BADC/DCBA。
+    /// 一台设备不可能同时是两种字节序，所以这里不看 order，一律交换。
+    /// </para>
+    /// <para>
+    /// 长度头明显不合理时不猜内容，直接摆原始字节：地址但凡指错一个字，
+    /// 解出来的「当前字节数」就是个任意数，按它截出一段乱码，
+    /// 反而让人以为读到了东西、把地址错当成编码错去查。
+    /// </para>
+    /// </remarks>
+    private static string DecodeFpString(byte[] data)
+    {
+        if (data.Length < FpHeaderBytes)
+            return "(不足 4 字节：松下 STRING 的前两个字是长度头)";
+
+        int max = (data[0] << 8) | data[1];
+        int current = (data[2] << 8) | data[3];
+
+        // 官方的非法判据：任一计数为负或超 32767，或当前数大于保留数
+        if (max > FpMaxBytes || current > FpMaxBytes || current > max)
+            return BitConverter.ToString(data).Replace('-', ' ');
+
+        int available = data.Length - FpHeaderBytes;
+        int take = Math.Min(current, available);
+        if (take <= 0) return string.Empty;
+
+        byte[] chars = new byte[available];
+        Buffer.BlockCopy(data, FpHeaderBytes, chars, 0, available);
+        SwapPairs(chars);
+
+        // 非法 UTF-8 序列由解码器替换成 U+FFFD，不抛异常
+        return Encoding.UTF8.GetString(chars, 0, take);
+    }
+
+    /// <summary>
+    /// 把文本编成松下 <c>STRING</c> 区的字节，含长度头。
+    /// </summary>
+    /// <remarks>
+    /// 整段按声明的 <c>STRING[n]</c> 写回去，而不是只写用到的那几个字：
+    /// 余下补 0 才能把上一条更长的内容清干净。否则「当前字节数」变短了、
+    /// 后面却还留着旧字符，PLC 侧用 MID / RIGHT 之类按位置取子串时会取到残留。
+    /// </remarks>
+    private static bool TryEncodeFpString(
+        string text, int length, out byte[] data, out string error)
+    {
+        error = string.Empty;
+        data = Array.Empty<byte>();
+
+        byte[] raw = Encoding.UTF8.GetBytes(text);
+        int max = length > 0 ? length : raw.Length;
+
+        if (max > FpMaxBytes)
+        {
+            error = $"STRING[{max}] 超出松下上限 {FpMaxBytes} 字节";
+            return false;
+        }
+
+        if (raw.Length > max)
+        {
+            // 静默截断会让操作员以为整条都写进去了
+            error = $"文本占 {raw.Length} 字节，装不进 STRING[{max}]"
+                  + (raw.Length > text.Length ? "（UTF-8 下一个汉字占 3 字节）" : string.Empty);
+            return false;
+        }
+
+        data = new byte[FpHeaderBytes + ((max + 1) / 2) * 2];
+        data[0] = (byte)(max >> 8);
+        data[1] = (byte)max;
+        data[2] = (byte)(raw.Length >> 8);
+        data[3] = (byte)raw.Length;
+        Buffer.BlockCopy(raw, 0, data, FpHeaderBytes, raw.Length);
+
+        // 只交换字符区：长度头是两个 16 位整数，按数值的规矩原样交给插件
+        SwapPairs(data.AsSpan(FpHeaderBytes));
+        return true;
+    }
+
+    /// <summary>字内两两交换字节；长度为奇数时末字节原样留下。</summary>
+    private static void SwapPairs(Span<byte> buffer)
+    {
+        for (int i = 0; i + 1 < buffer.Length; i += 2)
+            (buffer[i], buffer[i + 1]) = (buffer[i + 1], buffer[i]);
     }
 
     /// <summary>

@@ -443,7 +443,11 @@ public class TcpTransportFramingTests {
                     byte[] scratch = new byte[64];
                     using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     try {
-                        await stream.ReadAsync(scratch, readCts.Token);
+                        // 读回多少字节都行：这里只是把请求从缓冲里清掉，
+                        // 真正编排的回送在 behavior 里。接住返回值是为了满足 CA2022
+                        // （流可能只返回一部分），本处确实不关心具体长度。
+                        int drained = await stream.ReadAsync(scratch, readCts.Token);
+                        _ = drained;
                     } catch (OperationCanceledException) {
                         // 测试不发请求也允许
                     }

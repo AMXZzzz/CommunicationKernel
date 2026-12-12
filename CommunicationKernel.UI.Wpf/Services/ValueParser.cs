@@ -131,7 +131,10 @@ public static class ValueParser {
                 return false;
 
             case VariableDataType.String:
-                // 字符串类型直接返回输入文本
+            case VariableDataType.StringFp:
+            case VariableDataType.Hex:
+                // 文本类直接返回输入文本，编码交给 ValueCodec——
+                // 它才知道 NUL 填充、松下长度头、十六进制这三套规矩的差别
                 value = text;
                 return true;
 
@@ -192,21 +195,29 @@ public static class ValueParser {
     /// 把 WPF 的 <see cref="VariableDataType"/> 映射为 <see cref="ValueCodec"/> 使用的类型名。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// 两侧枚举/字符串的差异只此一处，映射集中在这里，
     /// 避免每个调用点各写一遍 ToString() 而在 String/Hex 这类边角上分叉。
+    /// </para>
+    /// <para>
+    /// <b>String 曾经映射到 Hex。</b>那时桌面版没有 Hex 这一项，便把 String 借去表示
+    /// 「原样十六进制」——结果同一条变量，Web 上显示文本、桌面版显示一串 <c>41 42</c>，
+    /// 两端都报成功。现在 Hex 是独立的一项，String 还原成真正的文本。
+    /// 旧配置里选了 String 却当十六进制用的，要改选 Hex。
+    /// </para>
     /// </remarks>
     internal static string ToCodecType(VariableDataType dataType) => dataType switch {
-        VariableDataType.Bool   => "Bool",
-        VariableDataType.Int16  => "Int16",
-        VariableDataType.UInt16 => "UInt16",
-        VariableDataType.Int32  => "Int32",
-        VariableDataType.UInt32 => "UInt32",
-        VariableDataType.Int64  => "Int64",
-        VariableDataType.UInt64 => "UInt64",
-        VariableDataType.Float  => "Float",
-        VariableDataType.Double => "Double",
-        // WPF 的 String 与 Web 的 Hex 是同一种「原样十六进制」语义
-        VariableDataType.String => "Hex",
+        VariableDataType.Bool     => "Bool",
+        VariableDataType.Int16    => "Int16",
+        VariableDataType.UInt16   => "UInt16",
+        VariableDataType.Int32    => "Int32",
+        VariableDataType.UInt32   => "UInt32",
+        VariableDataType.Int64    => "Int64",
+        VariableDataType.UInt64   => "UInt64",
+        VariableDataType.Float    => "Float",
+        VariableDataType.Double   => "Double",
+        VariableDataType.String   => "String",
+        VariableDataType.StringFp => "StringFp",
         _ => "Hex",
     };
 }

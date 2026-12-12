@@ -18,6 +18,9 @@ namespace CommunicationKernel.Core.Protocol.Abstractions;
 /// 协议插件元信息：发现、选择、展示与版本兼容校验，不含运行时状态。
 /// </summary>
 public sealed class ProtocolMetadata {
+    /// <summary>完整会话依赖同一连接的协议可关闭自动重连，避免跨连接拼帧和重复写入。</summary>
+    public bool AllowAutomaticReconnect { get; init; } = true;
+
     /// <summary>
     /// 协议唯一标识（如 modbus-tcp、siemens-s7-1200）。
     /// 这是 RegisterRoute.protocol_id 的取值，UI 必须原样回传，不得使用 DisplayName。

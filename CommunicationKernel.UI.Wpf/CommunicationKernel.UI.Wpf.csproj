@@ -13,8 +13,8 @@
        ======================================================================== -->
 
   <PropertyGroup>
-    <!-- 目标框架：net8.0-windows，启用 WPF -->
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 目标框架：net10.0-windows，启用 WPF -->
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWpf>true</UseWpf>
     <!--
       只为托盘图标（Views/Shell/WpfTrayIcon.cs）。WPF 自身没有托盘 API，
@@ -88,14 +88,13 @@
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- Microsoft.Extensions.Logging — ILogger / ILoggerFactory -->
-    <PackageReference Include="Microsoft.Extensions.Logging" />
-    <!-- Microsoft.Extensions.DependencyInjection — IoC 容器 -->
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <!-- Microsoft.Extensions.Hosting — 宿主生命周期管理 -->
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
-  </ItemGroup>
+  <!--
+    Microsoft.Extensions.Logging / DependencyInjection / Hosting 不再显式引用。
+
+    net10 起这三个随共享框架一起提供，显式写 PackageReference 会被 NU1510 判为冗余
+    （本仓库 TreatWarningsAsErrors=true，直接变编译错误）。
+    类型照常可用：ILogger、IServiceCollection、IHost 都来自运行时自带的那份。
+  -->
 
   <ItemGroup>
     <!-- 出厂默认配置，跟 exe 一起走。操作员保存的地址在 exe 旁 config/。

@@ -16,9 +16,7 @@
 //   下一个节拍（几秒后）它就自己连回去了。现场检修时要让上位机松开串口，
 //   结果它反复抢回去，比不能断开更糟。
 //
-// 保持只在内存里:
-//   程序重启后一律照常自动连接。这是「打开就能用」的本意——
-//   人断开是为了这一次检修、换线，不是要把设备永久停用；真不要了就删掉它。
+// 本地缓存用于卡片显示和重试，宿主统一维护暂停状态并将其持久化。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -62,6 +60,26 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         // ============================================================================
         // 人工断开的保持
         // ============================================================================
+
+        public bool HostTracksPauses { get; private set; }
+
+        /// <summary>成功查询到支持暂停的宿主后，用它的状态替换客户端缓存。</summary>
+        public bool ApplyHostPauses(IReadOnlyList<string> paused)
+        {
+            lock (_gate)
+            {
+                HostTracksPauses = paused != null;
+                if (paused == null) return false;
+                if (_held.SetEquals(paused)) return false;
+                _held.Clear();
+                foreach (var id in paused)
+                {
+                    _held.Add(id);
+                    _retry.Remove(id);
+                }
+                return true;
+            }
+        }
 
         /// <summary>这条路由是不是被人手动断开了。</summary>
         /// <param name="routeId">路由 ID；空值一律 false。</param>
@@ -146,7 +164,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
             var alive = new HashSet<string>(keep ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             lock (_gate)
             {
-                _held.RemoveWhere(id => !alive.Contains(id));
+                if (!HostTracksPauses)
+                    _held.RemoveWhere(id => !alive.Contains(id));
                 foreach (string id in new List<string>(_retry.Keys))
                 {
                     if (!alive.Contains(id)) _retry.Remove(id);

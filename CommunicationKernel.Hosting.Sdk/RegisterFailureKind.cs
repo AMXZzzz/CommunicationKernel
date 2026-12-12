@@ -37,6 +37,18 @@ namespace CommunicationKernel.Hosting.Sdk
         /// 不应保留——存下来只会得到一个永远起不来的条目。
         /// </summary>
         BadConfiguration = 2,
+
+        /// <summary>
+        /// 还没出结果：同一条路由另有一次注册正在建链。
+        /// </summary>
+        /// <remarks>
+        /// 既不能当成功（那一次可能失败），也不能当配置错（配置一个字都没错），
+        /// 更不能据此删配置。界面该说的是"正在连接中，稍候看状态"。
+        /// </remarks>
+        Pending = 3,
+
+        /// <summary>操作员暂停自动连接，配置应保留到显式恢复。</summary>
+        Paused = 4,
     }
 
     /// <summary>把服务端返回的错误码归类，供 UI 决定是否保留配置。</summary>
@@ -80,13 +92,26 @@ namespace CommunicationKernel.Hosting.Sdk
                 case "TransportUnavailable":
                     return RegisterFailureKind.Unreachable;
 
+                // 同一条路由另有一次注册正卡在建链上。本次请求什么都没做成，
+                // 也什么都没证明——归进 BadConfiguration 的话，
+                // ShouldKeepConfiguration 会判成「别留了」，
+                // 于是一次时间上的巧合就能把操作员填好的设备删掉。
+                case "RoutePaused":
+                    return RegisterFailureKind.Paused;
+                case "RouteRegistering":
+                    return RegisterFailureKind.Pending;
+
                 default:
                     return RegisterFailureKind.BadConfiguration;
             }
         }
 
         /// <summary>该失败是否应当保留本地配置。</summary>
+        /// <remarks>
+        /// 只有「配置本身有问题」才不保留。目标不可达、以及另一次注册还没出结果，
+        /// 说的都不是配置的错，删掉等于让操作员为现场状况或一次时间巧合重录一遍。
+        /// </remarks>
         public static bool ShouldKeepConfiguration(string errorCode)
-            => Classify(errorCode) == RegisterFailureKind.Unreachable;
+            => Classify(errorCode) is RegisterFailureKind.Unreachable or RegisterFailureKind.Pending or RegisterFailureKind.Paused;
     }
 }

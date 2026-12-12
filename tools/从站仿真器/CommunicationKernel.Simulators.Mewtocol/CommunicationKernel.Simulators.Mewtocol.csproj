@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    松下 MEWTOCOL 从站仿真器。
+
+    从 .NET Framework 4.8.1 的老式工程迁到 SDK 式 net10.0-windows：
+    这台开发机只装了 .NET SDK、没有 MSBuild，老式 csproj 在这里根本编不了。
+    net10 是 LTS（支持到 2028-11），桌面运行时本机已有；
+    net11 目前还是 RC，不进常用工具链。
+  -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <!-- 产物名保持不变：真机验证的脚本和文档都按这个名字找它 -->
+    <AssemblyName>MEWTOCOL Slave</AssemblyName>
+    <RootNamespace>MEWTOCOL_Slave</RootNamespace>
+
+    <!-- 老代码按原样编译。这份工程的价值在于「能跑起来当假 PLC」，
+         不在于代码风格达标；开可空标注只会炸出一片与功能无关的警告 -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      排除 tests/：那是一个独立的协议自检脚本，自带 static Main。
+      SDK 式工程默认把目录下所有 .cs 都编进来，不排除会与 Program.cs
+      撞入口点（CS0017）。老式 csproj 时代它本来就不在编译列表里。
+    -->
+    <Compile Remove="tests/**" />
+    <None Include="tests/**" />
+  </ItemGroup>
+
+</Project>

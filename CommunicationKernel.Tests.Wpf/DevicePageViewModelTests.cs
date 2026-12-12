@@ -189,7 +189,7 @@ public class DevicePageViewModelTests
     // ============================================================================
 
     [TestMethod]
-    public void 全部在线时_一键连接不可用_一台都没连时_一键断开不可用()
+    public void 全部在线时_一键连接不可用_离线设备也能暂停()
     {
         Rig allOn = new Rig(("a", DeviceStatusType.Success));
         Assert.IsFalse(allOn.Vm.ConnectAllCommand.CanExecute(null));
@@ -197,7 +197,7 @@ public class DevicePageViewModelTests
 
         Rig allOff = new Rig(("a", DeviceStatusType.Offline));
         Assert.IsTrue(allOff.Vm.ConnectAllCommand.CanExecute(null));
-        Assert.IsFalse(allOff.Vm.DisconnectAllCommand.CanExecute(null), "一台都没连时点了只是无效操作");
+        Assert.IsTrue(allOff.Vm.DisconnectAllCommand.CanExecute(null), "离线设备也会后台重试，所以需要能暂停");
     }
 
     [TestMethod]
@@ -460,6 +460,39 @@ public class DevicePageViewModelTests
             SerialPort = "com3", Station = "1",
         }, isNew: true);
         StringAssert.Contains(error, "温控-1", "同一个口、同一个站号就是同一台");
+    }
+
+    /// <summary>
+    /// TCP 端口非正数：就地拦下，不存。
+    /// </summary>
+    /// <remarks>
+    /// 存出端口 0 会在连接时报「invalid TCP endpoint」，那条信息看不出是端口的问题。
+    /// 此前表单还会把 0 悄悄换成 502，校验连原始输入都看不到。
+    /// 口径与 Web 端一致（WebDeviceService 的 Validate）。
+    /// </remarks>
+    [TestMethod]
+    public void TCP端口非正数_拒绝保存()
+    {
+        Rig rig = Rig.Seeded();
+
+        string error = rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "PLC", Protocol = "modbus-tcp", TransportKind = "Tcp",
+            Ip = "10.0.0.1", Port = 0, Station = "1",
+        }, isNew: true);
+
+        StringAssert.Contains(error, "端口", "要说清是端口的问题，而不是等连接时报一句看不懂的英文");
+    }
+
+    /// <summary>串口路由不校验端口：它本来就不用端口。</summary>
+    [TestMethod]
+    public void 串口路由_端口为零_照常保存()
+    {
+        Rig rig = Rig.Seeded();
+
+        Assert.IsNull(rig.Vm.SaveDevice(new DeviceInfo {
+            Name = "温控", Protocol = "modbus-rtu", TransportKind = "Serial",
+            SerialPort = "COM3", Station = "1", Port = 0,
+        }, isNew: true));
     }
 
     [TestMethod]

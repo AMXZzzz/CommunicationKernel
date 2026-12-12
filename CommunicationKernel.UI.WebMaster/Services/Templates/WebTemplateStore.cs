@@ -507,7 +507,11 @@ public sealed class WebTemplateStore
             ?? Prop(root as System.Text.Json.Nodes.JsonObject, "Templates") as System.Text.Json.Nodes.JsonArray;
         if (templates is null) return json;
 
-        string[] wpfTypes = { "Bool", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "String" };
+        // 下标即 WPF 的 VariableDataType 枚举值，顺序不能动；末两项是后加的
+        string[] wpfTypes = {
+            "Bool", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double",
+            "String", "Hex", "StringFp",
+        };
         string[] wpfAccess = { nameof(VariableAccess.ReadOnly), nameof(VariableAccess.WriteOnly), nameof(VariableAccess.ReadWrite) };
         bool changed = false;
 

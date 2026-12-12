@@ -24,7 +24,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace CommunicationKernel.UI.Wpf.Domain.Models
 {
@@ -111,6 +113,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
 
         /// <summary>离线。通讯不通，此时其余数值一律是陈旧的。</summary>
         Offline,
+        Unknown,
     }
 
     /// <summary>
@@ -164,6 +167,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
                 case MesState.Run: return "RUN";
                 case MesState.Stop: return "STOP";
                 case MesState.Alarm: return "ALARM";
+                case MesState.Unknown: return "状态未知";
                 default: return "OFFLINE";
             }
         }
@@ -176,6 +180,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
                 case MesState.Run: return "运行";
                 case MesState.Stop: return "待机";
                 case MesState.Alarm: return "报警";
+                case MesState.Unknown: return "状态未知";
                 default: return "离线";
             }
         }
@@ -212,6 +217,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
 
         /// <summary>累计停机，形如 <c>00:08:25</c>。</summary>
         public string DowntimeText { get; set; } = "—";
+        public string UnobservedText { get; set; } = "—";
     }
 
     /// <summary>离散设备卡或报警详情里的一个读数。</summary>
@@ -254,6 +260,65 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
 
         /// <summary>发生了什么。</summary>
         public string Text { get; set; } = "";
+    }
+
+    /// <summary>
+    /// 报警记录里的一条：已经不成立、但留着给人追溯的报警。
+    /// </summary>
+    /// <remarks>
+    /// 为什么不复用 <see cref="MesAlarm"/>：活动报警那个类型带着「关联实时数据」
+    /// 「处理建议」这些<b>此刻</b>才有意义的东西，记录里的那条早就过去了，
+    /// 再摆一份当时的实时值只会让人以为那是现在的数。
+    /// 记录只回答四个问题：什么报的、什么时候报的、什么时候好的、持续多久。
+    /// </remarks>
+    public sealed class MesAlarmLog
+    {
+        /// <summary>规则 Id。同一条规则反复报警会有多条记录，Id 相同。</summary>
+        public string Id { get; set; } = "";
+
+        /// <summary>报警名称。</summary>
+        public string Title { get; set; } = "";
+
+        /// <summary>级别。</summary>
+        public MesSeverity Severity { get; set; }
+
+        /// <summary>产线名。</summary>
+        public string LineName { get; set; } = "";
+
+        /// <summary>工站名。</summary>
+        public string StationName { get; set; } = "";
+
+        /// <summary>报出来的时刻。</summary>
+        public DateTime RaisedAt { get; set; }
+
+        /// <summary>不再成立的时刻。</summary>
+        public DateTime ClearedAt { get; set; }
+
+        /// <summary>报出来的时刻，当天只写时分秒，跨天带上日期。</summary>
+        /// <remarks>
+        /// 记录会落盘、跨重启留着，光一个 <c>14:22:07</c> 没法说明是哪天的——
+        /// 查昨夜那班的故障时，这个区别就是全部。
+        /// </remarks>
+        [JsonIgnore]
+        public string RaisedText => Stamp(RaisedAt);
+
+        /// <summary>恢复的时刻，格式同 <see cref="RaisedText"/>。</summary>
+        [JsonIgnore]
+        public string ClearedText => Stamp(ClearedAt);
+
+        private static string Stamp(DateTime t) =>
+            t.Date == DateTime.Today
+                ? t.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+                : t.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+        /// <summary>持续了多久。</summary>
+        public string DurationText { get; set; } = "";
+
+        /// <summary>报警代码。</summary>
+        public string Code { get; set; } = "";
+
+        /// <summary>这条历史记录的结束原因，保留早期版本保存的原文。</summary>
+        public string Reason { get; set; } = "";
     }
 
     /// <summary>
@@ -311,6 +376,7 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         public IReadOnlyList<MesTimelineItem> Timeline { get; set; } = new List<MesTimelineItem>();
 
         /// <summary>是否已确认。</summary>
+        public string Observation { get; set; } = "";
         public bool Acked { get; set; }
     }
 
@@ -395,8 +461,11 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         /// <summary>状态下方那行字：主显值，或者「为什么状态说不清」。</summary>
         public string SubText { get; set; } = "";
 
-        /// <summary>本站未确认报警条数。</summary>
+        /// <summary>本站仍然成立的报警条数。</summary>
         public int AlarmCount { get; set; }
+
+        /// <summary>这些报警里有没有「严重」。角标据此选红还是橙。</summary>
+        public bool AlarmCritical { get; set; }
 
         /// <summary>三个按钮此刻能不能按。</summary>
         public MesControls Controls { get; set; } = new MesControls();
@@ -485,6 +554,16 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         /// <summary>全部活动报警，跨产线。</summary>
         public IReadOnlyList<MesAlarm> Alarms { get; set; } = new List<MesAlarm>();
 
+        /// <summary>
+        /// 报警记录：已经恢复的报警，新的在前。
+        /// </summary>
+        /// <remarks>
+        /// 和 <see cref="Alarms"/> 分开两个集合，不是合在一起加个标志位——
+        /// <see cref="Alarms"/> 驱动着徽标、工站角标与整线状态，
+        /// 把已恢复的混进去，那些地方全要跟着加过滤，漏一处就是「报警早没了还红着」。
+        /// </remarks>
+        public IReadOnlyList<MesAlarmLog> History { get; set; } = new List<MesAlarmLog>();
+
         /// <summary>采集周期文案。</summary>
         public string PollText { get; set; } = "—";
 
@@ -525,7 +604,19 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         public int OfflineCount =>
             Lines.Sum(l => l.Stations.Count(s => s.State == MesState.Offline) + l.Solo.Count(d => d.Stale));
 
-        /// <summary>未确认报警条数。</summary>
-        public int ActiveAlarmCount => Alarms.Count(a => !a.Acked);
+        /// <summary>
+        /// 当前仍然成立的报警条数。
+        /// </summary>
+        /// <remarks>
+        /// <b>不看确认状态。</b>这里曾经是 <c>Count(a =&gt; !a.Acked)</c>——
+        /// 于是点一下「确认」，整条线上的报警徽标就消失了，而机台上的报警灯还亮着。
+        /// 人再想去处理它，界面上已经找不到入口。
+        /// 确认只表示「有人看到了」，不表示故障没了。
+        /// 要看还有多少没人认领，用 <see cref="UnackedCount"/>。
+        /// </remarks>
+        public int ActiveAlarmCount => Alarms.Count;
+
+        /// <summary>其中还没人确认过的条数。</summary>
+        public int UnackedCount => Alarms.Count(a => !a.Acked);
     }
 }

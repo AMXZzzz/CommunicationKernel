@@ -47,6 +47,9 @@ public interface IRouteAssemblyService {
     /// </remarks>
     IReadOnlyList<ProtocolMetadata> GetAvailableProtocols();
 
+    /// <summary>委托给已安装的协议工厂解释地址，无需打开设备。</summary>
+    ProtocolAddressHint DescribeAddress(string protocolId, string address) => default;
+
     /// <summary>
     /// 列出宿主本机当前可用的串口。
     /// </summary>

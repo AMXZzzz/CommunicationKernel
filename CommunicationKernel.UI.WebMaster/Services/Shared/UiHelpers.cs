@@ -12,12 +12,29 @@
 // -----------------------------------------------------------------------------
 
 using System;
+using CommunicationKernel.Hosting.Sdk;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 
 /// <summary>纯展示辅助方法，不含任何通讯或协议语义。</summary>
 internal static class UiHelpers
 {
+    /// <summary>新建变量和模板槽位共用的通用数据类型。</summary>
+    public static IReadOnlyList<string> VariableTypes { get; } =
+    [
+        "Bool", "Int16", "UInt16", "Int32", "UInt32", "Float",
+        "Int64", "UInt64", "Double", "String", "Hex",
+    ];
+
+    /// <summary>变量表和模板表的类型徽标配色。</summary>
+    public static string VariableTypeClass(string type) => type switch
+    {
+        "Bool" => "bool",
+        "Float" => "float",
+        _ when ValueCodec.IsVariableLength(type) => "str",
+        _ => "int",
+    };
+
     /// <summary>
     /// 调色板槽位数量，必须与 base.css 中 .proto-bar.p0 … 的定义条数一致。
     /// </summary>

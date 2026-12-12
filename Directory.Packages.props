@@ -30,18 +30,21 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Microsoft.Extensions.*：与 net8.0 的 LTS 保持同一补丁线 -->
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="8.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <!--
+      Microsoft.Extensions.*：与 net10.0 的 LTS 保持同一补丁线。
+
+      只留 Logging.Abstractions 一项。DependencyInjection / Hosting / Logging
+      这三个在 net10 起随共享框架一起提供，显式引用会被 NU1510 判为冗余
+      （本仓库 TreatWarningsAsErrors=true，直接变编译错误），已从各工程移除。
+      类型照常可用，来自运行时自带的那份。
+    -->
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 串口：Linux 上还需随行原生库 libSystem.IO.Ports.Native.so，
          见《部署-Linux与树莓派.md》 -->
-    <PackageVersion Include="System.IO.Ports" Version="8.0.0" />
+    <PackageVersion Include="System.IO.Ports" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>

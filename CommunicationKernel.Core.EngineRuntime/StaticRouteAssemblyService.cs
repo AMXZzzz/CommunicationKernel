@@ -105,6 +105,11 @@ public sealed class StaticRouteAssemblyService : IRouteAssemblyService {
             .ToList();
 
     /// <inheritdoc />
+    public ProtocolAddressHint DescribeAddress(string protocolId, string address) =>
+        _protocolFactories.FirstOrDefault(f => string.Equals(f.Metadata.ProtocolId, protocolId,
+            StringComparison.OrdinalIgnoreCase))?.DescribeAddress(address) ?? default;
+
+    /// <inheritdoc />
     public IReadOnlyList<SerialPortInfo> GetAvailableSerialPorts()
         // 每次都重新枚举而非缓存：USB 转串口设备可以随时插拔，
         // 缓存会让操作员插上线后仍然看不到新串口。

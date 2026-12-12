@@ -21,7 +21,7 @@
 // 连接 / 断开的语义:
 //   · 连接 = 按本地配置向宿主注册路由，并挂上状态流；
 //   · 断开 = 从宿主<b>注销</b>路由（真的松开串口与 socket），本地配置保留，
-//     本次运行期间后台不再去连，直到有人点「连接」。
+//     宿主暂停后台重连，直到有人点「连接」。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -173,12 +173,13 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                 try
                 {
                     // 向 Hosting.App 查询当前内存中的全部路由
-                    IReadOnlyList<RouteDto> routes = await _client
-                        .QueryRoutesAsync()
+                    var snapshot = await _client
+                        .QueryRouteSnapshotAsync()
                         .ConfigureAwait(false);
 
                     // 合并成纯数据快照后发事件；落到界面集合是订阅方的事
-                    DevicesChanged?.Invoke(BuildSnapshot(routes));
+                    Ledger.ApplyHostPauses(snapshot.PausedRouteIds);
+                    DevicesChanged?.Invoke(BuildSnapshot(snapshot.Routes));
                 }
                 catch (Exception ex)
                 {
@@ -204,6 +205,9 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                 StationNo         = record.StationNo,
                 SerialPort        = record.SerialPort ?? string.Empty,
                 BaudRate          = record.BaudRate,
+                Parity = record.Parity,
+                DataBits = record.DataBits,
+                StopBits = record.StopBits,
                 TransportKind     = record.TransportKind ?? string.Empty,
                 ExtraSettingsJson = record.ExtraSettingsJson ?? string.Empty,
 
@@ -216,7 +220,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                 StatusType        = DeviceStatusType.Offline,
                 IsConnected       = false,
 
-                // 手动断开也是运行期状态，但列表刷新时不能把它冲掉，
+                // 手动断开由宿主维护，显示本地最近一次同步的值，
                 // 否则卡片上「已断开 · 不自动重连」一刷新就变回「未连接」
                 IsHeld            = Ledger.IsHeld(record.Id),
             };
@@ -269,7 +273,16 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                         Station       = r.Station,
                         SerialPort    = r.SerialPort,
                         BaudRate      = r.BaudRate,
+                        Parity = r.Parity,
+                        DataBits = r.DataBits,
+                        StopBits = r.StopBits,
                         TransportKind = r.TransportKind,
+
+                        // 站号数值形式：编辑表单只回填 StationNo，不看 Station 字符串。
+                        // 漏了它，编辑一台站号 3 的设备时表单显示成缺省的 1，一点保存站号就被改掉。
+                        // 宿主侧的 Station 字符串是权威值，优先从它解析，解析不出再退回本地记录
+                        StationNo     = int.TryParse(r.Station, out int stationNo) ? stationNo
+                                        : (meta != null ? meta.StationNo : 0),
 
                         // 从本地记录取，不从 RouteDto 取：gRPC 的路由模型里没有这一项。
                         // 漏了会把现场调好的帧间静默在下次 Update 时悄悄写回 0
@@ -277,6 +290,9 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
 
                         // 同上：字节序也只在本地记录里，RouteDto 不带它
                         ByteOrder     = meta != null ? meta.ByteOrder : "ABCD",
+
+                        // 同上：扩展配置只在本地记录里，漏了会在下次 Update 时被表单的 "{}" 覆盖
+                        ExtraSettingsJson = meta != null ? (meta.ExtraSettingsJson ?? string.Empty) : string.Empty,
 
                         // 状态一律从离线起步；真实状态只由 WatchRouteStatus 流推送。
                         // 订阅方对已存在的条目会保留其当前状态，不会被这里覆盖
@@ -378,7 +394,10 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         /// 避免注册失败后设备"悄无声息地不出现"。
         /// </summary>
         /// <param name="routeId">路由 ID。</param>
-        /// <param name="isNew">true = 添加；false = 更新。决定失败时删不删配置、弹不弹框。</param>
+        /// <param name="isNew">
+        /// true = 添加；false = 更新。只决定措辞与「连不上时弹不弹框」——
+        /// 两者失败后都保留本地配置，见下方失败分支。
+        /// </param>
         private async Task RegisterAsync(string routeId, bool isNew)
         {
             string actionLabel = isNew ? "添加设备" : "更新设备";
@@ -397,6 +416,12 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
             if (!success && RouteRegistration.IsAlreadyOnHost(code))
                 success = true;
 
+            if (!success && code == "RoutePaused")
+            {
+                Ledger.Hold(routeId);
+                ShowOfflinePlaceholder(routeId);
+                return;
+            }
             if (!success)
             {
                 // 注册会真的去建连接。PLC 没上电、Modbus RTU 的 TCP 转串口网关
@@ -434,18 +459,18 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                         actionLabel, routeId, record.Protocol, code, msg));
                 RaiseFailure(string.Format("{0}失败：{1}", actionLabel, RouteRegistration.Describe(code, msg)));
 
-                // 新增：保存下来只会得到一个永远起不来的条目，连带清掉本地配置，等于这次添加没发生。
+                // 新增与更新一律<b>保留</b>本地配置。
                 //
-                // 更新<b>不删</b>：那是一台原本就在的设备，改错了一个参数就让它整条消失，
-                // 连同名下变量的归属一起成了孤儿——人要的是「改回来」，不是「重新录一遍」。
-                // 新参数留着、设备以离线显示，人看了报错去改即可。
-                // 后台自动连接照常按退避去试，失败日志按 1、10、20… 次限流
-                if (isNew)
-                {
-                    _config.Delete(routeId);
-                    return;
-                }
-
+                // 曾经新增失败会 _config.Delete(routeId)，理由是「永远起不来的条目留着没用」。
+                // 但那等于把人刚填的一整屏参数判为作废并当场删掉，而页面上写的是
+                // 「添加设备只写本地配置，不需要引擎在线，也不会立刻建立连接」——
+                // 说好只写本地，结果不但连了，连错了还把配置删了。
+                //
+                // 而且这一类失败多半是改一个字段就能过的：端口和另一台撞了、站号填错、
+                // 协议选错。人要的是「把那个字段改回来」，不是「整台重新录一遍」。
+                // 失败就留着、标为离线、把错误如实说出来，由人决定改还是删。
+                //
+                // Web 端一直是这个做法（WebDeviceService：连接失败不动本地配置）。
                 Ledger.NoteFailure(routeId);
                 ShowOfflinePlaceholder(routeId);
                 return;
@@ -594,7 +619,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                     // 此前这里只挂状态流、不注册——添加时 PLC 没上电、路由没注册成的设备，
                     // 事后点多少次「连接」都只会得到一个红点，永远连不上，
                     // 只能删掉重建。宿主重启后丢了路由的设备也一样。
-                    (bool present, string reason) = await RegisterForConnectAsync(id, token).ConfigureAwait(false);
+                    (bool present, bool pending, string reason) =
+                        await RegisterForConnectAsync(id, token).ConfigureAwait(false);
 
                     if (present)
                     {
@@ -605,6 +631,16 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                     // 被取消（人又点了断开，或对账已换上了新的状态流）：不是失败，
                     // 这时再标红会盖掉新状态流推来的真实状态
                     if (token.IsCancellationRequested) return false;
+
+                    // 另一次注册正卡在建链上：本次连发都没发出去。
+                    // 标红是错的（那边可能正连得好好的）、退避是错的（没试过谈何失败）、
+                    // 说「连接失败」更是错的——人会去查一个可能并不存在的线路问题。
+                    // 只说明情况，真实结果由那一次自己的状态流推上来
+                    if (pending)
+                    {
+                        RaiseFailure(reason);
+                        return false;
+                    }
 
                     RaiseStatus(id, connected: false, DeviceStatusType.Error);
 
@@ -630,38 +666,51 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         /// <param name="routeId">路由 ID。</param>
         /// <param name="ct">取消令牌。</param>
         /// <returns>
-        /// (宿主上是否已有这条路由, 失败原因)。已经注册过的路由也算成功——
+        /// (宿主上是否已有这条路由, 是否还没出结果, 原因)。已经注册过的路由也算成功——
         /// 宿主拒绝同一 RouteId 重复注册（RouteBusy），而「已经在」正是连接想要的结果。
+        /// <para>
+        /// 第二项单列出来，是因为「还没出结果」既不能按成功也不能按失败处理：
+        /// 按成功就是谎报（那一次可能正在连一台连不通的 PLC），
+        /// 按失败则会标红、退避，并对人说一个可能并不存在的故障。
+        /// </para>
         /// </returns>
         /// <remarks>
         /// 不走自动连接的 EnsureRouteAsync：那是后台用的，失败只记日志、并守退避。
         /// 人亲手点「连接」时，要的是这一次的真实结果和原因，不能被上一次对账排下的退避挡掉。
         /// </remarks>
-        private async Task<(bool Present, string Reason)> RegisterForConnectAsync(string routeId, CancellationToken ct)
+        private async Task<(bool Present, bool Pending, string Reason)> RegisterForConnectAsync(string routeId, CancellationToken ct)
         {
             DeviceConfigStore.DeviceRecord record = _config.Get(routeId);
             if (record == null)
-                return (false, "本地找不到这台设备的配置");
+                return (false, false, "本地找不到这台设备的配置");
 
             try
             {
                 (bool success, string code, string msg) =
-                    await RouteRegistration.RegisterAsync(_client, record, ct).ConfigureAwait(false);
+                    await RouteRegistration.RegisterAsync(_client, record, ct, resumeManually: true).ConfigureAwait(false);
 
                 if (success || RouteRegistration.IsAlreadyOnHost(code))
-                    return (true, null);
+                    return (true, false, null);
+
+                // 「另一次注册正在进行」不是失败，别记成失败——现场查日志时
+                // 一串「连接失败」会把人引向根本不存在的线路问题
+                if (RouteRegistration.IsRegistrationInFlight(code))
+                {
+                    _log?.Info("Device", string.Format("连接 {0}：另一次注册正在进行，本次未发起", routeId));
+                    return (false, true, RouteRegistration.Describe(code, msg));
+                }
 
                 _log?.Warn("Device", string.Format("连接 {0} 失败 [{1}] {2}", routeId, code, msg));
-                return (false, RouteRegistration.Describe(code, msg));
+                return (false, false, RouteRegistration.Describe(code, msg));
             }
             catch (OperationCanceledException)
             {
-                return (false, "已取消");
+                return (false, false, "已取消");
             }
             catch (Exception ex)
             {
                 _log?.Warn("Device", string.Format("连接 {0} 异常: {1}", routeId, ex.Message));
-                return (false, ex.Message);
+                return (false, false, ex.Message);
             }
         }
 
@@ -691,11 +740,16 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                 try
                 {
                     (bool ok, string code, string msg) =
-                        await _client.RemoveRouteAsync(id).ConfigureAwait(false);
+                        await _client.PauseRouteAsync(id).ConfigureAwait(false);
 
-                    // RouteNotFound = 宿主上本来就没有它（没连上过，或正连到一半）。
-                    // 断开要的就是「不在宿主上、也别自己连回去」，保持已经记下，目的达成
-                    if (ok || RouteRegistration.IsRouteAbsent(code))
+                    if (code == "LOCAL_PAUSE_ONLY")
+                    {
+                        _log?.Warn("Device", _config.NameForLog(id) + "：" + msg);
+                        RaiseFailure(msg);
+                        return;
+                    }
+
+                    if (ok)
                     {
                         _log?.Info("Device", "已断开 " + _config.NameForLog(id) + "（不再自动重连，点「连接」恢复）");
                         return;

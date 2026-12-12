@@ -6,6 +6,7 @@
 
 using CommunicationKernel.Hosting.Sdk;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CommunicationKernel.UI.WebMaster.Services;
 
@@ -21,6 +22,9 @@ public sealed class WebVariable
     /// <summary>所属路由 Id，决定这条变量读写哪台设备。</summary>
     public string RouteId { get; set; } = string.Empty;
 
+    [JsonPropertyName("deviceId")]
+    public string? ImportedDeviceId { set { if (string.IsNullOrEmpty(RouteId)) RouteId = value ?? string.Empty; } }
+
     /// <summary>
     /// 设备地址，例如 <c>40001</c> / <c>DB1.DBW0</c> / <c>DT100</c>。
     /// </summary>
@@ -33,6 +37,14 @@ public sealed class WebVariable
     /// <summary>Bool / Int16 / UInt16 / Int32 / UInt32 / Float / Hex。</summary>
     public string DataType { get; set; } = "Int16";
 
+    public const string RawType = "Raw";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRaw => DataType == RawType;
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RawVariableOptions? RawOptions { get; set; }
+
     /// <summary>读取字节数。定长类型由类型决定，String / Hex 需按现场实际区域大小填。</summary>
     public int Length { get; set; } = 2;
 
@@ -40,7 +52,7 @@ public sealed class WebVariable
     public bool Polling { get; set; }
 
     /// <summary>轮询周期（毫秒）。实际生效值不低于 200ms。</summary>
-    public int ScanRateMs { get; set; } = 1000;
+    public int ScanRateMs { get; set; } = 200;
 
     /// <summary>工程单位，例如「rpm」「℃」；纯展示用，不参与编解码。</summary>
     public string Unit { get; set; } = string.Empty;
@@ -79,14 +91,21 @@ public sealed class WebVariable
 
     /// <summary>是否允许读取（含轮询）。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanRead => VariableAccessInfo.CanRead(Access);
+    public bool CanRead => !IsRaw && VariableAccessInfo.CanRead(Access);
 
     /// <summary>是否允许写入。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanWrite => VariableAccessInfo.CanWrite(Access);
+    public bool CanWrite => !IsRaw && VariableAccessInfo.CanWrite(Access);
 
     /// <summary>备注。模板带下来，本机点也可填。</summary>
     public string Note { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string? ImportedDescription { set { if (string.IsNullOrEmpty(Note)) Note = value ?? string.Empty; } }
+
+    /// <summary>保留桌面端对点位的分类，供交换文件往返。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Category { get; set; }
 
     /// <summary>
     /// 所属功能模板 Id。非空表示由模板生成，变量表不得删除。
@@ -106,10 +125,6 @@ public sealed class WebVariable
     /// <summary>已解码的当前值；失败时是错误码。初始 "--" 表示尚未读取。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string DisplayValue { get; set; } = "--";
-
-    /// <summary>行内写入框的文本，由表格双向绑定。</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string WriteText { get; set; } = string.Empty;
 
     /// <summary>最近一次读取是否失败，决定该行是否标红。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -198,7 +213,33 @@ public sealed class WebVariableStore
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
+        Converters = { new ExchangeAccessConverter() },
     };
+
+    /// <summary>Web 旧文件用整数，桌面导出用 R、W、R/W。</summary>
+    private sealed class ExchangeAccessConverter : JsonConverter<VariableAccess>
+    {
+        public override VariableAccess Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            string? value = reader.TokenType switch
+            {
+                JsonTokenType.String => reader.GetString()?.Trim().ToUpperInvariant(),
+                JsonTokenType.Number when reader.TryGetInt32(out int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => null
+            };
+            return value switch
+            {
+                "0" or "R/W" or "READWRITE" => VariableAccess.ReadWrite,
+                "1" or "R" or "READONLY" => VariableAccess.ReadOnly,
+                "2" or "W" or "WRITEONLY" => VariableAccess.WriteOnly,
+                _ => throw new JsonException("无法识别变量的读写方向")
+            };
+        }
+
+        // 保持历史 Web 导出格式可由旧版本恢复。
+        public override void Write(Utf8JsonWriter writer, VariableAccess value, JsonSerializerOptions options) =>
+            writer.WriteNumberValue((int)value);
+    }
 
     /// <summary>保护 <see cref="_items"/> 与落盘动作的互斥锁。</summary>
     private readonly object _lock = new();
@@ -234,14 +275,20 @@ public sealed class WebVariableStore
 
     /// <summary>取变量表快照。</summary>
     /// <remarks>
-    /// 返回列表副本，但元素本身<b>不</b>克隆——表格要能通过双向绑定改 <c>WriteText</c>，
-    /// 克隆会让输入框里打的字丢失。代价是调用方能改到内部对象，
-    /// 因此约定：改动必须经 <see cref="Update"/> 才会落盘。
+    /// 返回列表副本，元素仍是内部用于回填读数的实例。配置变更通过库方法保存。
     /// </remarks>
     public IReadOnlyList<WebVariable> GetAll()
     {
         lock (_lock)
             return _items.ToList();
+    }
+
+    // 编辑器在同一把锁下保存配置，确保本次 I/O 的地址、类型、权限都属于同一份定义。
+    internal VariableWriteRequest CaptureWriteRequest(WebVariable row, string value)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        lock (_lock)
+            return new(row.RouteId, row.Address, row.Name, row.DataType, row.Length, row.Decimals, row.Access, value);
     }
 
     /// <summary>追加一条变量并落盘。</summary>
@@ -256,6 +303,8 @@ public sealed class WebVariableStore
             if (string.IsNullOrWhiteSpace(item.Id))
                 item.Id = Guid.NewGuid().ToString("N");
 
+            if (item.IsRaw && _items.Any(v => v.IsRaw && SameRoute(v.RouteId, item.RouteId)))
+                throw new InvalidOperationException(RawConflict(item.RouteId));
             _items.Add(item);
             Persist_NoLock();
         }
@@ -283,6 +332,54 @@ public sealed class WebVariableStore
         }
 
         Changed?.Invoke();
+    }
+
+    // 两个浏览器可能同时为同一设备建行。检查目标路由和提交定义必须共用这把锁。
+    internal VariableSaveResult SaveDefinition(VariableDraft draft, Action<WebVariable> apply)
+    {
+        string routeId = draft.RouteId.Trim();
+        string name = draft.Name.Trim();
+        bool adding = string.IsNullOrEmpty(draft.EditingId);
+        lock (_lock)
+        {
+            WebVariable? row = adding ? new WebVariable() : _items.Find(v => v.Id == draft.EditingId);
+            if (row is null)
+                return new(VariableSaveStatus.Gone, name, string.Empty);
+
+            if (draft.DataType == WebVariable.RawType)
+            {
+                if (row.FromTemplate)
+                    return new(VariableSaveStatus.Invalid, name, "模板变量不能改为自由协议");
+                if (_items.Any(v => v.IsRaw && v.Id != row.Id && SameRoute(v.RouteId, routeId)))
+                    return new(VariableSaveStatus.Invalid, name, RawConflict(routeId));
+            }
+
+            apply(row);
+            if (adding) _items.Add(row);
+            Persist_NoLock();
+        }
+
+        Changed?.Invoke();
+        return new(adding ? VariableSaveStatus.Added : VariableSaveStatus.Updated, name, string.Empty);
+    }
+
+    private static string RawConflict(string routeId) => $"设备 {routeId} 只能有一行自由协议变量";
+
+    // 打开的收发窗口绑定原来的变量和路由，别的浏览器删除、导入或迁移行后不能写回新定义。
+    internal bool OwnsRawRow(WebVariable row, string routeId)
+    {
+        lock (_lock)
+            return _items.Contains(row) && row.IsRaw && SameRoute(row.RouteId, routeId);
+    }
+
+    internal string? SaveRawOptions(WebVariable row, string routeId, RawVariableOptions before, RawVariableOptions after)
+    {
+        lock (_lock)
+        {
+            if (!OwnsRawRow(row, routeId)) return "该自由协议变量已变更";
+            row.RawOptions = (row.RawOptions ?? before).ApplyEdits(before, after);
+            return Persist_NoLock();
+        }
     }
 
     /// <summary>按 Id 删除变量并落盘。来自模板的行拒绝删除。</summary>
@@ -336,10 +433,10 @@ public sealed class WebVariableStore
             foreach (WebDeviceTemplateSlot slot in slots)
             {
                 string name = slot.Name.Trim();
-                if (name.Length == 0) continue;
+                if (name.Length == 0 || slot.DataType == WebVariable.RawType) continue;
 
                 WebVariable? existing = _items.FirstOrDefault(v =>
-                    SameRoute(v.RouteId, routeId) &&
+                    !v.IsRaw && SameRoute(v.RouteId, routeId) &&
                     string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
 
                 int length = ValueCodec.IsVariableLength(slot.DataType)
@@ -359,7 +456,7 @@ public sealed class WebVariableStore
                         Access = slot.Access,
                         Decimals = slot.Decimals,
                         TemplateId = template.Id,
-                        ScanRateMs = 1000
+                        ScanRateMs = 200
                     });
                     changed++;
                     continue;
@@ -529,12 +626,14 @@ public sealed class WebVariableStore
     /// 且重启后显示上一次的陈旧读数比显示 "--" 更危险。
     /// 对应地，<see cref="WebVariable"/> 的这三个字段都标了 <c>JsonIgnore</c>。
     /// </remarks>
-    public void ApplyRead(string id, string display, bool error)
+    public void ApplyRead(string id, string display, bool error, WebVariable? rawSource = null, string? rawRoute = null)
     {
         lock (_lock)
         {
             WebVariable? v = _items.FirstOrDefault(x => x.Id == id);
             if (v is null) return;
+            if (rawSource is not null && (!ReferenceEquals(v, rawSource) || !v.IsRaw ||
+                !string.Equals(v.RouteId, rawRoute, StringComparison.OrdinalIgnoreCase))) return;
 
             v.DisplayValue = display;
             v.IsError = error;
@@ -556,18 +655,13 @@ public sealed class WebVariableStore
             return JsonSerializer.Serialize(_items, JsonOptions);
     }
 
-    /// <summary>
-    /// 数一数一段导入文本里有几条变量，不改动变量表。
-    /// </summary>
-    /// <param name="json">变量表 JSON。</param>
-    /// <returns>条数；内容为字面量 null 时为 0。</returns>
-    /// <exception cref="JsonException">JSON 语法错误或结构对不上。</exception>
-    /// <remarks>
-    /// 与 <see cref="ImportJson"/> 用<b>同一套</b>反序列化选项：导入前的预检若用另一套
-    /// （例如大小写敏感），会出现「预检说有 0 条，真导入却进来了几十条」或反过来。
-    /// </remarks>
-    public int CountInImport(string json) =>
-        JsonSerializer.Deserialize<List<WebVariable>>(json, JsonOptions)?.Count ?? 0;
+    internal static List<WebVariable> ReadExchangeFile(string json)
+    {
+        var rows = JsonSerializer.Deserialize<List<WebVariable>>(json, JsonOptions) ?? [];
+        if (rows.Any(v => v is null || string.IsNullOrWhiteSpace(v.RouteId) || string.IsNullOrWhiteSpace(v.Name)))
+            throw new JsonException("每条变量都需要设备和名称");
+        return rows;
+    }
 
     /// <summary>
     /// 某路由当前套用的模板 Id；没有模板行时为空串。
@@ -631,7 +725,7 @@ public sealed class WebVariableStore
         {
             foreach (WebVariable v in _items)
             {
-                if (!idToNewAddress.TryGetValue(v.Id, out string? newAddress)) continue;
+                if (v.IsRaw || !idToNewAddress.TryGetValue(v.Id, out string? newAddress)) continue;
                 if (string.Equals(v.Address, newAddress, StringComparison.Ordinal)) continue;
 
                 v.Address = newAddress;
@@ -680,10 +774,7 @@ public sealed class WebVariableStore
     public VariableImportResult ImportJson(
         string json, VariableImportMode mode, string? routeId = null)
     {
-        List<WebVariable>? list = JsonSerializer.Deserialize<List<WebVariable>>(json, JsonOptions);
-
-        // 文件内容是字面量 null：不是错误，只是没有内容
-        if (list is null) return new VariableImportResult(0, 0, 0);
+        List<WebVariable> list = ReadExchangeFile(json);
 
         int skipped = 0;
 
@@ -702,6 +793,9 @@ public sealed class WebVariableStore
             skipped = before - list.Count;
         }
 
+        // 零匹配也必须在库层拦住，不能先清空设备再报告导入零条。
+        if (list.Count == 0) return new VariableImportResult(0, 0, skipped);
+
         foreach (WebVariable v in list)
         {
             // 手工编辑过的文件可能没有 Id
@@ -718,6 +812,22 @@ public sealed class WebVariableStore
 
         lock (_lock)
         {
+            // 先检查导入后的整张表，再执行覆盖。文件内重复或追加冲突都保留原表。
+            var rawRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (mode == VariableImportMode.Append)
+                rawRoutes.UnionWith(_items.Where(v => v.IsRaw).Select(v => v.RouteId));
+            foreach (WebVariable raw in list.Where(v => v.IsRaw))
+            {
+                if (string.IsNullOrWhiteSpace(raw.RouteId) || raw.FromTemplate)
+                    throw new JsonException("自由协议变量必须属于一台设备，并且应为手工变量");
+                raw.RouteId = raw.RouteId.Trim();
+                if (!rawRoutes.Add(raw.RouteId)) throw new JsonException(RawConflict(raw.RouteId));
+                raw.Polling = false;
+                raw.Address = string.Empty;
+                raw.RawOptions ??= new();
+                if (raw.RawOptions.Problem() is { } error) throw new JsonException(error);
+            }
+
             switch (mode)
             {
                 case VariableImportMode.ReplaceAll:
@@ -729,19 +839,12 @@ public sealed class WebVariableStore
                     removed = _items.RemoveAll(
                         v => string.Equals(v.RouteId, routeId, StringComparison.OrdinalIgnoreCase));
                     break;
-
-                default:
-                    // 追加模式：与现有表撞 Id 的一律换新 Id，保证标识唯一。
-                    // 不这么做会让两条不同的变量共用一个 Id，
-                    // 此后更新和删除都会命中错的那条，且完全没有报错。
-                    HashSet<string> existing = new(_items.Select(x => x.Id), StringComparer.Ordinal);
-                    foreach (WebVariable v in list)
-                    {
-                        if (existing.Contains(v.Id))
-                            v.Id = Guid.NewGuid().ToString("N");
-                    }
-                    break;
             }
+
+            // 覆盖本设备时，别的设备仍持有自己的 ID；同一份文件里的行也必须各有一个 ID。
+            var usedIds = _items.Select(v => v.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (WebVariable item in list)
+                while (!usedIds.Add(item.Id)) item.Id = Guid.NewGuid().ToString("N");
 
             _items.AddRange(list);
             Persist_NoLock();
@@ -782,9 +885,10 @@ public sealed class WebVariableStore
     /// 此前是直接 File.WriteAllText 覆写，写入中途掉电会留下截断的 JSON。
     /// 现改为经 JsonFileStore 原子替换。
     /// </remarks>
-    private void Persist_NoLock()
+    private string? Persist_NoLock()
     {
-        if (!JsonFileStore.Save(WebPaths.VariablesFile, _items, out string error))
-            _log.Warn("Variables", "写入 web-variables.json 失败: " + error);
+        if (JsonFileStore.Save(WebPaths.VariablesFile, _items, out string error)) return null;
+        _log.Warn("Variables", "写入 web-variables.json 失败: " + error);
+        return error;
     }
 }

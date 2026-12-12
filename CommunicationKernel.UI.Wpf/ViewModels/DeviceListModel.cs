@@ -196,6 +196,9 @@ namespace CommunicationKernel.UI.Wpf.ViewModels
             existing.StationNo         = incoming.StationNo;
             existing.SerialPort        = incoming.SerialPort;
             existing.BaudRate          = incoming.BaudRate;
+            existing.Parity            = incoming.Parity;
+            existing.DataBits          = incoming.DataBits;
+            existing.StopBits          = incoming.StopBits;
             existing.TransportKind     = incoming.TransportKind;
             existing.MinIoIntervalMs   = incoming.MinIoIntervalMs;
             existing.ByteOrder         = incoming.ByteOrder;

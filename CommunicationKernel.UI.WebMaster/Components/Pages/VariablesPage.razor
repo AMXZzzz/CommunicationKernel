@@ -13,6 +13,7 @@
 @inject WebDeviceStore Devices
 @inject IWebVariableService Variables
 @inject IWebVariableEditor Editor
+@inject RawTerminalSettingsStore LegacyRawSettings
 @inject WebTemplateStore Templates
 @inject NavigationManager Nav
 @inject IJSRuntime JS
@@ -26,7 +27,7 @@
         @* 工具栏只放页面级操作。「添加变量」作用于当前选中的设备，
            已移进右侧面板底部——与模板页的「＋ 添加功能」同一处理。
            放在这里会和「导入/导出」并排，看不出它加到哪台设备上。 *@
-        <button class="btn primary" type="button" @onclick="ReadVisibleAsync" disabled="@(_busy || Visible.Count == 0 || !Session.Online)">批量读取</button>
+        <button class="btn primary" type="button" @onclick="ReadVisibleAsync" disabled="@(_busy || !Visible.Any(v => v.CanRead) || !Session.Online)">批量读取</button>
         @* 换 PLC 型号时用：设备记录改协议，变量只需重写地址 *@
         <button class="btn ghost" type="button" @onclick="OpenRewrite"
                 disabled="@(_busy || Store.GetAll().Count == 0)">
@@ -167,12 +168,13 @@
                         <div class="empty-hint">@EmptyHint</div>
                     </div>
                 } else {
+                    var labels = WebVariableEditor.RouteLabels(RouteChoices);
                     <div class="tbl-wrap">
                         <table class="var-table">
                             <colgroup>
-                                <col style="width:19%" /><col style="width:10%" /><col style="width:9%" />
-                                <col style="width:6%" /><col style="width:15%" /><col style="width:7%" />
-                                <col style="width:14%" /><col style="width:8%" /><col style="width:12%" />
+                                <col /><col style="width:10%" /><col style="width:9%" />
+                                <col style="width:6%" /><col style="width:13%" /><col style="width:7%" />
+                                <col style="width:15%" /><col style="width:8%" /><col class="variable-ops-col" />
                             </colgroup>
                             <thead>
                                 <tr>
@@ -189,18 +191,45 @@
                             </thead>
                             <tbody>
                                 @foreach (WebVariable row in Visible) {
-                                    <tr>
+                                    string deviceName = labels.GetValueOrDefault(row.RouteId, row.RouteId);
+                                    if (row.IsRaw) {
+                                        <tr @key="row.Id">
+                                            <td class="name" data-label="名称" title="@row.Note">
+                                                <span>@row.Name</span>
+                                                @if (_filterRoute.Length == 0) {
+                                                    <small class="row-device">@deviceName</small>
+                                                }
+                                            </td>
+                                            <td class="mono" data-label="地址">—</td>
+                                            <td data-label="类型"><span class="type">自由协议</span></td>
+                                            <td class="r" data-label="字节">—</td>
+                                            <td class="val raw-current" data-label="当前值" title="@row.DisplayValue">@row.DisplayValue</td>
+                                            <td class="age" data-label="刷新">@AgeText(row)</td>
+                                            <td data-label="写入"><button class="btn-sm primary" type="button" @onclick="() => OpenRaw(row)">收发</button></td>
+                                            <td data-label="轮询" title="打开收发窗口时接收">—</td>
+                                            <td class="ops" data-label="操作">
+                                                <button class="btn-sm" type="button" @onclick="() => OpenEdit(row)">编辑</button>
+                                                <button class="btn-sm danger" type="button" @onclick="() => AskRemove(row)">删</button>
+                                            </td>
+                                        </tr>
+                                        continue;
+                                    }
+                                    var action = _rowActions.GetOrCreateValue(row);
+                                    <tr @key="row.Id">
                                         <td class="name" data-label="名称" title="@row.Note">
-                                            @row.Name
+                                            <span>@row.Name</span>
                                             @* 模板徽标取代原来行尾那个「锁」按钮：来源标在名字旁边，
                                                视线不用横跨整行才知道这条能不能删 *@
                                             @if (row.FromTemplate) {
                                                 <span class="tpl" title="来自模板「@TemplateNameOf(row.TemplateId)」，不能单条删除">@TemplateNameOf(row.TemplateId)</span>
                                             }
+                                            @if (_filterRoute.Length == 0) {
+                                                <small class="row-device">@deviceName</small>
+                                            }
                                         </td>
                                         <td class="mono" data-label="地址">@row.Address</td>
                                         <td data-label="类型">
-                                            <span class="type @TypeClass(row.DataType)">@row.DataType</span>
+                                            <span class="type @UiHelpers.VariableTypeClass(row.DataType)">@row.DataType</span>
                                             @* 配了小数位就必须标出来：值显示成 50.4 时，看不出
                                                设备里存的是 50.4 还是 504——而排查时这两个数差十倍 *@
                                             @if (VariableScale.IsActive(row.DataType, row.Decimals)) {
@@ -227,15 +256,20 @@
                                             @* 只读变量（测量值）禁用写入：往输出频率、输出电流这类
                                                PLC 算出来的值里写数没有意义，严重时会被设备当成
                                                非法参数而报警停机 *@
-                                            <div class="w">
-                                                <input @bind="row.WriteText"
+                                            <div class="row-write">
+                                              <div class="w">
+                                                <input @bind="action.Value"
                                                        placeholder="@WritePlaceholder(row)"
                                                        title="@WritePlaceholder(row)"
                                                        disabled="@(!row.CanWrite)" />
                                                 <button class="btn-sm primary" type="button"
                                                         title="@(row.CanWrite ? "写入" : "该变量为只读，不能写入")"
                                                         @onclick="() => WriteAsync(row)"
-                                                        disabled="@(_busy || !Session.Online || !row.CanWrite)">写</button>
+                                                        disabled="@(_busy || action.InProgress || !Session.Online || !row.CanWrite)">写</button>
+                                              </div>
+                                              @if (action.Receipt.Length > 0) {
+                                                  <div class="write-receipt @action.Style" role="status">@action.Receipt</div>
+                                              }
                                             </div>
                                         </td>
 
@@ -253,14 +287,14 @@
                                         <td class="ops" data-label="操作">
                                             <button class="btn-sm" type="button" @onclick="() => ReadAsync(row)"
                                                     title="@(row.CanRead ? "读取" : "该变量为只写，读不出有效值")"
-                                                    disabled="@(_busy || !Session.Online || !row.CanRead)">读</button>
+                                                    disabled="@(_busy || action.InProgress || !Session.Online || !row.CanRead)">@(action.Reading ? "…" : "读")</button>
                                             <button class="btn-sm" type="button" @onclick="() => OpenEdit(row)"
-                                                    disabled="@_busy">编辑</button>
+                                                    disabled="@(_busy || action.InProgress)">编辑</button>
                                             @* 模板行的「删」置灰而非隐藏：隐藏会让这一行少一个按钮，
                                                「读」「编辑」随之右移，整列参差不齐，扫视时很难对位。
                                                灰按钮既占住位置，也把「这条为什么删不了」说清楚。 *@
                                             <button class="btn-sm @(row.FromTemplate ? null : "danger")" type="button"
-                                                    disabled="@row.FromTemplate"
+                                                    disabled="@(row.FromTemplate || action.InProgress)"
                                                     title="@(row.FromTemplate
                                                         ? "来自模板「" + TemplateNameOf(row.TemplateId) + "」，删了下次同步又会回来。要整套去掉请把上方模板选成「（不使用模板）」"
                                                         : "删除该变量")"
@@ -282,7 +316,7 @@
                         <span>模板生成的变量无「删」，到模板页维护</span>
                         <span>刷新超过 @StaleSeconds 秒变黄 = 值已陈旧</span>
                     }
-                    <button class="btn primary push" type="button" @onclick="OpenAdd"
+                    <button class="btn primary push" data-modal-fallback type="button" @onclick="OpenAdd"
                             title="@(string.IsNullOrEmpty(_filterRoute)
                                 ? "新变量的所属设备在表单里选"
                                 : "添加到「" + ScopeTitle + "」")">＋ 添加变量</button>
@@ -291,114 +325,152 @@
         </div>
     </div>
 
+    @if (_rawRow is not null) {
+        <RawVariableTerminal @key="_rawRow.Id" Variable="_rawRow" RouteId="@_rawRouteId" Close="CloseRaw" />
+    }
+
     @if (_showForm) {
-        <div class="add-form-overlay center" @onclick="CloseForm">
-            <div class="add-form" @onclick:stopPropagation>
+        <ModalFrame Label="@(IsEditing ? "编辑变量" : "添加变量")" ContentClass="add-form" OnCancel="CloseForm" Centered="true">
                 <div class="form-hd">
                     <h3>@(IsEditing ? "编辑变量" : "添加变量")</h3>
-                    <button class="close-btn" type="button" @onclick="CloseForm">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CloseForm">×</button>
                 </div>
                 <label>名称 *</label>
-                <input @bind="_name" placeholder="传送带速度" />
+                <input data-modal-initial @bind="_name" aria-label="变量名称" placeholder="@(_dataType == WebVariable.RawType ? "例如 扫码数据" : "传送带速度")" />
                 <label>路由 ID *</label>
                 @if (RouteChoices.Count > 0) {
-                    <select @bind="_routeId">
+                    <select @bind="_routeId" @bind:after="OnFormRouteChanged" aria-label="所属设备">
                         @foreach (VariableRouteChoice r in RouteChoices) {
                             <option value="@r.RouteId">@r.Name</option>
                         }
                     </select>
                 } else {
-                    <input @bind="_routeId" placeholder="先到设备管理注册路由" />
+                    <input @bind="_routeId" @bind:after="OnFormRouteChanged" placeholder="先到设备管理注册路由" />
                 }
-                <label>地址 *</label>
-                <input @bind="_address" placeholder="由协议插件解释，例如 40001 / DB1.DBW0" />
                 <label>数据类型</label>
-                <select @bind="_dataType" @bind:after="OnTypeChanged">
-                    @foreach (string t in DataTypes) {
+                <select aria-label="数据类型" @bind="_dataType" @bind:after="OnTypeChanged">
+                    @if (IsEditing && _dataType != WebVariable.RawType && !UiHelpers.VariableTypes.Contains(_dataType)) {
+                        <option value="@_dataType" disabled hidden>@_dataType（已有配置）</option>
+                    }
+                    @foreach (string t in UiHelpers.VariableTypes) {
                         <option value="@t">@t — @TypeHint(t)</option>
                     }
+                    @if (!_editingFromTemplate) {
+                        <option value="@WebVariable.RawType" disabled="@RawRouteTaken">@(RawRouteTaken ? "自由协议（本设备已有）" : "自由协议")</option>
+                    }
                 </select>
 
-                <label>
-                    读取字节数
-                    @if (!ValueCodec.IsVariableLength(_dataType)) {
-                        <span class="label-note">（由类型决定）</span>
-                    }
-                </label>
-                <input type="number" @bind="_length" min="1" />
-                @if (ValueCodec.IsVariableLength(_dataType)) {
-                    @* 只有 String / Hex 需要操作员自己定长度：
-                       PLC 里那段文本区域多大，只有现场知道 *@
-                    <p class="hint-line">
-                        @(_dataType == "String"
-                            ? "按设备里那段文本区域的实际字节数填。读回后遇 NUL 即截断。"
-                            : "按需要读取的字节数填，原样以十六进制显示。")
-                    </p>
-                }
-                @* 小数位只对整数类型出现。Float / Double 自带小数，再配一个「小数位」
-                   会被理解成「保留几位显示」——那是格式化，和这里的换算是两回事；
-                   Bool / String / Hex 更没有小数可言。 *@
-                @if (VariableScale.Supports(_dataType)) {
+                @if (_dataType == WebVariable.RawType) {
+                    <div class="raw-marker-fields">
+                        <label>接收起始符
+                            <input placeholder="无" @bind:get="_rawDraft.ReceiveStart"
+                                   @bind:set="value => _rawDraft = _rawDraft with { ReceiveStart = value ?? string.Empty }" />
+                        </label>
+                        <label>接收结束符
+                            <input placeholder="无" @bind:get="_rawDraft.ReceiveEnd"
+                                   @bind:set="value => _rawDraft = _rawDraft with { ReceiveEnd = value ?? string.Empty }" />
+                        </label>
+                        <label>发送起始符
+                            <input placeholder="无" @bind:get="_rawDraft.SendStart"
+                                   @bind:set="value => _rawDraft = _rawDraft with { SendStart = value ?? string.Empty }" />
+                        </label>
+                        <label>发送结束符
+                            <input placeholder="无" @bind:get="_rawDraft.SendEnd"
+                                   @bind:set="value => _rawDraft = _rawDraft with { SendEnd = value ?? string.Empty }" />
+                        </label>
+                    </div>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind:get="_rawDraft.Split"
+                               @bind:set="value => _rawDraft = _rawDraft with { Split = value }" />接收时按起止符分帧
+                    </label>
+                    <p class="hint-line">分隔符可留空，也可填写 HEX 字节（如 0D 0A）或文本（如 text:END）。</p>
+                } else {
+                    <label>地址 *</label>
+                    @* oninput 而不是默认的 onchange：下面那句「会被怎么读」要在打字时就跟着变。
+                       等到失焦才说，人已经去填下一栏了 *@
+                    <input @bind="_address" @bind:event="oninput" placeholder="填写设备地址" />
+                    <ProtocolAddressHelp ProtocolId="@SelectedProtocolId" Address="@_address" />
                     <label>
-                        小数位
-                        @if (_editingFromTemplate) {
-                            <span class="label-note">（由模板维护）</span>
-                        } else {
-                            <span class="label-note">（@(VariableScale.Scales(_dataType) ? "0 = 不换算" : "0 = 不限位数")）</span>
+                        读取字节数
+                        @if (!ValueCodec.IsVariableLength(_dataType)) {
+                            <span class="label-note">（由类型决定）</span>
                         }
                     </label>
-                    <select @bind="_decimals" disabled="@_editingFromTemplate">
-                        @for (int d = 0; d <= VariableScale.MaxDecimals; d++) {
-                            <option value="@d">@DecimalsLabel(d)</option>
-                        }
-                    </select>
-                    @if (_decimals > 0) {
-                        @* 举个具体的数比讲规则有用：现场看一眼就知道自己填对没有。
-                           整数与浮点的说法必须分开——前者是「设备里存的数不是你看到的数」，
-                           后者只是保留几位。用同一句话会让人以为浮点点位也被乘过。 *@
+                    <input type="number" @bind="_length" min="1" />
+                    @if (ValueCodec.IsVariableLength(_dataType)) {
                         <p class="hint-line">
-                            @if (VariableScale.Scales(_dataType)) {
-                                <text>
-                                    设备里存整数，界面按工程量显示与输入。
-                                    读回 <span class="mono">@ScaleExampleRaw()</span> 显示为
-                                    <span class="mono">@ScaleExampleDisplay()</span>；
-                                    输入 <span class="mono">@ScaleExampleDisplay()</span> 写下去的是
-                                    <span class="mono">@ScaleExampleRaw()</span>。
-                                    多填的位数按四舍五入处理。
-                                </text>
-                            } else {
-                                <text>
-                                    <b>只影响显示位数，不做换算。</b>@_dataType 本身就带小数，
-                                    读回 <span class="mono">@ScaleExampleRaw()</span> 显示为
-                                    <span class="mono">@ScaleExampleDisplay()</span>；
-                                    写入时原样下发，<b>不会</b>被截到这个位数。
-                                </text>
-                            }
+                            @(_dataType switch {
+                                "String" => "按设备里那段文本区域的实际字节数填。读回后遇 NUL 即截断。",
+                                "Hex" => "按需要读取的字节数填，原样以十六进制显示。",
+                                _ => "长度沿用此变量已保存的类型定义。"
+                            })
                         </p>
                     }
+                    @* 小数位只对整数类型出现。Float / Double 自带小数，再配一个「小数位」
+                       会被理解成「保留几位显示」——那是格式化，和这里的换算是两回事；
+                       Bool / String / Hex 更没有小数可言。 *@
+                    @if (VariableScale.Supports(_dataType)) {
+                        <label>
+                            小数位
+                            @if (_editingFromTemplate) {
+                                <span class="label-note">（由模板维护）</span>
+                            } else {
+                                <span class="label-note">（@(VariableScale.Scales(_dataType) ? "0 = 不换算" : "0 = 不限位数")）</span>
+                            }
+                        </label>
+                        <select @bind="_decimals" disabled="@_editingFromTemplate">
+                            @for (int d = 0; d <= VariableScale.MaxDecimals; d++) {
+                                <option value="@d">@DecimalsLabel(d)</option>
+                            }
+                        </select>
+                        @if (_decimals > 0) {
+                            @* 举个具体的数比讲规则有用：现场看一眼就知道自己填对没有。
+                               整数与浮点的说法必须分开——前者是「设备里存的数不是你看到的数」，
+                               后者只是保留几位。用同一句话会让人以为浮点点位也被乘过。 *@
+                            <p class="hint-line">
+                                @if (VariableScale.Scales(_dataType)) {
+                                    <text>
+                                        设备里存整数，界面按工程量显示与输入。
+                                        读回 <span class="mono">@ScaleExampleRaw()</span> 显示为
+                                        <span class="mono">@ScaleExampleDisplay()</span>；
+                                        输入 <span class="mono">@ScaleExampleDisplay()</span> 写下去的是
+                                        <span class="mono">@ScaleExampleRaw()</span>。
+                                        多填的位数按四舍五入处理。
+                                    </text>
+                                } else {
+                                    <text>
+                                        <b>只影响显示位数，不做换算。</b>@_dataType 本身就带小数，
+                                        读回 <span class="mono">@ScaleExampleRaw()</span> 显示为
+                                        <span class="mono">@ScaleExampleDisplay()</span>；
+                                        写入时原样下发，<b>不会</b>被截到这个位数。
+                                    </text>
+                                }
+                            </p>
+                        }
+                    }
+                    @* 单位只用于显示，不参与任何换算——换算是上面那个「小数位」的事。
+                       分开的理由：同一个 mm 可能来自已换算的整数，也可能来自浮点，
+                       把两者绑在一起会让人以为填了单位就会自动缩放。 *@
+                    <label>单位<span class="label-note">（选填，只影响显示）</span></label>
+                    <input @bind="_unit" placeholder="例如 mm / MPa / rpm / ℃" maxlength="8" />
+
+                    <label>扫描周期 (ms)</label>
+                    <input type="number" @bind="_scan" min="200" />
+
+                    <label>
+                        读写方向
+                        @if (_editingFromTemplate) {
+                            <span class="label-note">（由模板维护）</span>
+                        }
+                    </label>
+                    @* 模板行的方向归模板所有，理由同下面的备注：
+                       这里改了，下次「重新同步模板」会被覆盖。 *@
+                    <select @bind="_access" disabled="@_editingFromTemplate">
+                        @foreach (VariableAccess a in VariableAccessInfo.All) {
+                            <option value="@a">@VariableAccessInfo.Label(a) — @AccessHint(a)</option>
+                        }
+                    </select>
                 }
-                @* 单位只用于显示，不参与任何换算——换算是上面那个「小数位」的事。
-                   分开的理由：同一个 mm 可能来自已换算的整数，也可能来自浮点，
-                   把两者绑在一起会让人以为填了单位就会自动缩放。 *@
-                <label>单位<span class="label-note">（选填，只影响显示）</span></label>
-                <input @bind="_unit" placeholder="例如 mm / MPa / rpm / ℃" maxlength="8" />
-
-                <label>扫描周期 (ms)</label>
-                <input type="number" @bind="_scan" min="200" />
-
-                <label>
-                    读写方向
-                    @if (_editingFromTemplate) {
-                        <span class="label-note">（由模板维护）</span>
-                    }
-                </label>
-                @* 模板行的方向归模板所有，理由同下面的备注：
-                   这里改了，下次「重新同步模板」会被覆盖。 *@
-                <select @bind="_access" disabled="@_editingFromTemplate">
-                    @foreach (VariableAccess a in VariableAccessInfo.All) {
-                        <option value="@a">@VariableAccessInfo.Label(a) — @AccessHint(a)</option>
-                    }
-                </select>
 
                 <label>
                     备注
@@ -417,28 +489,27 @@
                         要改备注请到「模板」页改，再回本页点「重新同步模板」。
                     </p>
                 }
-                @* 字节序不在这里配：它是设备属性，同一台 PLC 的所有变量共用一套排列。
-                   放到变量上会让操作员逐条去改，还容易改出彼此矛盾的配置。 *@
-                <p class="hint-line">
-                    数值按所属设备的字节序解释（当前 <b>@CurrentByteOrder</b>）。要改到「设备管理」里改。
-                </p>
+                @if (_dataType != WebVariable.RawType) {
+                    <p class="hint-line">数值按所属设备的字节序解释（当前 <b>@CurrentByteOrder</b>）。要改到「设备管理」里改。</p>
+                }
+                @if (_formError.Length > 0) {
+                    <p class="status-msg status-error" role="alert">@_formError</p>
+                }
 
                 <div class="form-actions">
                     <button class="btn ghost" type="button" @onclick="CloseForm">取消</button>
                     <button class="btn primary" type="button" @onclick="Save">@(IsEditing ? "保存" : "添加")</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @if (!string.IsNullOrEmpty(_exportJson)) {
-        <div class="add-form-overlay" @onclick="() => _exportJson = string.Empty">
-            <div class="add-form wide" @onclick:stopPropagation>
+        <ModalFrame Label="导出 JSON" ContentClass="add-form wide" OnCancel="@(() => _exportJson = string.Empty)" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3>导出 JSON</h3>
-                    <button class="close-btn" type="button" @onclick="() => _exportJson = string.Empty">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="() => _exportJson = string.Empty">×</button>
                 </div>
-                <textarea class="export-box" readonly>@_exportJson</textarea>
+                <textarea class="export-box" data-modal-initial readonly>@_exportJson</textarea>
                 @* 文本框只解决「看一眼」。真要留底得存成文件——
                    几百个变量靠鼠标框选复制既容易漏选，也丢了文件名和日期。 *@
                 <div class="form-ft">
@@ -446,35 +517,31 @@
                     <button class="btn ghost" type="button" @onclick="CopyExportAsync">复制</button>
                     <button class="btn primary" type="button" @onclick="DownloadExportAsync">下载文件</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @if (_pendingRemove is not null) {
-        <div class="add-form-overlay center" @onclick="() => _pendingRemove = null">
-            <div class="add-form confirm-box" @onclick:stopPropagation>
+        <ModalFrame Label="删除变量" ContentClass="add-form confirm-box" OnCancel="@(() => _pendingRemove = null)" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3>删除变量</h3>
-                    <button class="close-btn" type="button" @onclick="() => _pendingRemove = null">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="() => _pendingRemove = null">×</button>
                 </div>
                 <p>删除 <span class="mono">@_pendingRemove.Name</span>（@_pendingRemove.RouteId @_pendingRemove.Address）。只影响本机配置。</p>
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="() => _pendingRemove = null">取消</button>
+                    <button class="btn ghost" data-modal-initial type="button" @onclick="() => _pendingRemove = null">取消</button>
                     <button class="btn danger" type="button" @onclick="ConfirmRemove">确认删除</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 清空残留路由确认 ================= *@
     @* 比解除模板那个更狠：那个只删模板行，这个把该路由名下的全部变量都删掉，
        包括手工加的、包括已经填好地址的。所以要单独说清楚。 *@
     @if (_pendingPurge > 0) {
-        <div class="add-form-overlay center" @onclick="CancelPurgeRoute">
-            <div class="add-form confirm-box" @onclick:stopPropagation>
+        <ModalFrame Label="清空设备变量" ContentClass="add-form confirm-box" OnCancel="CancelPurgeRoute" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3>清空残留变量</h3>
-                    <button class="close-btn" type="button" @onclick="CancelPurgeRoute">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CancelPurgeRoute">×</button>
                 </div>
                 <p>
                     将删除路由 <span class="mono">@_filterRoute</span> 名下的全部
@@ -485,21 +552,19 @@
                     此操作不可恢复；想留个底的话先用工具栏的「导出 JSON」。
                 </p>
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="CancelPurgeRoute">取消</button>
+                    <button class="btn ghost" data-modal-initial type="button" @onclick="CancelPurgeRoute">取消</button>
                     <button class="btn danger" type="button" @onclick="ConfirmPurgeRoute">确认清空</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 解除模板确认 ================= *@
     @if (_pendingDetach is not null) {
         @* 点遮罩等同取消，同样要把下拉框拨回去，否则界面和数据对不上 *@
-        <div class="add-form-overlay center" @onclick="CancelDetachTemplate">
-            <div class="add-form confirm-box" @onclick:stopPropagation>
+        <ModalFrame Label="解除模板" ContentClass="add-form confirm-box" OnCancel="CancelDetachTemplate" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3>不使用模板</h3>
-                    <button class="close-btn" type="button" @onclick="CancelDetachTemplate">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CancelDetachTemplate">×</button>
                 </div>
                 <p>
                     将删除本设备由模板生成的 <span class="mono">@_pendingDetach.Count</span> 条变量。
@@ -513,20 +578,18 @@
                 }
                 <p class="hint">只影响本机配置，不改动模板本身，也不影响其它设备。</p>
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="CancelDetachTemplate">取消</button>
+                    <button class="btn ghost" data-modal-initial type="button" @onclick="CancelDetachTemplate">取消</button>
                     <button class="btn danger" type="button" @onclick="ConfirmDetachTemplate">确认删除</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 批量改地址 ================= *@
     @if (_showRewrite) {
-        <div class="add-form-overlay" @onclick="CloseRewrite">
-            <div class="add-form wide" @onclick:stopPropagation>
+        <ModalFrame Label="批量改地址" ContentClass="add-form wide" OnCancel="CloseRewrite">
                 <div class="form-hd">
                     <h3>批量改地址</h3>
-                    <button class="close-btn" type="button" @onclick="CloseRewrite">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CloseRewrite">×</button>
                 </div>
 
                 <p class="hint-line">
@@ -543,7 +606,7 @@
                 </select>
 
                 <label>查找</label>
-                <input @bind="_rewriteFind" @bind:event="oninput" @bind:after="RefreshRewritePreview"
+                <input data-modal-initial @bind="_rewriteFind" @bind:event="oninput" @bind:after="RefreshRewritePreview"
                        placeholder="@(_rewriteRegex ? "正则，例如 ^4000(\\d)" : "例如 40")" />
 
                 <label>替换为</label>
@@ -594,17 +657,15 @@
                         应用（@_rewritePreview.Count 条）
                     </button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 导入范围选择 ================= *@
     @if (_pendingImportJson is not null) {
-        <div class="add-form-overlay center" @onclick="CancelImport">
-            <div class="add-form" @onclick:stopPropagation>
+        <ModalFrame Label="导入变量" ContentClass="add-form" OnCancel="CancelImport" Centered="true">
                 <div class="form-hd">
                     <h3>导入变量</h3>
-                    <button class="close-btn" type="button" @onclick="CancelImport">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CancelImport">×</button>
                 </div>
 
                 <p>文件里有 <b>@_pendingImportCount</b> 条变量。选择导入方式：</p>
@@ -615,16 +676,16 @@
                     <span><b>追加</b>到现有表（Id 冲突自动换新）</span>
                 </label>
 
-                <label class="radio-line @(string.IsNullOrEmpty(_filterRoute) ? "disabled" : null)">
-                    <input type="radio" name="impmode" disabled="@string.IsNullOrEmpty(_filterRoute)"
+                <label class="radio-line @(string.IsNullOrEmpty(_importRoute) ? "disabled" : null)">
+                    <input type="radio" name="impmode" disabled="@string.IsNullOrEmpty(_importRoute)"
                            checked="@(_importMode == VariableImportMode.ReplaceRoute)"
                            @onchange="() => _importMode = VariableImportMode.ReplaceRoute" />
                     <span>
                         <b>覆盖本设备</b>的变量
-                        @if (string.IsNullOrEmpty(_filterRoute)) {
+                        @if (string.IsNullOrEmpty(_importRoute)) {
                             <span class="label-note">（先在左侧选中一台设备）</span>
                         } else {
-                            <span class="label-note">（@_filterRoute，现有 @CountOf(_filterRoute) 条将被删除）</span>
+                            <span class="label-note">（@_importRoute，匹配 @_matchingImportCount 条，跳过 @(_pendingImportCount - _matchingImportCount) 条其它设备变量）</span>
                         }
                     </span>
                 </label>
@@ -636,37 +697,25 @@
                 </label>
 
                 @if (_importMode != VariableImportMode.Append) {
-                    <div class="status-msg status-warn">覆盖不可撤销。建议先「导出 JSON」留个底。</div>
+                    <div class="status-msg status-warn">@if (_importMode == VariableImportMode.ReplaceRoute && _matchingImportCount == 0) {
+                            <span>文件中没有本设备的变量，无法覆盖。</span>
+                        } else {
+                            <span>将删除 @(_importMode == VariableImportMode.ReplaceRoute ? CountOf(_importRoute) : Store.GetAll().Count) 条现有变量，导入 @(_importMode == VariableImportMode.ReplaceRoute ? _matchingImportCount : _pendingImportCount) 条。</span>
+                        }</div>
                 }
 
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="CancelImport">取消</button>
+                    <button class="btn ghost" data-modal-initial type="button" @onclick="CancelImport">取消</button>
                     <button class="btn @(_importMode == VariableImportMode.Append ? "primary" : "danger")"
-                            type="button" @onclick="ConfirmImport" disabled="@_busy">
+                            type="button" @onclick="ConfirmImport" disabled="@(_busy || (_importMode == VariableImportMode.ReplaceRoute && _matchingImportCount == 0))">
                         @(_importMode == VariableImportMode.Append ? "导入" : "覆盖并导入")
                     </button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 </div>
 
 @code {
-    /// <summary>
-    /// 可选数据类型，与 <see cref="ValueCodec"/> 支持的类型名一一对应。
-    /// </summary>
-    /// <remarks>
-    /// 顺序按位宽递增，末尾两个是变长类型：
-    /// String 是真正的文本（UTF-8、按 NUL 截断），Hex 是原样字节。
-    /// 两者曾经在 codec 里是同一套处理，选哪个结果都一样——现已分开。
-    /// </remarks>
-    private static readonly string[] DataTypes = {
-        "Bool",
-        "Int16", "UInt16",
-        "Int32", "UInt32", "Float",
-        "Int64", "UInt64", "Double",
-        "String", "Hex",
-    };
 
     /// <summary>各类型的一句话说明，挂在下拉项上避免操作员猜。</summary>
     private static string TypeHint (string type) => type switch {
@@ -690,6 +739,42 @@
 
     /// <summary>是否有 I/O 在途；为 true 时禁用所有触发 I/O 的按钮，防止重复提交。</summary>
     private bool _busy;
+
+    // 每个页面拥有自己的输入。变量被删除或导入替换后，对应草稿随旧行释放。
+    private sealed class RowAction {
+        public string Value { get; set; } = string.Empty;
+        public string Receipt { get; set; } = string.Empty;
+        public string Style { get; set; } = string.Empty;
+        public bool Reading { get; set; }
+        public bool Writing { get; set; }
+        public bool InProgress => Reading || Writing;
+    }
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WebVariable, RowAction> _rowActions = new();
+
+    private WebVariable? _rawRow;
+    private string _rawRouteId = string.Empty;
+    private string _formError = string.Empty;
+    private RawVariableOptions _rawOriginal = new(), _rawDraft = new();
+
+    private void LoadRawDraft(RawVariableOptions? saved = null) =>
+        _rawDraft = _rawOriginal = saved ?? LegacyRawSettings.Get(_routeId.Trim()).ForVariable();
+
+    private void OnFormRouteChanged()
+    {
+        // 尚未输入分隔符时，新增行跟随所选设备的旧配置。迁移已有行时随变量带走。
+        if (!IsEditing && _rawDraft == _rawOriginal) LoadRawDraft();
+    }
+
+    private bool RawRouteTaken => Store.GetAll().Any(v => v.IsRaw && v.Id != _editingId &&
+        string.Equals(v.RouteId, _routeId.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private void OpenRaw(WebVariable row)
+    {
+        _rawRouteId = row.RouteId;
+        _rawRow = row;
+    }
+
+    private void CloseRaw() => _rawRow = null;
 
     /// <summary>是否展开新增/编辑表单浮层。</summary>
     private bool _showForm;
@@ -738,7 +823,7 @@
     /// <summary>表单：设备地址，原样下发给协议插件，本页不解析其格式。</summary>
     private string _address = string.Empty;
 
-    /// <summary>表单：数据类型，取值见 <c>DataTypes</c>。</summary>
+    /// <summary>表单：数据类型，通用选项见 <see cref="UiHelpers.VariableTypes"/>。</summary>
     private string _dataType = "Int16";
 
     /// <summary>表单：读取字节数。定长类型由 <c>OnTypeChanged</c> 自动带出。</summary>
@@ -809,7 +894,7 @@
         VariableScale.Display(ScaleExampleRaw(), _dataType, _decimals);
 
     /// <summary>表单：轮询扫描周期（毫秒）。</summary>
-    private int _scan = 1000;
+    private int _scan = 200;
 
     /// <summary>表单：读写方向。</summary>
     private VariableAccess _access = VariableAccess.ReadWrite;
@@ -935,14 +1020,6 @@
         return t is null || t.Name.Length == 0 ? "模板" : t.Name;
     }
 
-    /// <summary>数据类型 → 徽标配色类名，与寄存器模板页同一套。</summary>
-    private static string TypeClass(string dataType) => dataType switch
-    {
-        "Bool" => "bool",
-        "Float" => "float",
-        "String" or "Hex" => "str",
-        _ => "int",
-    };
 
     /// <summary>值单元格的状态类名。</summary>
     /// <remarks>
@@ -983,6 +1060,17 @@
 
     /// <summary>左侧设备列表与表单下拉框共用的路由候选项（合并规则在服务里）。</summary>
     private IReadOnlyList<VariableRouteChoice> RouteChoices => Editor.RouteChoices();
+
+    /// <summary>
+    /// 表单里当前选中那条路由的协议标识；选不到时为空串。
+    /// </summary>
+    /// <remarks>
+    /// 只用来决定地址栏下面说什么——地址本身一律原样下发，本页不解析其格式。
+    /// </remarks>
+    private string SelectedProtocolId =>
+        RouteChoices.FirstOrDefault(r =>
+            string.Equals(r.RouteId, _routeId, StringComparison.OrdinalIgnoreCase))?.ProtocolId
+        ?? string.Empty;
 
     // ========================================================================
     // 生命周期
@@ -1170,7 +1258,12 @@
     /// 直接调 <c>StateHasChanged</c> 会抛线程异常。
     /// 弃元赋值是有意的：这里不需要等待重绘完成。
     /// </remarks>
-    private void OnChanged () => _ = InvokeAsync(StateHasChanged);
+    private void OnChanged () => _ = InvokeAsync(() =>
+    {
+        // 另一个浏览器删除、移动或导入覆盖该行时，让窗口释放原连接。
+        if (_rawRow is not null && !Store.OwnsRawRow(_rawRow, _rawRouteId)) CloseRaw();
+        StateHasChanged();
+    });
 
     // ========================================================================
     // 新增 / 编辑
@@ -1197,6 +1290,7 @@
             _routeId = _filterRoute;
         else if (RouteChoices.Count > 0)
             _routeId = RouteChoices[0].RouteId;
+        LoadRawDraft();
     }
 
     /// <summary>打开编辑表单，用已存变量回填。</summary>
@@ -1206,6 +1300,7 @@
         _routeId = row.RouteId;
         _address = row.Address;
         _dataType = row.DataType;
+        LoadRawDraft(row.RawOptions);
         _length = row.Length;
         _decimals = row.Decimals;
         _scan = row.ScanRateMs;
@@ -1225,13 +1320,14 @@
     /// 每次都清空会逼操作员反复重选。
     /// </remarks>
     private void ResetForm () {
+        _formError = string.Empty;
         _editingId = string.Empty;
         _name = string.Empty;
         _address = string.Empty;
         _dataType = "Int16";
         _length = ValueCodec.DefaultLength("Int16");
         _decimals = 0;
-        _scan = 1000;
+        _scan = 200;
         _access = VariableAccess.ReadWrite;
         _note = string.Empty;
         _unit = string.Empty;
@@ -1258,7 +1354,7 @@
     /// </para>
     /// </remarks>
     private void OnTypeChanged () {
-        _length = ValueCodec.DefaultLength(_dataType);
+        _length = _dataType == WebVariable.RawType ? 0 : ValueCodec.DefaultLength(_dataType);
 
         if (!VariableScale.Supports(_dataType)) _decimals = 0;
     }
@@ -1288,12 +1384,13 @@
     private void Save () {
         VariableSaveResult r = Editor.Save(new VariableDraft(
             _editingId, _name, _routeId, _address, _dataType,
-            _length, _decimals, _scan, _access, _note, _unit));
+            _length, _decimals, _scan, _access, _note, _unit,
+            _dataType == WebVariable.RawType ? _rawDraft : null,
+            _dataType == WebVariable.RawType ? _rawOriginal : null));
 
         switch (r.Status) {
             case VariableSaveStatus.Invalid:
-                _banner = r.Error;
-                _bannerClass = "status-error";
+                _formError = r.Error;
                 return;
 
             case VariableSaveStatus.Gone:
@@ -1324,14 +1421,16 @@
     /// 这里把原因说给人听。
     /// </remarks>
     private async Task ReadAsync (WebVariable row) {
-        _busy = true;
+        var action = _rowActions.GetOrCreateValue(row);
+        if (action.InProgress || _busy) return;
+        action.Reading = true;
         try {
             VariableReadOutcome r = await Variables.RefreshAsync(row).ConfigureAwait(true);
             if (!row.CanRead) {
                 _banner = r.ErrorMessage;
                 _bannerClass = "status-warn";
             }
-        } finally { _busy = false; }
+        } finally { action.Reading = false; }
     }
 
     /// <summary>把行内输入框的文本写入 PLC。</summary>
@@ -1340,20 +1439,29 @@
     /// 一个在改成只读之前就打开着的页面，它渲染出来的按钮仍然是可点的。
     /// </remarks>
     private async Task WriteAsync (WebVariable row) {
-        _busy = true;
+        var action = _rowActions.GetOrCreateValue(row);
+        if (action.InProgress || _busy) return;
+        var request = Store.CaptureWriteRequest(row, action.Value);
+        var label = WebVariableEditor.RouteLabels(RouteChoices).GetValueOrDefault(request.RouteId, request.RouteId);
+        string submitted = $"{label} · {request.Address} · “{request.Value}”";
+        action.Writing = true;
+        action.Style = "pending";
+        action.Receipt = $"正在写入 {submitted}";
         try {
-            HostingOperationResult r = await Variables.WriteAsync(row).ConfigureAwait(true);
-            if (r.Success) {
-                _banner = "写入成功 " + row.Name;
-                _bannerClass = "status-ok";
-            } else if (r.ErrorCode == "READ_ONLY") {
-                _banner = r.ErrorMessage;
-                _bannerClass = "status-warn";
+            var result = await Variables.WriteAsync(request);
+            if (result.Success) {
+                action.Style = "success";
+                action.Receipt = $"写入成功 {submitted}";
             } else {
-                _banner = "写入失败: [" + r.ErrorCode + "] " + r.ErrorMessage;
-                _bannerClass = "status-error";
+                bool rejected = result.ErrorCode is "PARSE_ERROR" or "READ_ONLY" or "RAW_CHANNEL" or "InvalidArgument"
+                    or "RouteBusy" or "RouteNotFound" or "RoutePaused" or "ProtocolNotFound" or "PermissionDenied";
+                action.Style = rejected ? "error" : "unknown";
+                action.Receipt = $"{(rejected ? "未写入" : "写入结果未知，请复核")} {submitted} · {result.ErrorMessage}";
             }
-        } finally { _busy = false; }
+        } catch (Exception ex) {
+            action.Style = "unknown";
+            action.Receipt = $"写入结果未知，请复核 {submitted} · {ex.Message}";
+        } finally { action.Writing = false; }
     }
 
     /// <summary>批量读取当前可见的全部变量（只写点位跳过，串行，单条失败不中断）。</summary>
@@ -1408,7 +1516,8 @@
     private string? _pendingImportJson;
 
     /// <summary>待导入文件里的条数，用于确认框文案。</summary>
-    private int _pendingImportCount;
+    private int _pendingImportCount, _matchingImportCount;
+    private string _importRoute = string.Empty;
 
     /// <summary>本次导入的覆盖范围，默认追加。</summary>
     private VariableImportMode _importMode = VariableImportMode.Append;
@@ -1432,7 +1541,8 @@
 
             // 先预检，让「文件根本不是变量表」在选范围之前就暴露。
             // 预检与真导入用同一套解析，条数不会对不上
-            VariableImportPreview preview = Editor.PreviewImport(json);
+            _importRoute = _filterRoute;
+            VariableImportPreview preview = Editor.PreviewImport(json, _importRoute);
             if (preview.Error.Length > 0) {
                 _banner = preview.Error;
                 _bannerClass = "status-warn";
@@ -1441,9 +1551,10 @@
 
             _pendingImportJson = json;
             _pendingImportCount = preview.Count;
+            _matchingImportCount = preview.MatchingRoute;
 
             // 已选中某台设备时，「覆盖本设备」是换 PLC 场景下的常用选择，默认给它
-            _importMode = string.IsNullOrEmpty(_filterRoute)
+            _importMode = string.IsNullOrEmpty(_importRoute)
                 ? VariableImportMode.Append
                 : VariableImportMode.ReplaceRoute;
         } catch (Exception ex) {
@@ -1468,7 +1579,7 @@
         try {
             VariableImportResult r = Editor.Import(
                 _pendingImportJson, _importMode,
-                _importMode == VariableImportMode.ReplaceRoute ? _filterRoute : null);
+                _importMode == VariableImportMode.ReplaceRoute ? _importRoute : null);
 
             string msg = "已导入 " + r.Imported + " 条";
             if (r.Removed > 0) msg += "，覆盖删除 " + r.Removed + " 条";

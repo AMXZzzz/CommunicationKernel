@@ -10,4 +10,7 @@ namespace CommunicationKernel.Core.EngineRouter.Models;
 public readonly record struct ReadRequestKey(
     RouteKey RouteKey,
     string Address,
-    int Length);
+    int Length) {
+    // 同名路由重建后，新读请求使用独立的合并键。
+    internal RouteEntry? Registration { get; init; }
+}

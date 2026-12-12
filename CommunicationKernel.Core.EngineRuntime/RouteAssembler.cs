@@ -32,6 +32,7 @@ internal sealed class RouteAssembler {
     private readonly IReadOnlyList<IProtocolDriverFactory> _protocolFactories;
     private readonly int _defaultSerialMinIoIntervalMs;
     private readonly ILogger _logger;
+    private readonly SerialBusPool _serialBuses = new();
 
     /// <param name="transportFactories">可用的传输插件工厂，按 TransportKind 选取。</param>
     /// <param name="protocolFactories">可用的协议插件工厂，按 ProtocolId 选取。</param>
@@ -111,7 +112,7 @@ internal sealed class RouteAssembler {
             command.ProtocolId.Trim(),
             transportKind,
             serial
-                ? (command.SerialPort?.Trim().ToUpperInvariant() ?? string.Empty)
+                ? SerialBusPool.PortKey(command.SerialPort)
                 : (command.Address?.Trim() ?? string.Empty),
             serial ? 0 : command.Port,
             string.IsNullOrWhiteSpace(command.Station) ? null : command.Station.Trim());
@@ -119,24 +120,21 @@ internal sealed class RouteAssembler {
         // 把注册命令投影为传输层端点（TCP 地址端口或串口名/波特率）
         TransportEndpoint endpoint = BuildEndpoint(transportKind, command);
 
-        // ── 建立连接 ──
-        ITransportClient transportClient = transportFactory.CreateClient();
-        // 真正打开 TCP 或串口；失败必须立刻 Dispose，否则句柄泄漏
-        OperationResult connect = await transportClient.ConnectAsync(endpoint, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (!connect.Success) {
-            _logger.LogError("装配路由失败：连接 {RouteKey} 失败：{Error}。", routeKey, connect.ErrorMessage);
-            await transportClient.DisposeAsync().ConfigureAwait(false);
-            return Fail(connect.ErrorMessage, connect.ErrorCode);
-        }
-
-        _logger.LogInformation("装配路由：{RouteKey} 连接已建立。", routeKey);
-
-        // 设备级站号作为该路由驱动实例的默认站号传入。
-        // 引擎不解析站号语义，只原样透传；如何理解由协议插件自行决定。
         IProtocolDriver protocolDriver = protocolFactory.CreateDriver(
             new ProtocolDriverContext { Station = command.Station ?? string.Empty });
+
+        ITransportClient transportClient;
+        SerialBusPool.Bus? bus = null;
+        if (serial) {
+            var lease = await _serialBuses.AcquireAsync(transportFactory, endpoint, cancellationToken).ConfigureAwait(false);
+            if (!lease.Success) return Fail(lease.ErrorMessage, lease.ErrorCode);
+            bus = lease.Value;
+            transportClient = bus.Client;
+        } else {
+            var connected = await OpenAsync(transportFactory, endpoint, cancellationToken).ConfigureAwait(false);
+            if (!connected.Success) return Fail(connected.ErrorMessage, connected.ErrorCode);
+            transportClient = connected.Value;
+        }
 
         // 调用方指定了间隔则用指定值；否则串口走默认静默窗口，TCP 不节流
         int minIoInterval = command.MinIoIntervalMs > 0
@@ -148,13 +146,14 @@ internal sealed class RouteAssembler {
             Key             = routeKey,
             TransportClient = transportClient,
             ProtocolDriver  = protocolDriver,
-            MinIoIntervalMs = minIoInterval
+            MinIoIntervalMs = minIoInterval,
+            IoGate = bus?.Gate ?? new RouteIoGate(),
+            ReleaseConnection = bus is null ? null : () => _serialBuses.ReleaseAsync(endpoint.SerialPort!, bus)
         };
 
         // 落表失败时由 EngineRuntime 调用：断开并释放刚建立的物理连接
         async Task RollbackAsync(CancellationToken ct) {
-            await transportClient.DisconnectAsync(ct).ConfigureAwait(false);
-            await transportClient.DisposeAsync().ConfigureAwait(false);
+            await routeEntry.DisposeAsync().ConfigureAwait(false);
             _logger.LogWarning("装配路由：已回滚 {RouteKey} 的连接。", routeKey);
         }
 
@@ -167,6 +166,20 @@ internal sealed class RouteAssembler {
             RouteEntry      = routeEntry,
             RollbackAsync   = RollbackAsync
         });
+    }
+
+    internal static async Task<OperationResult<ITransportClient>> OpenAsync(
+        ITransportFactory factory, TransportEndpoint endpoint, CancellationToken ct) {
+        var client = factory.CreateClient();
+        bool opened = false;
+        try {
+            var result = await client.ConnectAsync(endpoint, ct).ConfigureAwait(false);
+            opened = result.Success;
+            return opened ? OperationResult<ITransportClient>.Ok(client)
+                : OperationResult<ITransportClient>.Fail(result.ErrorMessage, result.ErrorCode);
+        } finally {
+            if (!opened) await client.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>由注册命令构建传输端点。</summary>

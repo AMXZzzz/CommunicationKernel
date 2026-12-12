@@ -88,6 +88,14 @@ internal sealed class SiemensS7ProtocolDriver : IProtocolDriver {
     private readonly ushort _remoteTsap;
 
     /// <summary>标识当前连接是否已完成 COTP 握手与 S7 Setup Communication。</summary>
+    /// <remarks>
+    /// 握手状态属于<b>一条 TCP 连接</b>，不属于驱动实例。引擎重连（EngineRuntime.TryReconnectAsync）
+    /// 复用同一个驱动与同一个传输客户端，只做 Disconnect → Connect；若此标记不随之复位，
+    /// 新连接上会直接发 ReadVar 而没有 COTP CR / Setup Communication，PLC 不认，
+    /// 表现为反复「读取超时 → 重连 → 再超时」，PLC 重启一次后路由永远恢复不了。
+    /// 引擎重连后显式通知驱动。直接使用驱动时也以传输级失败作为失效信号，
+    /// 在 <see cref="InvalidateSessionOnTransportFailure"/> 中复位。
+    /// </remarks>
     private int _handshakeDone; // 0=未完成, 1=已完成（Interlocked）
 
     // -------------------------------------------------------------------------
@@ -164,7 +172,10 @@ internal sealed class SiemensS7ProtocolDriver : IProtocolDriver {
         OperationResult<byte[]> response =
             await client.SendAndReceiveAsync(buildResult.Value, TryGetFrameLength, cancellationToken)
                 .ConfigureAwait(false);
-        if (!response.Success) return response;
+        if (!response.Success) {
+            InvalidateSessionOnTransportFailure(response.ErrorCode);
+            return response;
+        }
 
         return S7Frame.ParseReadResponse(response.Value, length);
     }
@@ -183,8 +194,10 @@ internal sealed class SiemensS7ProtocolDriver : IProtocolDriver {
         OperationResult<byte[]> response =
             await client.SendAndReceiveAsync(buildResult.Value, TryGetFrameLength, cancellationToken)
                 .ConfigureAwait(false);
-        if (!response.Success)
+        if (!response.Success) {
+            InvalidateSessionOnTransportFailure(response.ErrorCode);
             return OperationResult.Fail(response.ErrorMessage, response.ErrorCode);
+        }
 
         // 校验 S7 错误类与 Item 返回码 0xFF
         return S7Frame.ParseWriteResponse(response.Value);
@@ -232,6 +245,26 @@ internal sealed class SiemensS7ProtocolDriver : IProtocolDriver {
     // -------------------------------------------------------------------------
     // 握手（COTP CR → S7 Setup Communication）
     // -------------------------------------------------------------------------
+
+    /// <summary>
+    /// 传输级失败意味着底层连接已经（或即将被引擎）重建，ISO 会话随之作废，
+    /// 复位握手标记让下一次读写重新走 COTP CR + Setup Communication。
+    /// </summary>
+    /// <remarks>
+    /// 只对传输级错误复位。<see cref="KernelErrorCode.ProtocolError"/> 说明 PLC 回了话、
+    /// 会话是通的，不能因为一次「地址不存在」就把握手重做一遍；
+    /// <see cref="KernelErrorCode.Cancelled"/> 是调用方放弃，连接本身没坏。
+    /// 判定集合与 EngineRuntime.LinkHealth 的 Reconnect 集合保持一致。
+    /// </remarks>
+    private void InvalidateSessionOnTransportFailure(KernelErrorCode errorCode) {
+        if (errorCode is KernelErrorCode.Timeout
+            or KernelErrorCode.TransportIoError
+            or KernelErrorCode.TransportUnavailable) {
+            Interlocked.Exchange(ref _handshakeDone, 0);
+        }
+    }
+
+    public void OnConnectionReopened() => Interlocked.Exchange(ref _handshakeDone, 0);
 
     /// <summary>
     /// 首次调用时执行 ISO on TCP 连接握手（COTP CR + S7 Setup Communication）。

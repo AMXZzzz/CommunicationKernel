@@ -16,6 +16,9 @@
 // 这些类型<b>只是形状</b>，不含任何业务规则，也不碰通讯层。
 // -----------------------------------------------------------------------------
 
+using System.Globalization;
+using System.Text.Json.Serialization;
+
 namespace CommunicationKernel.UI.WebMaster.Services;
 
 /// <summary>产线或工站的运行状态。</summary>
@@ -37,6 +40,7 @@ public enum MesState
 
     /// <summary>离线。通讯不通，此时其余数值一律是陈旧的。</summary>
     Offline,
+    Unknown,
 }
 
 /// <summary>
@@ -87,6 +91,7 @@ public static class MesDisplay
         MesState.Run => "RUN",
         MesState.Stop => "STOP",
         MesState.Alarm => "ALARM",
+        MesState.Unknown => "状态未知",
         _ => "OFFLINE",
     };
 
@@ -124,7 +129,10 @@ public sealed record MesKpi(
     string TargetText,
     string YieldText,
     string CycleText,
-    string DowntimeText);
+    string DowntimeText)
+{
+    public string UnobservedText { get; init; } = "—";
+}
 
 /// <summary>
 /// 启动 / 停止 / 复位三个按钮此刻的可用性与提示。
@@ -180,7 +188,8 @@ public sealed record MesStation(
     bool Online,
     string SubText,
     MesControls Controls,
-    int AlarmCount = 0);
+    int AlarmCount = 0,
+    bool AlarmCritical = false);
 
 /// <summary>离散设备卡上的一个读数。</summary>
 /// <param name="Label">名称，例如「输出频率」。</param>
@@ -214,6 +223,55 @@ public sealed record MesSoloDevice(
 /// <param name="Time">时刻，形如 <c>02:42:10</c>。</param>
 /// <param name="Text">发生了什么。</param>
 public sealed record MesTimelineItem(string Time, string Text);
+
+/// <summary>
+/// 报警记录里的一条：已经不成立、但留着给人追溯的报警。
+/// </summary>
+/// <remarks>
+/// 为什么不复用 <c>MesAlarm</c>：活动报警那个类型带着「关联实时数据」「处理建议」
+/// 这些<b>此刻</b>才有意义的东西，记录里的那条早就过去了，再摆一份当时的实时值
+/// 只会让人以为那是现在的数。记录只回答四个问题：什么报的、什么时候报的、
+/// 什么时候好的、持续多久。
+/// </remarks>
+/// <param name="Id">规则 Id。同一条规则反复报警会有多条记录，Id 相同。</param>
+/// <param name="Title">报警名称。</param>
+/// <param name="Severity">级别。</param>
+/// <param name="LineName">产线名。</param>
+/// <param name="StationName">工站名。</param>
+/// <param name="RaisedAt">报出来的时刻。</param>
+/// <param name="ClearedAt">不再成立的时刻。</param>
+/// <param name="DurationText">持续了多久。</param>
+/// <param name="Code">报警代码。</param>
+/// <param name="Reason">这条历史记录的结束原因，保留早期版本保存的原文。</param>
+public sealed record MesAlarmLog(
+    string Id,
+    string Title,
+    MesSeverity Severity,
+    string LineName,
+    string StationName,
+    DateTime RaisedAt,
+    DateTime ClearedAt,
+    string DurationText,
+    string Code,
+    string Reason)
+{
+    /// <summary>报出来的时刻，当天只写时分秒，跨天带上日期。</summary>
+    /// <remarks>
+    /// 记录会落盘、跨重启留着，光一个 <c>14:22:07</c> 没法说明是哪天的——
+    /// 查昨夜那班的故障时，这个区别就是全部。
+    /// </remarks>
+    [JsonIgnore]
+    public string RaisedText => Stamp(RaisedAt);
+
+    /// <summary>恢复的时刻，格式同 <see cref="RaisedText"/>。</summary>
+    [JsonIgnore]
+    public string ClearedText => Stamp(ClearedAt);
+
+    private static string Stamp(DateTime t) =>
+        t.Date == DateTime.Today
+            ? t.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+            : t.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+}
 
 /// <summary>一条活动报警。</summary>
 /// <param name="Id">报警标识。</param>
@@ -254,6 +312,7 @@ public sealed record MesAlarm(
     IReadOnlyList<string> Advice,
     IReadOnlyList<MesTimelineItem> Timeline)
 {
+    public string Observation { get; init; } = "";
     /// <summary>是否已确认。</summary>
     public bool Acked { get; set; }
 }
@@ -373,8 +432,19 @@ public sealed record MesSnapshot(
     string PollText,
     string LastUpdate,
     MesFeed Feed = MesFeed.None,
-    DateTime? LastDataAt = null)
+    DateTime? LastDataAt = null,
+    IReadOnlyList<MesAlarmLog>? History = null)
 {
+    /// <summary>
+    /// 报警记录：已经恢复的报警，新的在前。
+    /// </summary>
+    /// <remarks>
+    /// 和 <see cref="Alarms"/> 分开两个集合，不是合在一起加个标志位——
+    /// <see cref="Alarms"/> 驱动着徽标、工站角标、复位门禁，
+    /// 把已恢复的混进去，那些地方全要跟着加过滤，漏一处就是「报警早没了还红着」。
+    /// </remarks>
+    public IReadOnlyList<MesAlarmLog> History { get; init; } = History ?? Array.Empty<MesAlarmLog>();
+
     /// <summary>产线条数。</summary>
     public int LineCount => Lines.Count;
 
@@ -395,6 +465,18 @@ public sealed record MesSnapshot(
     public int OfflineCount =>
         Lines.Sum(l => l.Stations.Count(s => s.State == MesState.Offline) + l.Solo.Count(d => d.Stale));
 
-    /// <summary>未确认的报警条数。已确认但未复位的不计入——那些不再需要人去看。</summary>
-    public int ActiveAlarmCount => Alarms.Count(a => !a.Acked);
+    /// <summary>
+    /// 当前仍然成立的报警条数。
+    /// </summary>
+    /// <remarks>
+    /// <b>不看确认状态。</b>这里曾经是 <c>Count(a =&gt; !a.Acked)</c>——
+    /// 于是点一下「确认」，整条线上的报警徽标就消失了，而机台上的报警灯还亮着。
+    /// 人再想去处理它，界面上已经找不到入口，只能去抽屉里翻。
+    /// 确认只表示「有人看到了」，不表示故障没了：故障没没，这个数就不该变。
+    /// 要看还有多少没人认领，用 <see cref="UnackedCount"/>。
+    /// </remarks>
+    public int ActiveAlarmCount => Alarms.Count;
+
+    /// <summary>其中还没人确认过的条数。整线复位的前置条件看这个。</summary>
+    public int UnackedCount => Alarms.Count(a => !a.Acked);
 }

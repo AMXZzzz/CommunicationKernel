@@ -29,7 +29,7 @@ env:
 jobs:
   build-and-test:
     name: 构建与测试
-    # Windows：WPF 项目（net8.0-windows）只能在 Windows 上构建。
+    # Windows：WPF 项目（net10.0-windows）只能在 Windows 上构建。
     # 若将来需要在 Linux 上跑，需把解决方案拆成跨平台子集单独构建。
     runs-on: windows-latest
     timeout-minutes: 20
@@ -41,7 +41,7 @@ jobs:
       - name: 安装 .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: 缓存 NuGet 包
         uses: actions/cache@v4
@@ -94,63 +94,26 @@ jobs:
       - name: 安装 .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
-      - name: 构建 Hosting.App
-        run: dotnet build CommunicationKernel.Hosting.App/CommunicationKernel.Hosting.App.csproj --configuration Release
+      - name: 发布 Windows 宿主
+        run: >
+          dotnet publish CommunicationKernel.Hosting.App/CommunicationKernel.Hosting.App.csproj
+          --configuration Release --runtime win-x64 --self-contained false --output ./publish/windows
 
-      - name: 校验 plugins 目录内容
+      - name: 校验 Windows 发布目录与串口资产
         shell: pwsh
         run: |
-          $dir = "CommunicationKernel.Hosting.App/bin/Release/net8.0/plugins"
-          if (-not (Test-Path $dir)) {
-            Write-Error "plugins 目录不存在——插件部署 Target 未执行"
-            exit 1
+          dotnet run --file .github/VerifyPlugins.cs -- ./publish/windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path ./publish/windows/plugins/runtimes/win/lib/net10.0/System.IO.Ports.dll)) {
+            throw "缺少 Windows 串口运行时资产"
           }
-
-          $dlls = Get-ChildItem $dir -Filter *.dll | Select-Object -ExpandProperty Name
-
-          # 1) 五个插件程序集必须全部就位。
-          #    Modbus 的 TCP / RTU / ASCII 三个变体同处一个程序集，
-          #    与 Siemens.S7 内含 1200 / 200Smart 两个工厂是同一种组织方式。
-          $expected = @(
-            'CommunicationKernel.Plugins.Protocol.Modbus.dll',
-            'CommunicationKernel.Plugins.Protocol.Panasonic.dll',
-            'CommunicationKernel.Plugins.Protocol.Siemens.S7.dll',
-            'CommunicationKernel.Plugins.Transport.Tcp.dll',
-            'CommunicationKernel.Plugins.Transport.SerialPort.dll'
-          )
-          $missing = $expected | Where-Object { $_ -notin $dlls }
-          if ($missing) {
-            Write-Error "缺少插件: $($missing -join ', ')"
-            exit 1
-          }
-
-          # 2) 四个共享契约绝不能出现在 plugins 目录
-          $forbidden = @(
-            'CommunicationKernel.Core.Abstractions.dll',
-            'CommunicationKernel.Core.Protocol.dll',
-            'CommunicationKernel.Core.Transport.dll',
-            'CommunicationKernel.Plugin.Context.dll'
-          )
-          $leaked = $forbidden | Where-Object { $_ -in $dlls }
-          if ($leaked) {
-            Write-Error "共享契约泄漏进 plugins 目录: $($leaked -join ', ')。插件会加载到自己那一份类型，导致所有工厂静默注册不上。"
-            exit 1
-          }
-
-          # 3) 串口插件的 RID 专属运行时资产必须存在
-          if (-not (Test-Path "$dir/runtimes/win/lib/net8.0/System.IO.Ports.dll")) {
-            Write-Error "System.IO.Ports 的 Windows RID 资产缺失——串口首次打开会抛 PlatformNotSupportedException"
-            exit 1
-          }
-
-          Write-Host "插件部署校验通过：$($dlls.Count) 个 DLL，契约无泄漏，RID 资产完整"
 
   linux-build-and-test:
     name: Linux 构建与测试（跨平台子集）
     # 部署目标包含树莓派与 Linux，后端必须在 Linux 上验证。
-    # UI.Wpf 是 net8.0-windows，只能在 Windows 构建，故此处只构建跨平台子集。
+    # UI.Wpf 是 net10.0-windows，只能在 Windows 构建，故此处只构建跨平台子集。
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -161,7 +124,7 @@ jobs:
       - name: 安装 .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: 构建引擎与插件（不含 WPF）
         run: |
@@ -187,7 +150,7 @@ jobs:
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
               <OutputType>Exe</OutputType>
-              <TargetFramework>net8.0</TargetFramework>
+              <TargetFramework>net10.0</TargetFramework>
             </PropertyGroup>
             <ItemGroup>
               <ProjectReference Include="$(GITHUB_WORKSPACE)/CommunicationKernel.Core.EngineRuntime/CommunicationKernel.Core.EngineRuntime.csproj" />
@@ -218,7 +181,7 @@ jobs:
       - name: 安装 .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: 发布 linux-arm64
         run: >
@@ -242,41 +205,8 @@ jobs:
             fail=1
           fi
 
-          # 2) 插件必须进入「发布」目录。
-          #    插件部署 Target 挂在 Build 上，目的地是 $(OutDir)；
-          #    而 publish 的输出目录不同——曾出现「构建目录有插件、
-          #    发布目录 0 个」且 publish 本身不报任何错的情况。
-          for dll in \
-            CommunicationKernel.Plugins.Protocol.Modbus \
-            CommunicationKernel.Plugins.Protocol.Panasonic \
-            CommunicationKernel.Plugins.Protocol.Siemens.S7 \
-            CommunicationKernel.Plugins.Transport.Tcp \
-            CommunicationKernel.Plugins.Transport.SerialPort
-          do
-            if [ ! -f "$root/plugins/$dll.dll" ]; then
-              echo "::error::发布产物缺少插件 $dll.dll"
-              fail=1
-            fi
-          done
-
-          # 3) 四个共享契约必须留在宿主根目录，且绝不出现在 plugins 下。
-          #    出现在 plugins 下时插件会加载到自己那一份类型，
-          #    IsAssignableFrom 判定失败，所有工厂静默注册不上。
-          for dll in \
-            CommunicationKernel.Core.Abstractions \
-            CommunicationKernel.Core.Protocol \
-            CommunicationKernel.Core.Transport \
-            CommunicationKernel.Plugin.Context
-          do
-            if [ ! -f "$root/$dll.dll" ]; then
-              echo "::error::宿主根目录缺少共享契约 $dll.dll"
-              fail=1
-            fi
-            if [ -f "$root/plugins/$dll.dll" ]; then
-              echo "::error::共享契约 $dll.dll 泄漏进 plugins 目录"
-              fail=1
-            fi
-          done
+          # 插件、共享契约使用 Windows 发布校验的同一清单。
+          dotnet run --file .github/VerifyPlugins.cs -- "$root" || fail=1
 
           # 4) 自包含发布必须产出可直接执行的 apphost——
           #    树莓派上通常不预装 .NET 运行时。
@@ -313,7 +243,7 @@ jobs:
       - name: 安装 .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       # 用 linux-x64 而非 arm64：runner 是 x64，产物要能就地跑起来。
       # 插件部署与 RID 资产的正确性由 publish-linux-arm64 作业负责。
@@ -362,17 +292,8 @@ jobs:
           fi
           echo "明文 HTTP/2 可用，gRPC 传输前提成立"
 
-      - name: 校验协议插件已在启动时加载
-        run: |
-          # 断言具体协议 ID 而非只看数量：数量对得上但加载错了插件同样是故障。
-          for id in modbus-tcp modbus-rtu modbus-ascii panasonic-mewtocol; do
-            if ! grep -q "$id" $GITHUB_WORKSPACE/host.log; then
-              echo "::error::启动日志中没有协议 $id——插件未加载或加载失败（该失败是静默的）"
-              cat $GITHUB_WORKSPACE/host.log
-              exit 1
-            fi
-          done
-          echo "协议插件在启动时即完成加载"
+      - name: 通过 gRPC 查询并核对宿主实际加载的全部协议
+        run: dotnet run --file .github/VerifyPlugins.cs -- ./publish/smoke http://localhost:5000
 
       - name: 停止宿主
         if: always()

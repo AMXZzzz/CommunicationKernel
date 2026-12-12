@@ -9,6 +9,7 @@
   <!-- L2 插件实现 -->
   <Project Path="CommunicationKernel.Plugins.Protocol.Modbus/CommunicationKernel.Plugins.Protocol.Modbus.csproj" />
   <Project Path="CommunicationKernel.Plugins.Protocol.Panasonic/CommunicationKernel.Plugins.Protocol.Panasonic.csproj" />
+  <Project Path="CommunicationKernel.Plugins.Protocol.FreeProtocol/CommunicationKernel.Plugins.Protocol.FreeProtocol.csproj" />
   <Project Path="CommunicationKernel.Plugins.Protocol.Siemens.S7/CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" />
   <Project Path="CommunicationKernel.Plugins.Transport.Tcp/CommunicationKernel.Plugins.Transport.Tcp.csproj" />
   <Project Path="CommunicationKernel.Plugins.Transport.SerialPort/CommunicationKernel.Plugins.Transport.SerialPort.csproj" />

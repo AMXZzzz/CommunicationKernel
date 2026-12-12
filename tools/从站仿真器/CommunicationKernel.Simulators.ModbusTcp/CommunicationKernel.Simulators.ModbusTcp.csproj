@@ -1,0 +1,26 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Modbus TCP 从站仿真器。
+
+    不带 -windows 后缀：这个从站只用 BCL 的 socket，
+    在 Linux 与树莓派上也要能跑——宿主本来就支持那两个平台。
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Modbus TCP Slave</AssemblyName>
+    <RootNamespace>CommunicationKernel.Simulators.ModbusTcp</RootNamespace>
+
+    <!-- 这份是新写的，可空检查开着没有负担（同目录两个从 .NET Framework
+         迁来的老工程才需要关掉） -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- 同上：新代码按主线的质量门禁来，不吃同目录 Directory.Build.props
+         为老工程放的那道宽 -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

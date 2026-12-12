@@ -20,8 +20,10 @@ obj/
 # Logs
 *.log
 
-# Temp
+# Temp & local backups
 .tmp/
+backups/
+outputs/
 
 # OS
 .DS_Store
@@ -30,29 +32,20 @@ Thumbs.db
 # Test output
 TestResults/
 
-# Local-only leftover folders (removed from git but may exist on disk)
-CommunicationKernel.Plugin.Modbus.Tcp/
-CommunicationKernel.Plugins.Siemens.S7_1200/
-CommunicationKernel.Plugins.Siemens.S7_200Smart/
-
-# ============================================================================
-# 遗留解决方案
-# old/ 是被当前实现取代的旧版本（13 个项目 + 两个模拟器）。
-# 保留在磁盘上供查阅，但不纳入版本控制——它会污染全局搜索、
-# 代码行统计与 IDE 的符号索引，并诱使新代码向已废弃的写法看齐。
-# 需要归档请打 tag，而不是长期留在工作树里。
-# ============================================================================
-old/
-
 # 发布产物（dotnet publish -o ./publish/...）
 publish/
 
 # 安装包产物（每次 55 MB，不入库）
 installer/output/
 
-# 压测采样结果（体积大且是运行产物）
-tools/SoakHarness/results/
-
 # 界面视觉稿的本地草稿。只是给人看的静态 HTML，不参与构建，
 # 也不是任何页面的真实来源——真正的样式在 theme.css 里。
-ui-preview/
+docs/ui-preview/
+
+# ============================================================================
+# 参考资料
+# tools/主站仿真器/ 下是从别处取来、仅供查阅的第三方主站实现，不参与本项目构建。
+# 源码入库（有查阅价值），但它们自带的 NuGet 包目录不入库——
+# 27 MB 的二进制，且可由 restore 还原。
+# ============================================================================
+tools/主站仿真器/*/packages/

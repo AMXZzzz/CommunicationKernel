@@ -362,7 +362,9 @@ public partial class App : Application {
 
         // 协议清单一律来自 Hosting.App 已加载的插件，UI 不内置协议名
         services.AddSingleton<IProtocolResolver>(sp =>
-            new GrpcProtocolResolver(sp.GetRequiredService<HostingClient>()));
+            new GrpcProtocolResolver(
+                sp.GetRequiredService<HostingClient>(),
+                sp.GetRequiredService<IAppLogger>()));
 
         // 串口清单来自宿主所在机器（树莓派上是 /dev/ttyUSB0，不是本机 COM1）
         services.AddSingleton<ISerialPortProvider>(sp =>
@@ -394,7 +396,11 @@ public partial class App : Application {
             new MesDataSource(
                 sp.GetRequiredService<LineConfigStore>(),
                 sp.GetRequiredService<IVariableService>(),
-                sp.GetRequiredService<IDeviceService>()));
+                sp.GetRequiredService<IDeviceService>(),
+                // 报警记录的落盘位置在这里给：数据源自己去摸 WpfPaths 的话，
+                // 测试一构造就会往真实的 config 目录里写记录
+                WpfPaths.AlarmLogFile,
+                sp.GetRequiredService<IAppLogger>()));
 
         // 控制下发与指令保持。
         //
@@ -449,12 +455,13 @@ public partial class App : Application {
                 sp.GetRequiredService<IVariableService>(),
                 sp.GetRequiredService<IAppLogger>()));
 
-        // 变量 CRUD 与协议写入
+        // 变量 CRUD、协议写入与单次读取
         services.AddSingleton<VariablePageViewModel>(sp =>
             new VariablePageViewModel(
                 sp.GetRequiredService<IVariableService>(),
                 sp.GetRequiredService<DeviceListModel>(),
-                sp.GetRequiredService<IAppLogger>()));
+                sp.GetRequiredService<IAppLogger>(),
+                sp.GetRequiredService<VariablePollingService>()));
 
         // MES 监控：按产线编排显示工站状态，并提供启停与参数下发。
         //
@@ -503,7 +510,7 @@ public partial class App : Application {
 
         // 变量配置页
         services.AddTransient<VariableConfigPage>(sp =>
-            new VariableConfigPage(sp.GetRequiredService<VariablePageViewModel>()));
+            new VariableConfigPage(sp.GetRequiredService<VariablePageViewModel>(), sp.GetRequiredService<HostingClient>()));
 
         // 产线配置页
         services.AddTransient<LineConfigPage>(sp =>

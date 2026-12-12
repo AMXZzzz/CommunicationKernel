@@ -1,28 +1,30 @@
 // -----------------------------------------------------------------------------
-// 文件: MewtocolTcpPlugin.cs
+// 文件: MewtocolPlugin.cs
 // 层级: Plugins / Panasonic.Mewtocol
 // 作用: 松下 MEWTOCOL-COM 协议插件（Manifest + Factory + Driver）。
 // 协议说明:
 //   MEWTOCOL-COM 本身是松下 PLC 的 ASCII 文本协议，原生跑在 RS-232/RS-485 串口上；
 //   经 FP 系列以太网单元（ET-LAN）时，同样的帧被原样封装进 TCP（默认端口 9094）。
-//   两种介质下的帧格式完全一致：'%' + 两位十六进制站号 + '#' + 命令 + BCC + CR。
-//   因此本插件提供两个工厂共用同一驱动，仅所声明的传输介质不同：
-//     panasonic-mewtocol-tcp     → 以太网
-//     panasonic-mewtocol-serial  → 串口
+//   两种介质下的帧格式完全一致：'%' + 两位站号 + '#' + 命令 + BCC + CR。
+//   因此只有一个 ProtocolId「panasonic-mewtocol」，TCP 与串口共用；
+//   走哪种介质由路由的 TransportKind 决定，驱动本身不感知。
 //   支持操作:
-//     RCS  读单触点（X / Y / R 位）
-//     RD   读数据寄存器（DT / WR 字）
-//     WCS  写单触点
-//     WD   写数据寄存器（含多字）
+//     RCS / WCS  单触点读写      X / Y / R / L 的位，T / C 的触点
+//     RCC / WCC  触点区按字读写  WX / WY / WR / WL（16 点一个字）
+//     RD  / WD   数据区按字读写  DT
 // 设计约定:
-//   1) 站号来自设备级配置（RegisterRoute.station）注入驱动作为默认值；
-//      地址前缀 "01:DT100" 仅作为一条链路挂多台 PLC 时的逐变量覆盖手段。
-//   2) 读路径：length=1（布尔） → RCS；length>1 → RD，字数=ceil(length/2)。
-//   3) 写路径：IsBit → WCS；非Bit → WD，payload 按大端两字节拆词。
+//   1) 站号只来自设备级配置（RegisterRoute.station）；
+//      地址中的站号前缀 "01:DT100" 被明确拒绝（见 MewtocolAddress.DoParse），多站链路请每站各建一条路由。
+//   2) 发哪条命令<b>只由地址决定</b>（见 MewtocolAccess），与请求长度无关。
+//      位地址 → RCS/WCS；触点区按字 → RCC/WCC；数据区 → RD/WD，字数 = ceil(length/2)。
+//   3) 写路径的 payload 按大端两字节拆词；只读区（X、T、C）在构帧前就被拒绝。
 //   4) 本驱动只构建/解析 ASCII 帧，不含任何网络或串口代码；
 //      建立连接与帧读取（CR 结尾 + 静默判帧）全部由 Transport 层负责。
 //      正因如此，同一驱动可无改动地同时服务 TCP 与串口两种路由。
-//   5) 数据寄存器字节序：MEWTOCOL 低字节先出，读写均需 SwapBytes 转换。
+//   5) 数据字节序：MEWTOCOL 低字节先出，读写均需 SwapBytes 转换。
+//   6) 单次读写的字数上限由 '%' 帧的 118 字符算出（见 MewtocolLimits），不是随手取的余量。
+//   7) 响应必须来自同一个站：MEWTOCOL 没有事务 ID，帧头里的站号是这条链路上
+//      唯一能把应答和请求配起来的凭据，收到别站的应答一律拒收（见 MewtocolFrame.VerifyStation）。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -67,7 +69,7 @@ public sealed class MewtocolTcpPluginManifest : IPluginManifest
 /// </summary>
 /// <remarks>
 /// 单一协议同时支持串口与以太网两种介质：MEWTOCOL-COM 的帧格式
-/// （'%' + 两位十六进制站号 + '#' + 命令 + BCC + CR）与所走介质完全无关。
+/// （'%' + 两位站号 + '#' + 命令 + BCC + CR）与所走介质完全无关。
 /// 原生跑在 RS-232/RS-485 上；经 FP 系列 ET-LAN 单元或通用 TCP 转串口
 /// 透传装置时，同样的帧被原样封进 TCP（默认端口 9094）。
 /// 因此不应拆成两个 ProtocolId——那只会让同一协议出现两份元信息。
@@ -111,7 +113,7 @@ public sealed class MewtocolProtocolDriverFactory : IProtocolDriverFactory
 
 /// <summary>
 /// 松下 MEWTOCOL 协议驱动实现，与传输介质无关。
-/// TCP 与串口两个工厂共用本实现，仅注入的 <see cref="ProtocolMetadata"/> 不同。
+/// TCP 与串口共用本实现。
 /// </summary>
 internal sealed class MewtocolProtocolDriver : IProtocolDriver
 {
@@ -119,10 +121,7 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
     // 构造
     // -------------------------------------------------------------------------
 
-    /// <summary>
-    /// 本路由的默认站号，来自设备级站号配置。
-    /// 地址中的 "NN:" 前缀可覆盖它（一条链路挂多台 PLC 的场景）。
-    /// </summary>
+    /// <summary>本路由的站号，来自设备级站号配置。</summary>
     private readonly byte _defaultStation;
 
     internal MewtocolProtocolDriver(ProtocolMetadata metadata, byte defaultStation)
@@ -147,18 +146,9 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
             : OperationResult<byte[]>.Fail(plan.ErrorMessage, plan.ErrorCode);
     }
 
-    /// <summary>
-    /// 单次 RD 读取的最大字数。
-    /// </summary>
-    /// <remarks>
-    /// MEWTOCOL 响应是 ASCII：每字 4 个十六进制字符 + 约 12 字符头尾。
-    /// 传输层单帧上限 1024 字节，约合 250 个字；取 128 字留足余量，
-    /// 也是现场常用的分块尺寸。
-    /// </remarks>
-    private const int MaxReadWords = 128;
-
     /// <summary>一次读请求的计划：帧 + 响应解析所需的判定结果。</summary>
-    private readonly record struct MewtocolReadPlan(byte[] Frame, bool IsBit, int WordCount);
+    private readonly record struct MewtocolReadPlan(
+        byte[] Frame, MewtocolAccess Access, int WordCount);
 
     /// <summary>
     /// 规划一次读取：解析地址、决定命令类型、构建帧。
@@ -172,6 +162,10 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
     /// 判定结果随帧一并返回，避免解析响应时重新解析地址再判一次——
     /// 两处独立判定必须永远保持同步，是同类缺陷的温床。
     /// </para>
+    /// <para>
+    /// 字数上限与结束字号的校验都在构帧函数里（<see cref="MewtocolFrame"/>），
+    /// 和帧的几何形状放在一起：谁知道自己占多少字符，谁负责拦。
+    /// </para>
     /// </remarks>
     private OperationResult<MewtocolReadPlan> PlanRead(string address, int length) {
         if (length <= 0)
@@ -184,44 +178,39 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
 
         MewtocolAddressInfo addr = parsed.Value;
 
-        // 位地址走 RCS 读单点；字地址走 RD 读数据寄存器
-        if (addr.IsBit)
-            return OperationResult<MewtocolReadPlan>.Ok(
-                new MewtocolReadPlan(MewtocolFrame.BuildReadContact(addr), IsBit: true, WordCount: 0));
+        // 单触点：一次只有一个点，length 不参与换算
+        if (addr.Access == MewtocolAccess.Bit)
+            return Plan(MewtocolFrame.BuildReadContact(addr), MewtocolAccess.Bit, wordCount: 0);
 
         // length 单位为字节，向上取整到整字
         int wordCount = (length + 1) / 2;
 
-        // 上限校验必须在构帧之前。
-        //
-        // MEWTOCOL 是 ASCII 协议：每个字在响应里占 4 个十六进制字符，
-        // 加上头尾约 12 字符。传输层单帧上限 1024 字节，
-        // 因此超过约 250 个字的请求根本不可能收全，只会读到一半后超时。
-        // 取 128 字（256 字节）这一常用分块尺寸，留足余量。
-        //
-        // 没有这道校验时，超长请求会构出一个 PLC 不认或答不全的帧，
-        // 表现为莫名其妙的超时，错误信息完全指不到真实原因。
-        if (wordCount > MaxReadWords)
-            return OperationResult<MewtocolReadPlan>.Fail(
-                $"单次最多读取 {MaxReadWords} 个字（{MaxReadWords * 2} 字节），" +
-                $"请求 {length} 字节合 {wordCount} 个字",
-                KernelErrorCode.InvalidArgument);
+        OperationResult<byte[]> frame = addr.Access == MewtocolAccess.ContactWord
+            ? MewtocolFrame.BuildReadContactWords(addr, wordCount)
+            : MewtocolFrame.BuildReadData(addr, wordCount);
 
-        return OperationResult<MewtocolReadPlan>.Ok(
-            new MewtocolReadPlan(MewtocolFrame.BuildReadData(addr, wordCount), IsBit: false, wordCount));
+        return Plan(frame, addr.Access, wordCount);
     }
+
+    /// <summary>把构帧结果包成读计划，失败原样透出。</summary>
+    private static OperationResult<MewtocolReadPlan> Plan(
+        OperationResult<byte[]> frame, MewtocolAccess access, int wordCount)
+        => frame.Success
+            ? OperationResult<MewtocolReadPlan>.Ok(
+                new MewtocolReadPlan(frame.Value, access, wordCount))
+            : OperationResult<MewtocolReadPlan>.Fail(frame.ErrorMessage, frame.ErrorCode);
 
     /// <inheritdoc />
     public OperationResult<byte[]> BuildWriteFrame(string address, byte[] payload) {
         if (payload is null || payload.Length == 0)
-            return OperationResult<byte[]>.Fail("write payload is empty", KernelErrorCode.InvalidArgument);
+            return OperationResult<byte[]>.Fail("写入内容为空", KernelErrorCode.InvalidArgument);
 
         OperationResult<MewtocolAddressInfo> parsed = MewtocolAddress.Parse(address, _defaultStation);
         if (!parsed.Success)
             return OperationResult<byte[]>.Fail(parsed.ErrorMessage, parsed.ErrorCode);
 
-        // 按 IsBit 选择 WCS 或 WD
-        return OperationResult<byte[]>.Ok(BuildWriteFrameInternal(parsed.Value, payload));
+        // 按访问单位选择 WCS / WCC / WD
+        return BuildWriteFrameInternal(parsed.Value, payload);
     }
 
     /// <inheritdoc />
@@ -240,10 +229,20 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
                 .ConfigureAwait(false);
         if (!response.Success) return response;
 
-        // 复用构建时的判定，不再重新解析地址——两处独立判定必然漂移
-        return p.IsBit
-            ? MewtocolFrame.ParseReadContactResponse(response.Value)
-            : MewtocolFrame.ParseReadDataResponse(response.Value, p.WordCount);
+        // 复用构建时的判定，不再重新解析地址——两处独立判定必然漂移。
+        // 站号一并传进去核对：MEWTOCOL 没有事务 ID，帧头里的站号是这条链路上
+        // 唯一能把应答和请求配起来的东西（见 MewtocolFrame.VerifyStation）。
+        return p.Access switch
+        {
+            MewtocolAccess.Bit
+                => MewtocolFrame.ParseReadContactResponse(response.Value, _defaultStation),
+            MewtocolAccess.ContactWord
+                => MewtocolFrame.ParseReadContactWordsResponse(
+                    response.Value, p.WordCount, _defaultStation),
+            _
+                => MewtocolFrame.ParseReadDataResponse(
+                    response.Value, p.WordCount, _defaultStation),
+        };
     }
 
     /// <inheritdoc />
@@ -260,8 +259,9 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
         if (!response.Success)
             return OperationResult.Fail(response.ErrorMessage, response.ErrorCode);
 
-        // 写响应只校验 '!' 错误标志
-        return MewtocolFrame.ParseWriteResponse(response.Value);
+        // 写响应同样要核站号：写错站比读错站更糟——读错只是看到别人的值，
+        // 写错是把值真的落到了另一台 PLC 上，而且已经落完了才发现
+        return MewtocolFrame.ParseWriteResponse(response.Value, _defaultStation);
     }
 
     /// <inheritdoc />
@@ -307,18 +307,24 @@ internal sealed class MewtocolProtocolDriver : IProtocolDriver
     // -------------------------------------------------------------------------
 
     /// <summary>
-    /// 根据地址类型和 payload 大小选择写命令（WCS 或 WD）。
+    /// 根据访问单位选择写命令（WCS / WCC / WD）。
     /// </summary>
-    private static byte[] BuildWriteFrameInternal(MewtocolAddressInfo addr, byte[] payload)
-    {
-        // 触点写（WCS）：IsBit 地址 + 1 字节 payload
-        if (addr.IsBit)
-            return MewtocolFrame.BuildWriteContact(addr, payload[0] != 0);
+    private static OperationResult<byte[]> BuildWriteFrameInternal(
+        MewtocolAddressInfo addr, byte[] payload)
+        => addr.Access switch
+        {
+            // 触点写（WCS）：位地址 + 1 字节 payload
+            MewtocolAccess.Bit
+                => MewtocolFrame.BuildWriteContact(addr, payload[0] != 0),
 
-        // 数据字写（WD）：将 payload 按大端拆分为 ushort 数组
-        ushort[] words = PayloadToWords(payload);
-        return MewtocolFrame.BuildWriteData(addr, words);
-    }
+            // 触点区按字写（WCC）
+            MewtocolAccess.ContactWord
+                => MewtocolFrame.BuildWriteContactWords(addr, PayloadToWords(payload)),
+
+            // 数据字写（WD）
+            _
+                => MewtocolFrame.BuildWriteData(addr, PayloadToWords(payload)),
+        };
 
     /// <summary>
     /// 将字节 payload 转换为大端 ushort 数组（奇数字节末尾补 0）。

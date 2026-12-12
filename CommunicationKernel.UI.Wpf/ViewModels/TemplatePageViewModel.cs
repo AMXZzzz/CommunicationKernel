@@ -209,7 +209,7 @@ public sealed class TemplatePageViewModel : ViewModelBase, IDisposable {
 
     /// <summary>数据类型下拉的取值。</summary>
     public IReadOnlyList<VariableDataType> DataTypes { get; } =
-        Enum.GetValues(typeof(VariableDataType)).Cast<VariableDataType>().ToList();
+        VariableDataTypes.Configurable;
 
     /// <summary>读写方向下拉的取值：值 + 中文名。</summary>
     /// <remarks>

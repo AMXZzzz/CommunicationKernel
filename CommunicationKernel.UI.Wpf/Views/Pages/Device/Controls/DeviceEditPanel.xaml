@@ -258,6 +258,21 @@
                             </StackPanel>
                         </Grid>
 
+                        <UniformGrid Columns="3" Margin="0,12,0,0">
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock Text="校验位" Margin="0,0,0,4" Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                <ComboBox x:Name="cmbParity" Height="32" Style="{StaticResource SF.Style.ComboBox}"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock Text="数据位" Margin="0,0,0,4" Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                <ComboBox x:Name="cmbDataBits" Height="32" Style="{StaticResource SF.Style.ComboBox}"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock Text="停止位" Margin="0,0,0,4" Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                <ComboBox x:Name="cmbStopBits" Height="32" Style="{StaticResource SF.Style.ComboBox}"/>
+                            </StackPanel>
+                        </UniformGrid>
+
                         <!-- 最小 I/O 间隔：串口才有意义。
                              一条 RS-485 总线上挂着多个从站时，两次收发之间要留够帧间静默，
                              否则从站还没来得及释放总线，下一帧就压上去了——现场表现是

@@ -1,0 +1,29 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    西门子 S7 从站仿真器（控制台）。
+
+    从 .NET Framework 4.8.1 的老式工程迁到 SDK 式 net10.0-windows：
+    这台开发机只装了 .NET SDK、没有 MSBuild，老式 csproj 在这里根本编不了。
+    net10 是 LTS（支持到 2028-11）；net11 目前还是 RC，不进常用工具链。
+
+    保留 -windows 后缀只为与另一个仿真器一致、同在一个解决方案里好管；
+    代码本身不用 Windows 专属 API，将来要在 Linux 上跑假 PLC 可以去掉后缀。
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+
+    <!-- 原名 "SiemensS7 Slabe" 是 Slave 的拼写错误，借这次迁移一并改掉 -->
+    <AssemblyName>SiemensS7 Slave</AssemblyName>
+
+    <!-- 对齐代码里实际用的命名空间（原值 SiemensS7_Slabe 与代码并不一致） -->
+    <RootNamespace>S7Sim</RootNamespace>
+
+    <!-- 老代码按原样编译，见同目录 Mewtocol 工程的说明 -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

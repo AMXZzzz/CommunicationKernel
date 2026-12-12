@@ -18,7 +18,7 @@
   - [产物结构](#产物结构)
 - [实战走查：树莓派当现场网关，远端电脑当上位机](#实战走查树莓派当现场网关远端电脑当上位机)
   - [第 1 步：发布、传输、安装到树莓派](#第-1-步发布传输安装到树莓派)
-  - [第 2 步：改监听地址（最容易漏的一步）](#第-2-步改监听地址最容易漏的一步)
+  - [第 2 步：配置远程 HTTPS 和控制令牌](#第-2-步配置远程-https-和控制令牌)
   - [第 3 步：放行防火墙并确认网络可达](#第-3-步放行防火墙并确认网络可达)
   - [第 4 步：装成 systemd 服务](#第-4-步装成-systemd-服务)
   - [第 5 步：PC 侧指向树莓派](#第-5-步pc-侧指向树莓派)
@@ -60,7 +60,7 @@
 |---|---|---|
 | 上位机在哪 | 与 PLC 通讯的同一台机器 | 另一台机器 |
 | 进程数 | 1（Web 版 / 桌面版自带引擎，或自有程序直连） | 2（上位机 + Hosting.App） |
-| 通讯方式 | 进程内 Runtime，或 Web 版 / 桌面版的回环 gRPC | gRPC over HTTP/2 |
+| 通讯方式 | 进程内 Runtime，或 Web 版 / 桌面版的回环 gRPC | HTTPS 上的 HTTP/2 gRPC，使用控制令牌 |
 | 插件目录 | 嵌入 SDK 时不需要；Web 版 / 桌面版需要 | 需要 |
 | 协议解析发生在 | 上位机进程内 | **Hosting.App 所在机器** |
 | 典型场景 | 树莓派上跑控制程序直连 PLC | 现场网关 + 远端上位机 |
@@ -158,6 +158,7 @@ publish/linux-arm64/
 └── plugins/
     ├── CommunicationKernel.Plugins.Protocol.Modbus.dll        # TCP / RTU / ASCII 三个变体同处一个程序集
     ├── CommunicationKernel.Plugins.Protocol.Panasonic.dll     # MEWTOCOL，TCP 与串口共用 ProtocolId
+    ├── CommunicationKernel.Plugins.Protocol.FreeProtocol.dll # raw-tcp 自由协议
     ├── CommunicationKernel.Plugins.Protocol.Siemens.S7.dll    # S7-1200 + S7-200Smart 两个工厂
     ├── CommunicationKernel.Plugins.Transport.Tcp.dll
     ├── CommunicationKernel.Plugins.Transport.SerialPort.dll
@@ -180,9 +181,9 @@ publish/linux-arm64/
 ```
    车间（树莓派）                          办公室 / 中控室（Windows PC）
 ┌───────────────────────────┐          ┌──────────────────────────────┐
-│ Hosting.App   │          │ UI.Wpf  或  UI.WebMaster           │
+│ Hosting.App               │          │ UI.Wpf 或使用 Hosting.Sdk 的程序 │
 │  ├─ plugins/ 协议与传输   │◄────────►│  └─ Hosting.Sdk (HostingClient)    │
-│  └─ Kestrel :5000 (h2c)   │  gRPC    │                              │
+│  └─ Kestrel :5000 (TLS)   │  gRPC    │                              │
 └──────────┬────────────────┘  HTTP/2  └──────────────────────────────┘
            │ 串口 / 以太网
       ┌────▼────┐
@@ -214,16 +215,16 @@ VS 里：右键 `CommunicationKernel.Hosting.App` → 发布 → 选「树莓派
 dotnet publish CommunicationKernel.Hosting.App/CommunicationKernel.Hosting.App.csproj -c Release -r linux-arm64 --self-contained true
 ```
 
-产物在 `CommunicationKernel.Hosting.App\bin\Release\net8.0\linux-arm64\publish\`,
+产物在 `CommunicationKernel.Hosting.App\bin\Release\net10.0\linux-arm64\publish\`,
 约 107 MB（自包含运行时占绝大部分）。
 
 **传之前先确认插件在**，这一步漏了的表现是「协议列表是空的」：
 
 ```bash
-ls CommunicationKernel.Hosting.App/bin/Release/net8.0/linux-arm64/publish/plugins/
+ls CommunicationKernel.Hosting.App/bin/Release/net10.0/linux-arm64/publish/plugins/
 ```
 
-应当看到 5 个插件 DLL（Modbus / Panasonic / Siemens.S7 / Tcp / SerialPort）。同时确认**四个共享契约在主目录、不在 `plugins/` 下**——
+应当看到交付清单中的 6 个插件 DLL（Modbus / Panasonic / FreeProtocol / Siemens.S7 / Tcp / SerialPort）。同时确认**四个共享契约在主目录、不在 `plugins/` 下**——
 `Core.Abstractions`、`Core.Protocol`、`Core.Transport`、`Plugin.Context`。
 原因见[产物结构](#产物结构)。
 
@@ -235,7 +236,7 @@ ls CommunicationKernel.Hosting.App/bin/Release/net8.0/linux-arm64/publish/plugin
 **方式一：PowerShell 里直接 scp**（Windows 10/11 自带 OpenSSH 客户端，无需装任何东西）
 
 ```powershell
-scp -r "CommunicationKernel.Hosting.App\bin\Release\net8.0\linux-arm64\publish\*" pi@192.168.1.50:/tmp/ck-new
+scp -r "CommunicationKernel.Hosting.App\bin\Release\net10.0\linux-arm64\publish\*" pi@192.168.1.50:/tmp/ck-new
 ```
 
 传之前先在树莓派上建好中转目录：
@@ -283,19 +284,30 @@ cd /opt/communication-kernel && ./CommunicationKernel.Hosting.App
 > 64 位系统（`uname -m` 为 `aarch64`）用 `linux-arm64`,
 > 32 位（`armv7l`）用 `linux-arm`。错误信息本身不会提示你 RID 不对。
 
-### 第 2 步：改监听地址（最容易漏的一步）
+### 第 2 步：配置远程 HTTPS 和控制令牌
 
-默认只绑 `localhost`，**远端 PC 连不上**。编辑树莓派上的 `appsettings.json`：
+独立宿主默认在本机使用 `http://localhost:5000`。跨机示例使用 `https://plc-gateway.example.internal:5000`。将这个示例名称换成客户端可以解析、且在服务端证书 SAN 中的主机名。
 
-```json
-"Kestrel": {
-  "Endpoints": {
-    "Grpc": { "Url": "http://0.0.0.0:5000", "Protocols": "Http2" }
-  }
-}
+在树莓派准备包含服务端私钥的 PFX，并授予运行服务的账号读取权限。让客户端信任签发该证书的 CA。创建服务配置文件：
+
+```bash
+sudo install -d -m 0750 /etc/communication-kernel
+sudo touch /etc/communication-kernel/hosting.env
+sudo chmod 0600 /etc/communication-kernel/hosting.env
+sudoedit /etc/communication-kernel/hosting.env
 ```
 
-`Protocols` 必须保持 `Http2`，原因见下面「监听地址与暴露面」一节。
+填入以下内容。证书路径、PFX 密码和高随机度控制令牌均替换为现场实际值。通过安全渠道将同一控制令牌交给获准连接的客户端。
+
+```ini
+Kestrel__Endpoints__Grpc__Url=https://0.0.0.0:5000
+Kestrel__Endpoints__Grpc__Protocols=Http2
+Kestrel__Endpoints__Grpc__Certificate__Path=/etc/communication-kernel/gateway.pfx
+Kestrel__Endpoints__Grpc__Certificate__Password=<PFX 密码>
+Hosting__RemoteAccessToken=<现场控制令牌>
+```
+
+下方 systemd 单元通过 `EnvironmentFile` 加载该文件。更新证书或令牌后重启宿主。
 
 ### 第 3 步：放行防火墙并确认网络可达
 
@@ -303,8 +315,7 @@ cd /opt/communication-kernel && ./CommunicationKernel.Hosting.App
 sudo ufw allow from 192.168.1.0/24 to any port 5000 proto tcp
 ```
 
-**按网段放行，不要 `ufw allow 5000`。** gRPC 端点没有任何认证，
-详见第 2 步下方的暴露面警告。
+把示例网段换成获准访问的客户端网段。防火墙控制可达范围，宿主逐次校验远程 gRPC 请求的 TLS 连接和 Bearer 令牌。
 
 在 PC 上确认能通（先确认网络层，再谈应用层）：
 
@@ -327,22 +338,18 @@ systemctl status communication-kernel
 
 ### 第 5 步：PC 侧指向树莓派
 
-启动**桌面版（WPF）**，到**系统设置**页把 Host 地址改成
-`http://<树莓派IP>:5000`，点「测试连接」确认通了再保存，重启桌面版生效。
-测试连接走临时客户端，不会把正在用的会话切走。
+在 Windows 用户环境变量中设置下列两项，然后重新启动 WPF 或使用 SDK 的应用：
 
-地址指向别的机器时，桌面版**不在本机起引擎**，只连过去（设置页会写明「远端」）；
-改回 `http://localhost:5000` 并重启，才会重新在本机带起引擎。
+| 环境变量 | 现场值 |
+|---|---|
+| `CK_GRPC_SERVER` | `https://plc-gateway.example.internal:5000` |
+| `CK_GRPC_TOKEN` | 与树莓派 `Hosting__RemoteAccessToken` 一致的控制令牌 |
 
-**Web 版不能指向树莓派。** 它总是把引擎带进自己的进程、连本机回环（设置页里没有 Host 地址这一项），
-驱动的是**它所在那台 Windows 电脑旁边**的 PLC；它还带 Windows 托盘，也不能装到树莓派上。
-树莓派网关上的设备，用桌面版连。
+在 WPF 的「系统设置」把 Host 地址填为同一个 HTTPS 地址，点「测试连接」，保存后重启。SDK 程序将该地址传给 `HostingClient`。只有当 HTTPS 目标的主机和端口与 `CK_GRPC_SERVER` 匹配时，SDK 才会发送令牌。客户端校验证书链与主机名。
 
-桌面版的地址保存后写在**该 exe 旁边的 `config/settings.json`**。也可以不改界面，直接改 `appsettings.json`：
+WPF 优先使用 exe 旁 `config/settings.json` 中保存的地址。也可以在首次启动前将 `appsettings.json` 的 `Hosting.App:Address` 设为该 HTTPS 地址。切回 `http://localhost:5000` 并重启即可使用本机引擎。
 
-```json
-"Hosting.App": { "Address": "http://192.168.1.50:5000" }
-```
+WebMaster 始终经专用回环端口访问本机引擎。其他电脑可使用浏览器访问其 Web 界面。树莓派独立网关供远程 WPF 和 SDK 程序连接。
 
 ### 第 6 步：配设备时注意「串口是谁的串口」
 
@@ -369,8 +376,8 @@ systemctl status communication-kernel
 | 检查 | 命令 / 位置 | 期望 |
 |---|---|---|
 | 1. 服务活着 | 树莓派 `systemctl status communication-kernel` | `active (running)` |
-| 2. 端口在听 | 树莓派 `ss -tlnp \| grep 5000` | 显示 `0.0.0.0:5000`，不是 `127.0.0.1:5000` |
-| 3. 插件加载了 | 树莓派 `journalctl -u communication-kernel \| grep 已加载` | `已加载 6 个协议`，含 modbus-* / panasonic-mewtocol / siemens-s7-* |
+| 2. 端口在听 | 树莓派 `ss -tlnp \| grep 5000` | 显示配置的非回环监听地址，如 `0.0.0.0:5000` |
+| 3. 插件加载了 | 树莓派 `journalctl -u communication-kernel \| grep 已加载` | 七种协议，含 modbus-*、panasonic-mewtocol、raw-tcp 和 siemens-s7-* |
 | 4. 网络可达 | PC `ping <树莓派IP>` | 有回包 |
 | 5. gRPC 可达 | 上位机「系统设置 → 测试连接」 | 显示版本号与路由数 |
 | 6. 设备能连 | 设备卡片点「连接」 | 状态灯变绿 |
@@ -380,7 +387,8 @@ systemctl status communication-kernel
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 测试连接一直无响应，但 ping 通 | 还在绑 `localhost` | 第 2 步没做，或改完没重启服务 |
-| 浏览器打开 `http://树莓派IP:5000` 是错误页 | 明文 h2c 浏览器不支持，**这是正常的** | 用测试连接判断存活，不要用浏览器 |
+| WPF 测试连接失败，宿主返回 401 | TLS 或控制令牌条件未满足 | 核对宿主令牌、客户端两个环境变量和 HTTPS 目标，重启相应进程 |
+| 客户端报 TLS 证书错误 | 名称、有效期或证书链校验失败 | 使用证书覆盖的网关名称并将签发 CA 安装到客户端信任库 |
 | 协议下拉框是空的 | 插件没加载 | 查验证清单第 3 步；多半是四个共享契约被误拷进了 `plugins/` |
 | 串口下拉框是空的 | 用户不在 `dialout` 组 | `sudo usermod -aG dialout $USER` 后**重新登录**（不重登不生效） |
 | 连接报 `TransportIoError` | 树莓派到 PLC 这一段不通 | 在树莓派上直接 ping PLC，问题不在 PC 与树莓派之间 |
@@ -440,37 +448,14 @@ ls -l /dev/serial/by-id/
 
 ## 监听地址与暴露面
 
-默认绑定 `http://localhost:5000`，**只有本机能连**。形态 B 里上位机在另一台
-机器上，必须改：
+| 连接 | 实际配置 |
+|---|---|
+| WebMaster 内嵌宿主 | gRPC 只监听本机回环专用端口，默认 `:5000`。浏览器访问 Web 口，默认 `:64000`。 |
+| 独立宿主供本机应用使用 | 默认 `http://localhost:5000`，协议为 `Http2`。本机回环使用 h2c。 |
+| 独立宿主接受远程 WPF / SDK | Kestrel 使用 HTTPS 和可信服务端证书，宿主设置 `Hosting__RemoteAccessToken`。客户端使用匹配的 HTTPS 地址、`CK_GRPC_SERVER` 和 `CK_GRPC_TOKEN`。 |
 
-```json
-"Kestrel": {
-  "Endpoints": {
-    "Grpc": { "Url": "http://0.0.0.0:5000", "Protocols": "Http2" }
-  }
-}
-```
+远程控制校验依据实际 TLS 连接。VPN、Web 登录和反向代理转发的 HTTPS 请求头均不能代替宿主的 TLS 与令牌配置。参数和证书路径见上方[第 2 步](#第-2-步配置远程-https-和控制令牌)。
 
-**`Protocols` 必须保持 `Http2`。** gRPC 只跑在 HTTP/2 上，而明文端点没有
-TLS ALPN 可供协议协商——Kestrel 在明文上同时配 `Http1AndHttp2` 时无法区分
-两种协议，会退回纯 HTTP/1.1，此后所有 gRPC 调用被服务端以
-`HTTP_1_1_REQUIRED` 拒绝。启动日志里出现
-`HTTP/2 is not enabled for ...` 就是踩到了这个坑。
-
-代价是根路由的引导页在浏览器里打不开（浏览器不做明文 h2c）。
-用 `systemctl status` 和 `journalctl` 看存活即可。
-
-也可以不改文件，用环境变量覆盖：
-
-```bash
-Kestrel__Endpoints__Grpc__Url=http://0.0.0.0:5000 ./CommunicationKernel.Hosting.App
-```
-
-> **gRPC 端点没有任何认证与授权。** 能建立连接就能注册路由、读写 PLC 寄存器。
-> 绑到 `0.0.0.0` 等于把现场设备的读写权限开放给整个网段。
-> 宿主会在启动日志里就此发出警告，但拦不住——隔离由部署方负责：
-> 防火墙白名单、独立 VLAN，或前置一层带认证的反向代理。
-> 产线网络上尤其要当回事。
 
 ---
 
@@ -500,6 +485,7 @@ User=pi
 SupplementaryGroups=dialout
 
 Environment=DOTNET_ENVIRONMENT=Production
+EnvironmentFile=-/etc/communication-kernel/hosting.env
 # 日志直接进 journald，不用自己切割文件
 StandardOutput=journal
 StandardError=journal
@@ -555,9 +541,8 @@ sudo cp /opt/communication-kernel.bak/appsettings.json /opt/communication-kernel
 sudo systemctl restart communication-kernel
 ```
 
-> 更省事的做法：不改 `appsettings.json`,改用环境变量把地址写进 systemd 单元的
-> `Environment=` 行（见下方[单元文件](#systemd-服务)）。
-> 那样配置在单元文件里，升级时根本不会被碰到。
+> 更省事的做法：不改 `appsettings.json`,将远程端点、证书和令牌保存在 `/etc/communication-kernel/hosting.env`，由 [systemd 单元](#systemd-服务) 读取。
+> 这样更新发布目录时会保留连接配置。
 
 ### 回滚
 
@@ -611,7 +596,7 @@ sudo rm -rf /opt/communication-kernel
 公网机 Nginx（证书 + 反代）
     │  本机 127.0.0.1:16400   ← frps 从车间顶上来的口
     ▼
-车间 WebMaster :64000（内含宿主 :5000，PLC 在旁边）
+车间 WebMaster :64000（内嵌 gRPC 只监听回环，PLC 在旁边）
 ```
 
 ### 拓扑
@@ -622,7 +607,7 @@ sudo rm -rf /opt/communication-kernel
 | 公网（1Panel 或宝塔，只留一套） | frps + Nginx HTTPS 反代 |
 | 外地浏览器 | 打开域名，和连车间 WiFi 看到的是同一套界面 |
 
-WPF 仍应走车间内网或 VPN 连 `:5000`，不要把 gRPC 挂到 443。
+跨机 WPF 连接独立宿主的 HTTPS gRPC 地址，按第 2、5 步配置证书和控制令牌。WebMaster 的回环 gRPC 供本机使用。
 
 ### 第 1 步：车间照常跑 WebMaster
 
@@ -893,8 +878,7 @@ auth_basic_user_file /etc/nginx/ck.htpasswd;
 两层不是二选一：外层挡住绝大多数扫描器与爬虫，内层保证即使反代配置改错也不是完全裸奔。
 条件允许时再加来源 IP 白名单，或干脆只在 VPN（Tailscale / WireGuard）内开放。
 
-**2. 不要反代 5000。** 那是明文 gRPC，**没有任何认证**，能连上就能写 PLC。
-外地 WPF 用 Tailscale / 组网直连车间内网，不要走这个中转。
+**2. 浏览器中转只转发 Web 端口。** WebMaster 的 gRPC 专用端口仅在回环监听。外地 WPF 通过车间内网或 VPN 连接独立宿主，使用 HTTPS 和匹配的控制令牌。
 
 车间断网或 WebMaster 没开：域名打不开，PLC 不受影响。
 
@@ -902,8 +886,7 @@ auth_basic_user_file /etc/nginx/ck.htpasswd;
 
 ## 管理面板 ck
 
-装完之后，日常的启停、改端口、看日志、升级回滚都不必再背命令——
-仓库里的 `scripts/ck-panel.sh` 是一个交互式面板，敲 `ck` 就能打开。
+以下介绍现场已安装的旧版管理面板。当前发布树中没有随附 `ck-panel.sh`。新部署请使用前文的 systemd 单元和 `hosting.env`。
 
 ### 安装
 
@@ -929,7 +912,7 @@ sudo ck
 ```
 ================== CommunicationKernel 管理面板 ==================
   服务状态: 运行中      开机自启: 已启用
-  监听地址: http://0.0.0.0:5000
+  监听地址: http://localhost:5000
   安装目录: /opt/communication-kernel
 ==================================================================
 
@@ -963,9 +946,7 @@ sudo ck
 端口监听、插件目录、**共享契约有没有泄漏进 `plugins/`**。
 最后那项是「协议列表是空的」的头号原因，而它不抛任何异常，肉眼极难发现。
 
-**(10) 修改监听 IP 与端口** —— 替代手工编辑。
-填 `0.0.0.0` 时会提醒你 gRPC 端点没有认证、记得配防火墙。
-改完直接问要不要重启生效。
+**(10) 修改监听 IP 与端口**可用于旧版面板的本机回环配置。跨机连接请按第 2 步设置 `hosting.env` 中的 HTTPS 端点、证书和令牌，再重启 systemd 服务。
 
 **(22) 端口监听检查** —— 「远端连不上但 ping 得通」时先看这个。
 它会明确指出「只绑在 127.0.0.1」这种情况，而这正是最常见的原因。
@@ -990,7 +971,7 @@ sudo ck
 
 ## 从 Windows 传文件到 Linux：行尾
 
-仓库里的 `scripts/ck-panel.sh` 等 shell 脚本**必须是 LF 行尾**，这是功能要求不是风格偏好。
+从旧版部署保留的 `ck-panel.sh` 等 shell 脚本**必须是 LF 行尾**，这是功能要求不是风格偏好。
 
 带 CRLF 的脚本传到树莓派上会这样失败：
 
@@ -1040,7 +1021,7 @@ head -c 40 ck-panel.sh | od -c | head -2
 
 ```
 info: Hosting.App.Startup[0]
-      已加载 6 个协议：modbus-ascii, modbus-rtu, modbus-tcp, panasonic-mewtocol, siemens-s7-1200, siemens-s7-200smart
+      已加载 7 个协议：modbus-ascii, modbus-rtu, modbus-tcp, panasonic-mewtocol, raw-tcp, siemens-s7-1200, siemens-s7-200smart
 ```
 
 插件在启动时即完成加载（而非等到第一次调用），所以这行缺失或数量不对，

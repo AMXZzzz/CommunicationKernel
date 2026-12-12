@@ -1,0 +1,24 @@
+@* 编辑器仅显示宿主返回的文本。快速输入时，迟到的旧结果不得覆盖当前地址。 *@
+@inject IAddressHintService Hints
+
+@if (!string.IsNullOrEmpty(_hint.Text))
+{
+    <p class="hint-line @(_hint.Warning ? "warn" : "")">@_hint.Text</p>
+}
+
+@code {
+    [Parameter] public string ProtocolId { get; set; } = "";
+    [Parameter] public string Address { get; set; } = "";
+    private (string Protocol, string Address)? _requested;
+    private AddressHintDto _hint;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = (ProtocolId, Address);
+        if (_requested == key) return;
+        _requested = key;
+        _hint = default;
+        var hint = await Hints.DescribeAddressAsync(ProtocolId, Address);
+        if (_requested == key) _hint = hint;
+    }
+}

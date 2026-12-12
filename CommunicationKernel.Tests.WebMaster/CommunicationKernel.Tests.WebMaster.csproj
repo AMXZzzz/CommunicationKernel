@@ -5,7 +5,7 @@
        层级: 测试 — 上位机 Web 端
 
        为什么与 CommunicationKernel.Tests 分开：
-         WebMaster 是 net8.0-windows（托盘要 WinForms）。把它挂到主测试工程上，
+         WebMaster 是 net10.0-windows（托盘要 WinForms）。把它挂到主测试工程上，
          整套测试就都变成 Windows 专用了——而 Core 与插件那部分本来能在
          现场的 Linux / 树莓派上跑，那份能力不该为了几个界面层的用例丢掉。
 
@@ -14,7 +14,7 @@
        ======================================================================== -->
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
   </PropertyGroup>
 
   <ItemGroup>

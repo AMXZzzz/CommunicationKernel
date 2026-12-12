@@ -227,6 +227,21 @@ public class MesControlServiceTests
     // 保持的建立
     // =========================================================================
 
+    [TestMethod]
+    [DataRow(MesState.Unknown)]
+    [DataRow(MesState.Offline)]
+    public async Task 启动保持等待状态读回(MesState state)
+    {
+        using Rig r = new(1);
+        r.Mes.States[0] = state;
+        await r.Svc.ExecuteAsync(r.Line.Id, 0, MesCommand.Start);
+        Assert.AreEqual(1, r.Hold.StartHeld);
+        StringAssert.Contains(r.Hold.Pending.Single(), "等待状态读回");
+        int operatorWrites = r.Vars.Writes.Count;
+        await Task.Delay(TimeSpan.FromMilliseconds(5500));
+        Assert.HasCount(operatorWrites, r.Vars.Writes);
+    }
+
     /// <summary>整线启动把每一站都保持成「启动」。</summary>
     [TestMethod]
     public async Task WholeLineStart_HoldsEveryStation()

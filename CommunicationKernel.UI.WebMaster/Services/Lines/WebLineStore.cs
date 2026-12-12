@@ -133,10 +133,15 @@ public sealed class WebAlarmRule
                 return;
             }
 
+            // 顺序要紧：长前缀必须排在短的前面。
+            // "<=" 排在 "<" 后面的话，"<= 5" 会被当成「小于」而操作数变成 "= 5"，
+            // 解析不出数来，那条报警就永远判不了——界面上还是一条正常规则
             (string prefix, AlarmOp op)[] map =
             {
                 ("==", AlarmOp.Equal),
                 ("!=", AlarmOp.NotEqual),
+                ("<=", AlarmOp.LessOrEqual),
+                (">=", AlarmOp.GreaterOrEqual),
                 ("<", AlarmOp.Less),
                 (">", AlarmOp.Greater),
             };

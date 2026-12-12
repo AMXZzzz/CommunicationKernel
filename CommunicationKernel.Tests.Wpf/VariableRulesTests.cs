@@ -18,6 +18,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 using CommunicationKernel.UI.Wpf.Domain.Models;
@@ -208,6 +209,96 @@ public class VariableRulesTests
         Assert.IsTrue(log.GetRecent().Any(e => e.Level == "WARN" && e.Category == "Variable"),
             "磁盘满、没权限、文件被占用时，此前界面照常、日志无字，重启后改动凭空消失");
         Assert.HasCount(1, store.Variables, "内存里的变量表仍然有效");
+    }
+
+    [TestMethod]
+    public async Task 同一行写入只发送一次_其他行草稿与后输入的值保留()
+    {
+        var store = new WriteRecorder();
+        store.Add(new VariableItem { Id = "A", DataType = VariableDataType.Int16, Decimals = 1 });
+        store.Add(new VariableItem { Id = "B", DataType = VariableDataType.Int16 });
+        var vm = new VariablePageViewModel(store, new DeviceListModel(new NoDevices(), work => work()));
+        var a = vm.WriteStateFor("A");
+        var b = vm.WriteStateFor("B");
+        a.Draft = "12.3";
+        b.Draft = "78";
+
+        Task first = vm.WriteVariableAsync("A", a.Draft);
+        await vm.WriteVariableAsync("A", a.Draft);
+
+        Assert.HasCount(1, store.Sent);
+        Assert.AreEqual("12.3", store.Sent[0], "工程量原文交给存储层按小数位换算");
+        Assert.AreEqual("pending", a.Kind);
+        Assert.IsFalse(a.CanSubmit);
+        a.Draft = "45.6";
+        store.Result.SetResult(HostingOperationResult.Ok());
+        await first;
+        Assert.IsTrue(a.CanSubmit);
+        Assert.AreEqual("ok", a.Kind);
+        StringAssert.Contains(a.Message, "12.3");
+        Assert.AreEqual("45.6", a.Draft);
+        Assert.AreEqual("78", b.Draft);
+        await vm.WriteVariableAsync("A", a.Draft);
+        Assert.AreEqual("", a.Draft, "没有另填时成功清除本条草稿");
+    }
+
+    [TestMethod]
+    [DataRow("TIMEOUT", "未收到回执", "unknown", "结果未知")]
+    [DataRow("RPC_ERROR", "宿主无响应", "unknown", "结果未知")]
+    [DataRow("TransportUnavailable", "端口断开", "unknown", "结果未知")]
+    [DataRow("TransportIoError", "写入结果未知：端口断开", "unknown", "写入结果未知：端口断开")]
+    [DataRow("RouteBusy", "当前端口已被自由协议占用", "error", "自由协议收发中")]
+    [DataRow("RouteBusy", "其他请求占用", "error", "其他请求占用")]
+    public async Task 变量写入区分结果未知和明确占用_保留草稿(string code, string reason, string kind, string expected)
+    {
+        var store = new WriteRecorder();
+        store.Add(new VariableItem { Id = "A", DataType = VariableDataType.Int16 });
+        store.Result.SetResult(HostingOperationResult.Fail(code, reason));
+        var vm = new VariablePageViewModel(store, new DeviceListModel(new NoDevices(), work => work()));
+        var state = vm.WriteStateFor("A");
+        state.Draft = "7";
+        await vm.WriteVariableAsync("A", state.Draft);
+
+        Assert.AreEqual(kind, state.Kind);
+        StringAssert.Contains(state.Message, expected);
+        Assert.AreEqual("7", state.Draft);
+        Assert.IsTrue(state.CanSubmit);
+        Assert.HasCount(1, store.Sent);
+    }
+
+    [TestMethod]
+    public async Task 只读变量_错误格式与模板删除不会触达设备或存储()
+    {
+        var store = new WriteRecorder();
+        store.Add(new VariableItem { Id = "A", DataType = VariableDataType.Int16, TemplateId = "tpl" });
+        store.Add(new VariableItem { Id = "B", Access = VariableAccess.ReadOnly });
+        var vm = new VariablePageViewModel(store, new DeviceListModel(new NoDevices(), work => work()));
+
+        await vm.WriteVariableAsync("B", "7");
+        await vm.WriteVariableAsync("A", "bad integer");
+        Assert.IsEmpty(store.Sent);
+        Assert.AreEqual("error", vm.WriteStateFor("B").Kind);
+        Assert.AreEqual("error", vm.WriteStateFor("A").Kind);
+        Assert.IsFalse(vm.DeleteVariable("A"));
+        Assert.HasCount(2, store.Variables);
+    }
+
+    private sealed class WriteRecorder : IVariableService
+    {
+        private readonly List<VariableItem> _items = new();
+        internal readonly List<object> Sent = new();
+        internal readonly TaskCompletionSource<HostingOperationResult> Result = new();
+        public IReadOnlyList<VariableItem> Variables => _items;
+        public event Action VariablesChanged { add { } remove { } }
+        public void Add(VariableItem item) => _items.Add(item);
+        public void Update(VariableItem item) => throw new NotSupportedException();
+        public void Remove(string id) => _items.RemoveAll(v => v.Id == id);
+
+        public Task<HostingOperationResult> WriteAsync(string id, object value, CancellationToken ct)
+        {
+            Sent.Add(value);
+            return Result.Task;
+        }
     }
 
     /// <summary>一台设备都没有的设备服务：变量页 VM 只需要它存在。</summary>

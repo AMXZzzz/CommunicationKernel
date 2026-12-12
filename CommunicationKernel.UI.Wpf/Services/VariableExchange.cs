@@ -82,6 +82,7 @@ namespace CommunicationKernel.UI.Wpf.Services
     {
         /// <param name="problem">整份文件用不了的原因；能用时为空串。</param>
         /// <param name="items">将写入的变量。</param>
+        /// <param name="raw">桌面端无法采集的自由协议变量数。</param>
         /// <param name="invalid">缺名称或地址、或者根本不是对象的条目数。</param>
         /// <param name="unknownDevice">按文件分配设备时，设备不存在的条目数。</param>
         /// <param name="duplicates">地址与已有变量或本批其它行重复的条目数。</param>
@@ -89,12 +90,13 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <param name="clearCount">将被清掉的已有变量条数。</param>
         internal VariableImportPlan(
             string problem, IReadOnlyList<VariableItem> items,
-            int invalid, int unknownDevice, int duplicates,
+            int invalid, int raw, int unknownDevice, int duplicates,
             IReadOnlyList<string> clearDevices, int clearCount)
         {
             Problem = problem;
             Items = items;
             Invalid = invalid;
+            Raw = raw;
             UnknownDevice = unknownDevice;
             Duplicates = duplicates;
             ClearDevices = clearDevices;
@@ -110,6 +112,9 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <summary>缺名称或地址、或者根本不是对象的条目数。</summary>
         public int Invalid { get; }
 
+        /// <summary>桌面端无法导入的自由协议行。</summary>
+        public int Raw { get; }
+
         /// <summary>按文件分配设备时，设备不存在的条目数。</summary>
         public int UnknownDevice { get; }
 
@@ -117,7 +122,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         public int Duplicates { get; }
 
         /// <summary>跳过的总条数。</summary>
-        public int Skipped => Invalid + UnknownDevice + Duplicates;
+        public int Skipped => Invalid + Raw + UnknownDevice + Duplicates;
 
         /// <summary>导入前要清空变量的设备；没勾清空时为空。</summary>
         public IReadOnlyList<string> ClearDevices { get; }
@@ -130,7 +135,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
         /// <summary>整份用不了时的结果。</summary>
         internal static VariableImportPlan Failed(string problem) =>
-            new VariableImportPlan(problem, Array.Empty<VariableItem>(), 0, 0, 0, Array.Empty<string>(), 0);
+            new VariableImportPlan(problem, Array.Empty<VariableItem>(), 0, 0, 0, 0, Array.Empty<string>(), 0);
     }
 
     /// <summary>变量表的 JSON 导入 / 导出。</summary>
@@ -196,6 +201,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
                     w.WriteStartObject();
                     w.WriteString("deviceId", v.DeviceId ?? "");
+                    w.WriteString("id", v.Id);
                     // 模板标记：清空后重新导入时靠它保住「这行由模板维护」，否则模板删掉这个功能时这行成了孤儿
                     if (v.FromTemplate) w.WriteString("templateId", v.TemplateId);
                     if (fields.HasFlag(VariableExportFields.Name)) w.WriteString("name", v.Name ?? "");
@@ -320,7 +326,7 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
 
             bool toTarget = !string.IsNullOrEmpty(targetDeviceId);
-            int invalid = 0, unknown = 0;
+            int invalid = 0, raw = 0, unknown = 0;
             List<VariableItem> mapped = new List<VariableItem>();
 
             foreach (JsonElement row in array.EnumerateArray())
@@ -332,6 +338,11 @@ namespace CommunicationKernel.UI.Wpf.Services
                 }
 
                 Row r = new Row(row);
+                if (string.Equals(r.Text("dataType").Trim(), "Raw", StringComparison.OrdinalIgnoreCase))
+                {
+                    raw++;
+                    continue;
+                }
                 string name = r.Text("name").Trim();
                 string address = r.Text("address").Trim();
                 if (name.Length == 0 || address.Length == 0)
@@ -345,13 +356,18 @@ namespace CommunicationKernel.UI.Wpf.Services
                 {
                     deviceId = targetDeviceId;
                 }
-                else if (!devices.TryGetValue(r.Text("deviceId").Trim(), out deviceId))
+                else if (!devices.TryGetValue(r.Text("deviceId", "routeId").Trim(), out deviceId))
                 {
                     unknown++;
                     continue;
                 }
 
-                mapped.Add(ToItem(r, deviceId, name, address));
+                var item = ToItem(r, deviceId, name, address);
+                string sourceId = r.Text("id").Trim();
+                // 同设备恢复需保留产线/MES 的点位引用；复制到另一设备则是一个新点位。
+                if (sourceId.Length > 0 && SameDevice(deviceId, r.Text("deviceId", "routeId").Trim()))
+                    item.Id = sourceId;
+                mapped.Add(item);
             }
 
             // 要先清空的设备：当前设备模式就是那一台；按文件分配时是文件里出现过的那几台
@@ -363,6 +379,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             HashSet<string> clearSet = new HashSet<string>(clear, StringComparer.OrdinalIgnoreCase);
             HashSet<string> taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedIds = new HashSet<string>(StringComparer.Ordinal);
             int clearCount = 0;
             foreach (VariableItem v in existing)
             {
@@ -372,6 +389,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                     clearCount++;
                     continue;
                 }
+                usedIds.Add(v.Id);
                 if (!string.IsNullOrEmpty(v.Address))
                     taken.Add(Key(v.DeviceId, v.Address));
             }
@@ -385,6 +403,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                     duplicates++;
                     continue;
                 }
+                while (!usedIds.Add(v.Id)) v.Id = Guid.NewGuid().ToString();
                 items.Add(v);
             }
 
@@ -395,7 +414,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                 clearCount = 0;
             }
 
-            return new VariableImportPlan(string.Empty, items, invalid, unknown, duplicates, clear, clearCount);
+            return new VariableImportPlan(string.Empty, items, invalid, raw, unknown, duplicates, clear, clearCount);
         }
 
         /// <summary>一行 → 变量。名称、地址、设备已由调用方校验过。</summary>
@@ -417,15 +436,15 @@ namespace CommunicationKernel.UI.Wpf.Services
                 Name = name,
                 Address = address,
                 DataType = dataType,
-                Access = ParseAccess(r.Text("access")),
+                Access = r.Bool("readOnly") == true ? VariableAccess.ReadOnly : ParseAccess(r.Text("access")),
                 Unit = r.Text("unit").Trim(),
                 Category = category.Length > 0 ? category : DefaultCategory,
-                Description = r.Text("description").Trim(),
+                Description = r.Text("description", "note").Trim(),
                 TemplateId = r.Text("templateId").Trim(),
                 Length = LocalVariableStore.LengthFor(dataType, r.Int("length") ?? 0),
                 Decimals = decimals,
                 IsPollingEnabled = r.Bool("polling") ?? false,
-                ScanRateMs = scanRate > 0 ? Math.Max(MinScanRateMs, scanRate) : 1000,
+                ScanRateMs = scanRate > 0 ? Math.Max(MinScanRateMs, scanRate) : 200,
             };
         }
 
@@ -453,14 +472,14 @@ namespace CommunicationKernel.UI.Wpf.Services
             return VariableDataType.Int16;
         }
 
-        /// <summary>解析读写方向：R / ReadOnly 为只读，W / WriteOnly 为只写，其余（含空）为读写。</summary>
+        /// <summary>兼容两端的读写方向：R / ReadOnly / 1 为只读，W / WriteOnly / 2 为只写。</summary>
         /// <param name="s">文案，大小写不敏感。</param>
         /// <returns>读写方向。</returns>
         public static VariableAccess ParseAccess(string s)
         {
             string a = (s ?? "").Trim().ToUpperInvariant();
-            if (a == "R" || a == "READONLY") return VariableAccess.ReadOnly;
-            if (a == "W" || a == "WRITEONLY") return VariableAccess.WriteOnly;
+            if (a == "1" || a == "R" || a == "READONLY") return VariableAccess.ReadOnly;
+            if (a == "2" || a == "W" || a == "WRITEONLY") return VariableAccess.WriteOnly;
             return VariableAccess.ReadWrite;
         }
 
@@ -496,9 +515,9 @@ namespace CommunicationKernel.UI.Wpf.Services
             }
 
             /// <summary>取文本；没有或是 null / 对象 / 数组时为空串。</summary>
-            public string Text(string key)
+            public string Text(string key, string alias = null)
             {
-                if (!_props.TryGetValue(key, out JsonElement e)) return "";
+                if (!_props.TryGetValue(key, out JsonElement e) && (alias == null || !_props.TryGetValue(alias, out e))) return "";
                 return e.ValueKind switch
                 {
                     JsonValueKind.String => e.GetString() ?? "",

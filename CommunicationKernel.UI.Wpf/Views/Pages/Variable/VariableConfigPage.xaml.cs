@@ -10,7 +10,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows;
+using CommunicationKernel.Hosting.Sdk;
 using System.Windows.Controls;
 using System.Windows.Input;
 using CommunicationKernel.UI.Wpf.Domain.Models;
@@ -35,11 +37,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
         /// 事件订阅分两处：<c>WireEvents</c> 挂子控件（生命周期与本页一致，构造时挂即可），
         /// <c>WireViewModel</c> 挂单例 ViewModel（必须随 Loaded/Unloaded 成对进出）。
         /// </remarks>
-        public VariableConfigPage (VariablePageViewModel viewModel) {
+        public VariableConfigPage (VariablePageViewModel viewModel, IAddressHintService addressHints) {
             _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
 
             // 解析 XAML 并把 ViewModel 挂到 DataContext
             InitializeComponent();
+            editPanel.AddressHints = addressHints;
             DataContext = _vm;
 
             // 子控件拿不到 DI，由本页把服务注入进去
@@ -139,9 +142,11 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             // 左侧选设备 → 刷标题栏和变量表
             deviceList.DeviceSelected += OnDeviceSelected;
             // 变量增删后刷新左侧计数
-            variableTable.VariablesChanged += () => deviceList.Reload();
+            variableTable.DeleteRequested += item => ConfirmDelete(item);
+            variableTable.WriteStateFor = _vm.WriteStateFor;
             variableTable.EditRequested += OpenEdit;
             variableTable.WriteRequested += OnVariableWriteRequested;
+            variableTable.ReadVariable = _vm.ReadVariableAsync;
 
             deviceHeader.AddClicked += OpenAdd;
             deviceHeader.BatchAddClicked += OpenBatch;
@@ -197,6 +202,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             // 同步 ViewModel 选中项，再刷标题栏和变量表
             _vm.SelectDevice(deviceId);
             deviceHeader.Show(deviceId);
+            variableTable.DeviceTitle = _vm.GetSelectedDeviceTitle();
             variableTable.Load(deviceId);
         }
 
@@ -209,6 +215,8 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             // 未选设备时 ViewModel 会弹提示，面板未生成则忽略
             if (!_vm.EnsureDeviceSelected() || editPanel == null)
                 return;
+            // 协议要在 PrepareNew 之前给：地址栏下面那句提示按协议决定说不说、说什么
+            editPanel.SetProtocol(_vm.GetSelectedDeviceProtocol());
             // 空白表单，保存走新增
             editPanel.PrepareNew();
             ShowPanel(editPanel);
@@ -221,6 +229,8 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
                 return;
             // 编辑其它设备的变量时先切选中项，保证保存挂对 DeviceId
             _vm.SelectDevice(item.DeviceId);
+            // 切完才取协议：否则拿到的是上一台设备的
+            editPanel.SetProtocol(_vm.GetSelectedDeviceProtocol());
             editPanel.Load(item);
             ShowPanel(editPanel);
         }
@@ -257,9 +267,17 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
             if (editPanel == null || editPanel.IsNew || string.IsNullOrEmpty(editPanel.EditingId))
                 return;
 
-            _vm.DeleteVariable(editPanel.EditingId);
-            // 删除后关掉弹层，列表由 ViewModel 的 RequestRefresh 刷新
-            CloseEdit();
+            var item = _vm.VariableService.Variables.FirstOrDefault(v => v.Id == editPanel.EditingId);
+            if (item != null && ConfirmDelete(item)) CloseEdit();
+        }
+
+        private bool ConfirmDelete(VariableItem item) {
+            if (item.FromTemplate) return false;
+            var device = _vm.DeviceList.Devices.FirstOrDefault(d => d.Id == item.DeviceId);
+            string deviceName = string.IsNullOrWhiteSpace(device?.Name) ? item.DeviceId : device.Name;
+            string detail = $"设备　{deviceName}\n变量　{item.Name}\n地址　{item.Address}";
+            return AppDialog.Confirm(Window.GetWindow(this), "删除变量", "确认删除这条变量？",
+                detail, okText: "删除", danger: true) && _vm.DeleteVariable(item.Id);
         }
 
         // ============================================================================
@@ -386,16 +404,8 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable {
         // 写入
         // ============================================================================
 
-        /// <summary>变量表请求写入 PLC。</summary>
-        /// <remarks>
-        /// <c>async void</c> 在这里是必要的——它是事件处理器，签名不能改。
-        /// 内部 <c>await</c> 的 <c>WriteVariableAsync</c> 自行捕获异常并走
-        /// RequestShowInfo 提示，不会有异常逃逸成为未观察的任务异常。
-        /// </remarks>
-        /// <param name="variableId">变量 Id。</param>
-        /// <param name="writeText">操作员输入的值文本，解析由下层负责。</param>
+        /// <summary>提交本行写入请求；进度与回执由行视图模型呈现。</summary>
         private async void OnVariableWriteRequested (string variableId, string writeText) {
-            // 协议写入走 ViewModel，失败时由 RequestShowInfo 弹主题框
             await _vm.WriteVariableAsync(variableId, writeText);
         }
 

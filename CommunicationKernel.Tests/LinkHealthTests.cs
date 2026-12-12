@@ -59,6 +59,7 @@ public class LinkHealthTests
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.InvalidArgument));
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.RouteBusy));
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.RouteConflict));
+        Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.RouteRegistering));
         Assert.AreEqual(LinkVerdict.Untouched, LinkHealth.Judge(KernelErrorCode.Cancelled));
     }
 

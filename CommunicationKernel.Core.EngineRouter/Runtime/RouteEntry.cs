@@ -39,30 +39,27 @@ namespace CommunicationKernel.Core.EngineRouter;
 /// -----------------------------------------------------------------------------
 /// </summary>
 public sealed class RouteEntry : IAsyncDisposable {
-    /// <summary>
-    /// 本路由的独占 I/O 门控。<b>读与写共用同一把锁。</b>
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// 一条路由对应一个物理连接（一个 NetworkStream 或一个串口句柄），
-    /// 而 <c>NetworkStream</c> 与 <c>SerialPort</c> 都<b>不支持并发读</b>。
-    /// 轮询 N 个不同地址的变量时，若不串行化，N 个 <c>SendAndReceiveAsync</c>
-    /// 会同时在同一个流上读写：请求字节交织、响应被别的调用方读走。
-    /// </para>
-    /// <para>
-    /// 早期实现只在写路径串行化，读路径仅做「同键合并」，不同地址的读之间
-    /// 毫无互斥——多变量轮询下几乎必然串数据。现统一由本门控覆盖读写两条路径，
-    /// 当时那个只管写的调度器已随之删除（代码里搜不到它，这里只作沿革说明）。
-    /// </para>
-    /// <para>
-    /// 该信号量随 RouteEntry 生命周期存在，不单独释放：
-    /// <see cref="SemaphoreSlim"/> 不持有非托管资源，仅在未使用 <c>AvailableWaitHandle</c>
-    /// 时可由 GC 直接回收。刻意不调用 <c>Dispose</c>，正是为了避免
-    /// 「注销路由时释放正在被使用的信号量、导致在途 I/O 的 Release 抛
-    /// ObjectDisposedException」这一竞态。
-    /// </para>
-    /// </remarks>
-    private readonly SemaphoreSlim _ioGate = new(1, 1);
+    // 同一串口的各站共享连接、帧间静默和透传占用。
+    internal RouteIoGate IoGate { get; init; } = new();
+    internal Func<ValueTask>? ReleaseConnection { get; init; }
+    private long _observedGeneration;
+    private int _disposed;
+
+    internal bool RawChannelInUse => Volatile.Read(ref IoGate.RawOwner) is not null;
+    internal bool AcquireRawChannel() => Interlocked.CompareExchange(ref IoGate.RawOwner, this, null) is null;
+    internal void ReleaseRawChannel() => Interlocked.CompareExchange(ref IoGate.RawOwner, null, this);
+
+    // 重连持有物理连接门控。其余站在下一次取得门控时同步自身会话。
+    internal void ConnectionReopened() {
+        IoGate.Generation++;
+        SynchronizeProtocolSession();
+    }
+
+    private void SynchronizeProtocolSession() {
+        if (_observedGeneration == IoGate.Generation) return;
+        ProtocolDriver.OnConnectionReopened();
+        _observedGeneration = IoGate.Generation;
+    }
 
     /// <summary>路由键。</summary>
     public required RouteKey Key { get; init; }
@@ -101,31 +98,33 @@ public sealed class RouteEntry : IAsyncDisposable {
         ArgumentNullException.ThrowIfNull(ioAction);
 
         // 抢占本路由的独占门控：同一 NetworkStream / 串口上读写必须串行
-        await _ioGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await IoGate.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
             // 串口从站需要帧间静默窗口；TCP 的 MinIoIntervalMs 通常为 0，跳过
-            if (MinIoIntervalMs > 0) {
+            int interval = Math.Max(MinIoIntervalMs, IoGate.LastIntervalMs);
+            if (interval > 0) {
                 // 距上次 I/O 完成已过多久；从未执行过则视为间隔已足够
-                int elapsed = GetElapsedSinceLastIoMs();
-                int delay   = MinIoIntervalMs - elapsed;
+                int elapsed = ElapsedMs(IoGate.LastCompletedUtcTicks);
+                int delay   = interval - elapsed;
                 // 静默窗口尚未结束：补足剩余毫秒，避免从站把连续帧当粘包
                 if (delay > 0)
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
 
             // 在独占期内执行真正的协议读写（SendAndReceive）
+            SynchronizeProtocolSession();
             return await ioAction(cancellationToken).ConfigureAwait(false);
         } finally {
             // 无论成功、失败还是取消，都记下完成时刻并归还门控，避免后续 I/O 永久阻塞
-            Interlocked.Exchange(ref _lastIoCompletedUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-            _ioGate.Release();
+            IoGate.LastCompletedUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+            IoGate.LastIntervalMs = MinIoIntervalMs;
+            Interlocked.Exchange(ref _lastIoCompletedUtcTicks, IoGate.LastCompletedUtcTicks);
+            IoGate.Semaphore.Release();
         }
     }
 
     /// <summary>距上一次 I/O 完成经过的毫秒数；从未执行过时返回 <see cref="int.MaxValue"/>。</summary>
-    private int GetElapsedSinceLastIoMs() {
-        // 无锁读取上次完成时刻，避免与 finally 中的写入竞争
-        long ticks = Interlocked.Read(ref _lastIoCompletedUtcTicks);
+    private static int ElapsedMs(long ticks) {
         // 哨兵值：本路由尚未做过任何 I/O，无需等待静默窗口
         if (ticks == DateTimeOffset.MinValue.UtcTicks)
             return int.MaxValue;
@@ -141,7 +140,7 @@ public sealed class RouteEntry : IAsyncDisposable {
     public bool HasCompletedIoWithin(int milliseconds)
     {
         if (milliseconds <= 0) return false;
-        int elapsed = GetElapsedSinceLastIoMs();
+        int elapsed = ElapsedMs(Interlocked.Read(ref _lastIoCompletedUtcTicks));
         return elapsed < milliseconds;
     }
 
@@ -150,11 +149,25 @@ public sealed class RouteEntry : IAsyncDisposable {
     /// 必须在路由从路由表移除后调用。
     /// </summary>
     public async ValueTask DisposeAsync() {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        ReleaseRawChannel();
         try {
+            if (ReleaseConnection is not null) {
+                await ReleaseConnection().ConfigureAwait(false);
+                return;
+            }
             // 关闭 TCP socket / 串口句柄；必须在摘表之后，避免并发读写拿到已释放的客户端
             await TransportClient.DisposeAsync().ConfigureAwait(false);
         } catch (Exception) {
             // 释放阶段异常不应传播：已移除的路由资源最大努力释放即可。
         }
     }
+}
+
+internal sealed class RouteIoGate {
+    internal readonly SemaphoreSlim Semaphore = new(1, 1);
+    internal RouteEntry? RawOwner;
+    internal long Generation;
+    internal long LastCompletedUtcTicks = DateTimeOffset.MinValue.UtcTicks;
+    internal int LastIntervalMs;
 }

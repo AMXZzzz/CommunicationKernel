@@ -17,7 +17,7 @@
     <!-- TreatWarningsAsErrors 由 Directory.Build.props 继承 -->
     <AssemblyName>CommunicationKernel.UI.WebMaster</AssemblyName>
     <RootNamespace>CommunicationKernel.UI.WebMaster</RootNamespace>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>wwwroot\app.ico</ApplicationIcon>
     <UseAppHost>true</UseAppHost>
@@ -31,7 +31,7 @@
         用 try/catch 兜住整个启动流程，失败时写日志文件并弹一个消息框。
         没有那段兜底就不该开 WinExe——静默失败比黑框糟糕得多。
 
-      托盘依赖 WinForms，因此本项目是 Windows 专用（net8.0-windows）。
+      托盘依赖 WinForms，因此本项目是 Windows 专用（net10.0-windows）。
       现场 Linux / 树莓派无界面时跑独立的 Hosting.App；本机有界面时开 WebMaster 即可。
     -->
     <OutputType>WinExe</OutputType>
@@ -42,7 +42,7 @@
       Hosting.App 走 Microsoft.NET.Sdk.Web，OutputType 默认是 Exe（它要能在树莓派
       上独立跑）。而本项目以 SelfContained=true 发布时，SDK 会报 NETSDK1150
       拦下「自包含应用引用非自包含可执行文件」——VS 里表现为一句无关的
-      "未能找到元数据文件 ...\obj\Release\net8.0\win-x64\ref\...dll"，
+      "未能找到元数据文件 ...\obj\Release\net10.0\win-x64\ref\...dll"，
       因为编译在生成 ref 程序集之前就被拦停了，很难联想到真正的原因。
 
       这条校验防的是「把被引用的 exe 也当 exe 分发」：那个 apphost 是框架依赖的，
@@ -54,7 +54,53 @@
       连不带 RID 的 dotnet build 都做不了。
     -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+
+    <!--
+      net10 起 _framework/blazor.server.js 不再内嵌在共享框架里，改由
+      Microsoft.AspNetCore.App.Internal.Assets 包以静态资源提供。Web SDK 见到 .razor 会自动
+      置这个属性把包带进来；本项目走 Razor SDK，要手动打开。登记资源见下面的 _CkAddBlazorServerScript。
+    -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+    <ResolveStaticWebAssetsInputsDependsOn>
+      $(ResolveStaticWebAssetsInputsDependsOn);
+      _CkAddBlazorServerScript;
+    </ResolveStaticWebAssetsInputsDependsOn>
   </PropertyGroup>
+
+  <!--
+    包里登记 blazor.server.js 的目标只在 Web SDK 且 OutputType=Exe 时执行；本项目是 Razor SDK + WinExe，
+    两条都不满足，脚本不会进静态资源清单 → 请求 404 → Blazor 起不来，页面只剩一片黑底。
+    这里照包里的做法自己登记（条件反过来，包那边真生效时这里就不重复登记）。
+  -->
+  <Target Name="_CkAddBlazorServerScript"
+          Condition="'$(UsingMicrosoftNETSdkWeb)' != 'true' OR '$(OutputType)' != 'Exe'">
+    <ItemGroup>
+      <_CkBlazorServerScript Include="$(BlazorFrameworkStaticWebAssetRoot)\blazor.server.js"
+                             RelativePath="_framework/blazor.server.js" />
+    </ItemGroup>
+    <Error Condition="'$(BlazorFrameworkStaticWebAssetRoot)' == '' OR !Exists('$(BlazorFrameworkStaticWebAssetRoot)\blazor.server.js')"
+           Text="找不到 blazor.server.js（Microsoft.AspNetCore.App.Internal.Assets 包没还原？BlazorFrameworkStaticWebAssetRoot='$(BlazorFrameworkStaticWebAssetRoot)'）" />
+    <DefineStaticWebAssets CandidateAssets="@(_CkBlazorServerScript)"
+                           ContentRoot="$(BlazorFrameworkStaticWebAssetRoot)"
+                           SourceId="$(PackageId)"
+                           SourceType="Discovered"
+                           AssetKind="All"
+                           AssetMode="CurrentProject"
+                           AssetRole="Primary"
+                           FingerprintCandidates="true"
+                           BasePath="$(StaticWebAssetBasePath)">
+      <Output TaskParameter="Assets" ItemName="_CkBlazorServerScriptAsset" />
+    </DefineStaticWebAssets>
+    <DefineStaticWebAssetEndpoints CandidateAssets="@(_CkBlazorServerScriptAsset)"
+                                   ExistingEndpoints=""
+                                   ContentTypeMappings="@(StaticWebAssetContentTypeMapping)">
+      <Output TaskParameter="Endpoints" ItemName="_CkBlazorServerScriptEndpoint" />
+    </DefineStaticWebAssetEndpoints>
+    <ItemGroup>
+      <StaticWebAsset Include="@(_CkBlazorServerScriptAsset)" />
+      <StaticWebAssetEndpoint Include="@(_CkBlazorServerScriptEndpoint)" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <!-- 内嵌 Kestrel / Blazor，但不走 Web SDK（避免 VS 配控制台）。 -->

@@ -51,6 +51,9 @@ public sealed class WebDeviceRecord
 
     /// <summary>串口波特率；TCP 路由为 0。</summary>
     public int BaudRate { get; set; }
+    public string Parity { get; set; } = "None";
+    public int DataBits { get; set; } = 8;
+    public string StopBits { get; set; } = "1";
 
     /// <summary>
     /// 同一路由两次 I/O 之间的最小间隔（毫秒）。
@@ -246,6 +249,9 @@ public sealed class WebDeviceStore
         Station = r.Station,
         SerialPort = r.SerialPort,
         BaudRate = r.BaudRate,
+        Parity = r.Parity,
+        DataBits = r.DataBits,
+        StopBits = r.StopBits,
         MinIoIntervalMs = r.MinIoIntervalMs,
         // 新增字段务必同步加到这里：Clone 用于进出存储的深拷贝，
         // 漏一个字段的表现是「改了能保存、一读回来又变回默认值」，且不报任何错

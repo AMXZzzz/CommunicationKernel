@@ -32,7 +32,7 @@
         <span class="hint">拖动预览卡片排序，点击卡片编辑该设备。名称与连接继承设备管理；点位从该设备已配置的变量中选</span>
         <span class="spacer"></span>
         <a class="btn ghost" href="/">← MES 监控</a>
-        <button class="btn primary" type="button" @onclick="AddLine">＋ 新建产线</button>
+        <button class="btn primary" type="button" data-modal-fallback @onclick="AddLine">＋ 新建产线</button>
     </div>
 
     <div class="page-body flush">
@@ -446,20 +446,18 @@
 
     @* ================= 删除产线确认 ================= *@
     @if (_pendingDeleteLine.Length > 0) {
-        <div class="add-form-overlay center" @onclick="() => _pendingDeleteLine = string.Empty">
-            <div class="add-form confirm-box" @onclick:stopPropagation>
+        <ModalFrame Label="删除产线" ContentClass="add-form confirm-box" OnCancel="@(() => _pendingDeleteLine = string.Empty)" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3>删除产线</h3>
-                    <button class="close-btn" type="button" @onclick="() => _pendingDeleteLine = string.Empty">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="() => _pendingDeleteLine = string.Empty">×</button>
                 </div>
                 <p>将删除产线「@(_edit.Get(_pendingDeleteLine)?.Name)」的全部编排：工站顺序、点位选择、报警规则。</p>
                 <p class="setting-hint">设备与变量本身不受影响，它们属于「设备管理」和「变量配置」。此操作不可恢复。</p>
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="() => _pendingDeleteLine = string.Empty">取消</button>
+                    <button class="btn ghost" type="button" data-modal-initial @onclick="() => _pendingDeleteLine = string.Empty">取消</button>
                     <button class="btn danger" type="button" @onclick="ConfirmDeleteLine">确认删除</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 </div>
 
@@ -692,7 +690,10 @@
                             <input class="mono" value="@r.Code" placeholder="代码" aria-label="报警代码"
                                    @onchange="e => Set(() => r.Code = e.Value?.ToString() ?? string.Empty)" />
                         </span>
-                        <select value="@(r.Critical ? "1" : "0")" aria-label="级别"
+                        @* 下拉本身跟着级别变色：原生 option 没法逐项上色，
+                           但选完之后整条规则要能一眼看出轻重 *@
+                        <select class="sev-pick @(r.Critical ? "crit" : "warn")" value="@(r.Critical ? "1" : "0")"
+                                aria-label="级别"
                                 @onchange="e => Set(() => r.Critical = IsCritical(e.Value))">
                             <option value="1">严重</option>
                             <option value="0">预警</option>

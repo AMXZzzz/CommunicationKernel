@@ -59,6 +59,58 @@ public class DeviceReconcilerTests
     }
 
     [TestMethod]
+    public async Task 另一端暂停和恢复应同步_查询失败不触发注册()
+    {
+        var rig = new Rig("device");
+        rig.Client.HostPauses = ["device"];
+        await rig.Reconciler.TryRunAsync(CancellationToken.None);
+        Assert.IsEmpty(rig.Client.Registered);
+        Assert.IsTrue(rig.Reconciler.Ledger.IsHeld("device"));
+
+        rig.Client.QueryFails = true;
+        rig.Client.HostPauses = [];
+        Assert.IsNull(await rig.Reconciler.TryRunAsync(CancellationToken.None));
+        Assert.IsTrue(rig.Reconciler.Ledger.IsHeld("device"));
+        Assert.IsEmpty(rig.Client.Registered);
+
+        rig.Client.QueryFails = false;
+        await rig.Reconciler.TryRunAsync(CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { "device" }, rig.Client.Registered);
+    }
+
+    [TestMethod]
+    public async Task 查询失败保留上一次路由快照_成功的空快照才清空()
+    {
+        var rig = new Rig("device");
+        await using var session = new EngineSession(rig.Client,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineSession>.Instance,
+            rig.Reconciler, new AppLogStore(), new WebRuntimeInfo(5001, 5000, true));
+        rig.Client.Live.Add("device");
+        await session.RefreshRoutesAsync();
+        Assert.AreEqual("device", session.Routes.Single().RouteId);
+        rig.Client.Live.Clear();
+        rig.Client.QueryFails = true;
+        await session.RefreshRoutesAsync();
+        Assert.AreEqual(1, session.RouteCount);
+        Assert.AreEqual("device", session.Routes.Single().RouteId);
+        rig.Client.QueryFails = false;
+        await session.RefreshRoutesAsync();
+        Assert.IsEmpty(session.Routes);
+        Assert.AreEqual(0, session.RouteCount);
+    }
+
+    [TestMethod]
+    public async Task 旧客户端实现只能确认断开()
+    {
+        var legacy = new ScriptedClient();
+        legacy.Live.Add("plc");
+        var pause = await ((IHostingClient)legacy).PauseRouteAsync("plc");
+        Assert.IsEmpty(legacy.Live);
+        Assert.IsFalse(pause.Success);
+        Assert.AreEqual("LOCAL_PAUSE_ONLY", pause.ErrorCode);
+    }
+
+    [TestMethod]
     public async Task 已在宿主上的不再注册_也不算注册过()
     {
         Rig rig = new("dev-a");
@@ -96,6 +148,32 @@ public class DeviceReconcilerTests
         await rig.Reconciler.TryRunAsync(CancellationToken.None);
 
         Assert.IsTrue(rig.Reconciler.Ledger.IsDue("dev-a"), "不该被记成失败而进入退避");
+    }
+
+    /// <summary>
+    /// RouteRegistering = 另一次注册正卡在建链上。这一拍什么都没做成、也什么都没证明，
+    /// 两边都不记：记成功会把该有的退避清零，记失败会给一台可能正连得好好的设备加退避。
+    /// </summary>
+    [TestMethod]
+    public async Task RouteRegistering_既不记成功也不记失败()
+    {
+        Rig rig = new("dev-a");
+
+        // 先攒出一次真失败，让它进退避——这样「有没有被当成功清零」才看得出来
+        rig.Client.RegisterAnswer = _ => new RegisterRouteResultDto(
+            false, "TransportIoError", "connect timed out", string.Empty);
+        await rig.Reconciler.TryRunAsync(CancellationToken.None);
+        Assert.IsFalse(rig.Reconciler.Ledger.IsDue("dev-a"), "前置条件：这一台已经在退避里");
+
+        // 退避期内人点了「连接」，后台这一拍撞上它
+        rig.Reconciler.Ledger.Resume("dev-a");
+        rig.Client.RegisterAnswer = _ => new RegisterRouteResultDto(
+            false, "RouteRegistering", "route_id registration already in progress: dev-a", string.Empty);
+
+        await rig.Reconciler.TryRunAsync(CancellationToken.None);
+
+        Assert.IsTrue(rig.Reconciler.Ledger.IsDue("dev-a"),
+            "本次连发都没发出去，不该拿别人那次的耗时给这条路由记上退避");
     }
 
     // ========================================================================
@@ -189,6 +267,14 @@ public class DeviceReconcilerTests
 
         /// <summary>拉过几次清单。</summary>
         public int QueryCount;
+        public IReadOnlyList<string>? HostPauses { get; set; }
+        public bool QueryFails { get; set; }
+
+        public async Task<RouteListSnapshot> QueryRouteSnapshotAsync(CancellationToken ct = default)
+        {
+            if (QueryFails) throw new IOException("宿主查询中断");
+            return new(await QueryRoutesAsync(ct: ct), HostPauses!);
+        }
 
         /// <summary>被卡住的那一次拉清单已经进来了。</summary>
         public TaskCompletionSource QueryEntered { get; private set; } = NewSignal();

@@ -128,7 +128,13 @@ namespace CommunicationKernel.Hosting.Sdk
     /// <param name="ErrorMessage">面向操作员的错误描述。</param>
     public sealed record RemoveRouteResultDto(
         bool Success, string ErrorCode, string ErrorMessage)
-        : HostingOperationResult(Success, ErrorCode, ErrorMessage);
+        : HostingOperationResult(Success, ErrorCode, ErrorMessage)
+    {
+        internal RemoveRouteResultDto WithoutPauseReceipt() =>
+            Success || ErrorCode == "RouteNotFound"
+                ? new(false, "LOCAL_PAUSE_ONLY", "当前路由已断开。宿主未确认共享暂停，其他客户端仍可重连。请升级通讯宿主以启用共享暂停。")
+                : this;
+    }
 
     // ========================================================================
     // 读写

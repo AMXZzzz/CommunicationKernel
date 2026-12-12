@@ -15,14 +15,14 @@
 //   从 VS / dotnet run 启动时会继承一个黑框，启动后立刻拆掉（HideAttachedConsole）。
 //
 // 通讯引擎: 后开的连先开的
-//   本机没有引擎在跑时，本进程自己带起（gRPC 绑全网卡，供别的机器上的 WPF 上位机连接）。
+//   本机没有引擎在跑时，本进程自己带起，gRPC 只绑定专用回环端口。
 //   已经有了——桌面版先开了，或独立 Hosting.App 在跑——就不再起一份，连过去共用：
 //   不注册引擎服务、不监听 gRPC 端口，HostingClient 连 127.0.0.1:<gRPC 端口>。
 //   此前这种情况下直接拒绝启动，于是「先开桌面版、再开 Web 版」这个顺序根本用不了。
 //   两个程序后台对账都只动自己配置里的设备，不会注销对方注册的路由，共用一个引擎是安全的。
 //
 //   代价：引擎归先开的那个程序。它退出，引擎就没了，本进程显示「未就绪」，要重启才会自己带起。
-//   桌面版的引擎只绑回环，所以桌面版先开时，别的机器连不上本机的 gRPC。
+//   跨机 WPF / SDK 连接配置了 HTTPS 和控制令牌的独立宿主。
 //
 // 浏览器由谁打开:
 //   由 LanAccess.OpenBrowser 负责，受配置项 Web:LaunchBrowser 控制（默认开）。
@@ -111,7 +111,7 @@ try {
         options.ListenAnyIP(listenPort, listen => listen.Protocols = HttpProtocols.Http1AndHttp2);
         // 共用别人的引擎时这个口是它在听，本进程再绑只会撞端口
         if (!engineShared)
-            options.ListenAnyIP(grpcPort, HostingComposition.ListenGrpc);
+            options.ListenLocalhost(grpcPort, HostingComposition.ListenGrpc);
     });
 
     // ============================================================================
@@ -201,13 +201,22 @@ try {
         options.Preload = false;
     });
     builder.Services.AddSingleton<WebDeviceStore>();
+    builder.Services.AddSingleton<RawTerminalSettingsStore>();
     builder.Services.AddSingleton<WebVariableStore>();
     builder.Services.AddSingleton<WebTemplateStore>();
     builder.Services.AddSingleton<WebLineStore>();
 
     // MES 监控的数据来源：按 web-lines.json 的编排，对着变量表里的实时读值算。
     // 页面认的是 IMesDataSource，不认具体实现。
-    builder.Services.AddSingleton<IMesDataSource, MesDataSource>();
+    // 报警记录的落盘位置在这里给：构造函数不自己去摸 WebPaths，
+    // 否则测试一构造就会往真实的 config 目录里写记录
+    builder.Services.AddSingleton<IMesDataSource>(sp => new MesDataSource(
+        sp.GetRequiredService<WebLineStore>(),
+        sp.GetRequiredService<WebVariableStore>(),
+        sp.GetRequiredService<WebDeviceStore>(),
+        sp.GetRequiredService<EngineSession>(),
+        sp.GetRequiredService<AppLogStore>(),
+        WebPaths.AlarmLogFile));
 
     // MES 的控制下发。与上面那个刻意分开：数据源只算不写，本服务只写不算。
     // 监控页每秒要取好几次快照，把写入混进那条路径上，
@@ -215,13 +224,15 @@ try {
     // 它内部用一张表挡住同一点位上的脉冲重叠，每个电路一份就挡不住了。
     builder.Services.AddSingleton<IMesControlService, MesControlService>();
 
-    // 本进程带上 Hosting.App：同一份组合根，gRPC 对外，UI 经 HostingClient 走回环。
+    // 本进程带上 Hosting.App：同一份组合根，UI 经 HostingClient 访问 gRPC 专用回环端口。
     // 共用别人的引擎时不注册：界面本来就只经 HostingClient 访问引擎，连哪个都一样
     if (!engineShared)
         HostingComposition.AddServices(builder.Services, builder.Configuration);
     string localGrpc = runtime.GrpcAddress;
-    builder.Services.AddSingleton<IHostingClient>(sp =>
+    builder.Services.AddSingleton<HostingClient>(sp =>
         new HostingClient(localGrpc, sp.GetRequiredService<ILogger<HostingClient>>()));
+
+    builder.Services.AddSingleton<IHostingClient>(sp => sp.GetRequiredService<HostingClient>());
 
     // 设备对账：持有「手动断开」与退避的那本账。必须是单例——
     // 会话的后台节拍与设备服务的人为操作记在同一本账上，两本账的后果是
@@ -233,6 +244,8 @@ try {
     builder.Services.AddHostedService(sp => sp.GetRequiredService<EngineSession>());
 
     // 设备操作：页面唯一的设备改动入口，页面不得再直接持有 IHostingClient
+    builder.Services.AddSingleton<IAddressHintService>(sp => sp.GetRequiredService<HostingClient>());
+    builder.Services.AddSingleton<IRawChannelClient>(sp => sp.GetRequiredService<HostingClient>());
     builder.Services.AddSingleton<IWebDeviceService, WebDeviceService>();
 
     // 变量读写：页面与后台轮询器共用，保证字节序处理不再分叉。
@@ -275,7 +288,7 @@ try {
             + "。它退出后引擎就没了，重启本程序会自己带起");
     } else {
         var protocols = HostingComposition.Warmup(app);
-        HostingComposition.MapEndpoints(app);
+        HostingComposition.MapEndpoints(app, grpcPort);
         if (protocols.Count == 0)
             logStore.Error("Engine", "未加载到任何协议插件，设备将无法选择协议");
         else
@@ -302,7 +315,8 @@ try {
 
         // 默认只信任回环地址。经 frp 之类的隧道进来时来源不是回环，
         // 不清空这两个集合的话转发头会被直接丢弃，配了等于没配。
-        fho.KnownNetworks.Clear();
+        // KnownIPNetworks 取代了 net10 起废弃的 KnownNetworks（ASPDEPR005），语义相同
+        fho.KnownIPNetworks.Clear();
         fho.KnownProxies.Clear();
 
         if (proxySettings.TrustedProxies.Count > 0) {
@@ -453,8 +467,7 @@ static void LogListenAddresses (WebApplication app, WebRuntimeInfo runtime) {
     if (runtime.EngineShared)
         logger.LogInformation("gRPC 不在本进程：共用本机已在运行的引擎 127.0.0.1:{Port}", runtime.GrpcPort);
     else
-        logger.LogInformation("gRPC 监听 0.0.0.0:{Port}（WPF / 本机 HostingClient 连 127.0.0.1:{Port}）",
-            runtime.GrpcPort, runtime.GrpcPort);
+        logger.LogInformation("gRPC 仅监听本机回环端口 {Port}", runtime.GrpcPort);
 
     int port = runtime.ListenPort;
     foreach (string ip in LanAccess.EnumerateIPv4())

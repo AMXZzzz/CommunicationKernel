@@ -86,6 +86,9 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         private string _serialPort     = string.Empty;
         /// <summary><see cref="BaudRate"/> 的后备字段。</summary>
         private int    _baudRate;
+        public string Parity { get; set; } = "None";
+        public int DataBits { get; set; } = 8;
+        public string StopBits { get; set; } = "1";
         /// <summary><see cref="MinIoIntervalMs"/> 的后备字段。</summary>
         private int    _minIoIntervalMs;
         /// <summary><see cref="ByteOrder"/> 的后备字段。默认大端，与协议插件产出一致。</summary>
@@ -317,12 +320,12 @@ namespace CommunicationKernel.UI.Wpf.Domain.Models
         }
 
         /// <summary>
-        /// 是否被人手动断开（本次运行期间后台不会自动连它）。
+        /// 是否被人手动断开，后台等待操作员恢复。
         /// </summary>
         /// <remarks>
         /// 卡片据此把「未连接 · 点下方「连接」」换成「已断开 · 不自动重连」。
         /// 两者看着都是灰的，但一个后台在替你试、一个不会——不说清楚，
-        /// 人会以为自动重连坏了。运行期状态，不持久化：程序重启后照常自动连接。
+        /// 人会以为自动重连坏了。宿主持久化暂停清单，两端同步后更新此属性。
         /// </remarks>
         public bool IsHeld
         {

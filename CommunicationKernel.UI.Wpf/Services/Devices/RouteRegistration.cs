@@ -25,14 +25,28 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
     internal static class RouteRegistration
     {
         /// <summary>
-        /// RouteBusy：宿主上已经有这个 RouteId 了（或正有另一请求在注册它）。各处按成功处理。
+        /// RouteBusy：宿主上<b>此刻就有</b>这个 RouteId。各处按成功处理。
         /// </summary>
         /// <remarks>
         /// 端点被<b>另一台</b>设备占着是 <see cref="RouteConflictCode"/>，不在此列——
         /// 它照常走失败分支、照常退避。两者曾共用 RouteBusy，那时撞了端点的设备
         /// 会被当成「已连接」：界面报成功、设备其实不在宿主上，后台每一拍还去真机上建一次链再回滚。
+        /// <para>
+        /// 「另一次注册正在进行」曾经也挤在这个码里，同样被按成功处理，
+        /// 结果是同一类谎报，见 <see cref="RouteRegisteringCode"/>。
+        /// </para>
         /// </remarks>
         private const string RouteBusyCode = "RouteBusy";
+
+        /// <summary>
+        /// RouteRegistering：同一条路由另有一次注册正卡在建链上，结果未知。
+        /// </summary>
+        /// <remarks>
+        /// 不能按成功处理：那一次可能正在连一台连不通的 PLC，几秒后失败把路由还回去，
+        /// 而界面已经报过「已连接」了。也不该按失败退避——本次请求根本没发起。
+        /// 调用方应当说「正在连接中」，并以设备列表里的实际状态为准。
+        /// </remarks>
+        private const string RouteRegisteringCode = "RouteRegistering";
 
         /// <summary>RouteConflict：端点被另一台设备占着。配置问题，只在给人看的原因里单独翻译。</summary>
         private const string RouteConflictCode = "RouteConflict";
@@ -51,7 +65,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         /// 把链路限死在 10 次 I/O／秒。传 0 才是「按介质取引擎默认」。
         /// </remarks>
         internal static async Task<(bool Ok, string Code, string Message)> RegisterAsync(
-            HostingClient client, DeviceConfigStore.DeviceRecord record, CancellationToken ct)
+            HostingClient client, DeviceConfigStore.DeviceRecord record, CancellationToken ct, bool resumeManually = false)
         {
             // 空介质按 Tcp。必须用 IsNullOrWhiteSpace 判断——界面对象的字符串字段默认是
             // string.Empty 而非 null，用 ?? 兜底会失效（历史缺陷即源于此）
@@ -66,6 +80,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
 
             (bool success, string code, string msg, string _) =
                 await client.RegisterRouteAsync(
+                    new RouteConnectOptions(record.Parity, record.DataBits, record.StopBits, resumeManually),
                     record.Id,
                     record.Protocol ?? string.Empty,
                     transportKind,
@@ -86,6 +101,14 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         /// <returns>是则调用方按成功处理——「已经在」正是注册想要的结果。</returns>
         internal static bool IsAlreadyOnHost(string errorCode)
             => string.Equals(errorCode, RouteBusyCode, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>注册被拒的原因是不是「另一次注册正在进行、还没出结果」。</summary>
+        /// <param name="errorCode">RegisterRoute 返回的错误码字面量。</param>
+        /// <returns>
+        /// 是则本次什么都没做成、也什么都没证明：别报成功，也别据此退避或删配置。
+        /// </returns>
+        internal static bool IsRegistrationInFlight(string errorCode)
+            => string.Equals(errorCode, RouteRegisteringCode, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// 服务端是不是「本来就没有这条路由」。
@@ -113,6 +136,11 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
             if (string.Equals(code, RouteConflictCode, StringComparison.OrdinalIgnoreCase))
                 return "它和另一台设备的协议、地址、端口、站号完全相同，宿主不允许两条路由指向同一台物理设备。"
                      + "请编辑参数，或删掉重复的那台（" + msg + "）";
+
+            // 这一条不是失败，只是还没出结果。措辞要让人去看列表状态，
+            // 而不是去查一个可能并不存在的问题
+            if (IsRegistrationInFlight(code))
+                return "后台已经在试这台设备了，本次没有重复发起。结果以设备列表里的状态为准。";
 
             return string.IsNullOrWhiteSpace(msg) ? code : msg;
         }

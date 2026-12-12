@@ -249,7 +249,10 @@ public sealed class EngineSession : IHostedService, IAsyncDisposable {
     /// <summary>从宿主重新拉取路由清单。设备服务在注册 / 注销后调用，设备页的「刷新」也走这里。</summary>
     public async Task RefreshRoutesAsync (CancellationToken ct = default) {
         try {
-            PublishRoutes(await Client.QueryRoutesAsync(ct: ct).ConfigureAwait(false));
+            var snapshot = await Client.QueryRouteSnapshotAsync(ct).ConfigureAwait(false);
+            bool holdsChanged = _reconciler.Ledger.ApplyHostPauses(snapshot.PausedRouteIds);
+            PublishRoutes(snapshot.Routes);
+            if (holdsChanged) RaiseChanged();
         } catch (OperationCanceledException) { throw; } catch (Exception ex) {
             _logger.LogWarning(ex, "刷新路由清单失败");
         }

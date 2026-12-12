@@ -205,12 +205,17 @@ internal static class S7Frame {
             return OperationResult<byte[]>.Fail("S7 data item return code invalid", KernelErrorCode.ProtocolError);
         }
 
-        // 分支4：实际数据长度（偏移23-24，单位：位）
+        // 分支4：实际数据长度（偏移23-24）。单位由 Transport Size（偏移22）决定：
+        //   0x03 BIT / 0x04 BYTE·WORD·DWORD / 0x05 INTEGER → 位
+        //   0x06 DINT / 0x07 REAL / 0x09 OCTET_STRING      → 字节
+        // 一律按位算会把 OCTET_STRING 的长度缩小 8 倍，下面的裁剪就会悄悄返回更短的数组。
         if (dataOffset + 3 >= response.Length) {
             return OperationResult<byte[]>.Fail("S7 data length field missing", KernelErrorCode.ProtocolError);
         }
-        int bitLen = (response[dataOffset + 2] << 8) | response[dataOffset + 3];
-        int byteLen = (bitLen + 7) / 8;
+        byte transportSize = response[dataOffset + 1];
+        int rawLen = (response[dataOffset + 2] << 8) | response[dataOffset + 3];
+        bool lengthInBytes = transportSize is 0x06 or 0x07 or 0x09;
+        int byteLen = lengthInBytes ? rawLen : (rawLen + 7) / 8;
 
         // 分支5：实际数据是否足够
         int dataStart = dataOffset + 4;
@@ -218,8 +223,14 @@ internal static class S7Frame {
             return OperationResult<byte[]>.Fail("S7 response data truncated", KernelErrorCode.ProtocolError);
         }
 
+        // 分支6：PLC 给的比请求的少不能静默放行——上层按请求长度解码 Word/DWord 会越界或拿到半个值
+        if (byteLen < expectedBytes) {
+            return OperationResult<byte[]>.Fail(
+                $"S7 response returned {byteLen} bytes, expected {expectedBytes}", KernelErrorCode.ProtocolError);
+        }
+
         // 按请求字节数裁剪，保证「请求 N 字节 → 返回 N 字节」
-        byte[] result = new byte[Math.Min(byteLen, expectedBytes)];
+        byte[] result = new byte[expectedBytes];
         Array.Copy(response, dataStart, result, 0, result.Length);
         return OperationResult<byte[]>.Ok(result);
     }

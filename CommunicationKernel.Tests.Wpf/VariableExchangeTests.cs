@@ -112,6 +112,23 @@ public class VariableExchangeTests
     }
 
     [TestMethod]
+    public void 交换文件保留原设备变量Id_复制和冲突导入分配新Id()
+    {
+        var old = Var("plc1", "已有", "D1");
+        var json = VariableExchange.ToJson(new[] { old }, VariableExportFields.All);
+        var restore = VariableExchange.Plan(json, "plc1", true, new[] { old }, Devices);
+        Assert.AreEqual(old.Id, restore.Items.Single().Id);
+        var toOtherDevice = VariableExchange.Plan(json, "plc2", false, Array.Empty<VariableItem>(), Devices);
+        Assert.AreNotEqual(old.Id, toOtherDevice.Items.Single().Id);
+
+        var incoming = Var("plc1", "新地址", "D2");
+        incoming.Id = old.Id;
+        var collision = VariableExchange.Plan(VariableExchange.ToJson(new[] { incoming }, VariableExportFields.All),
+            null, false, new[] { old }, Devices);
+        Assert.AreNotEqual(old.Id, collision.Items.Single().Id);
+    }
+
+    [TestMethod]
     public void 导出_不勾的字段不写_设备Id总是写()
     {
         string json = VariableExchange.ToJson(
@@ -172,6 +189,40 @@ public class VariableExchangeTests
     }
 
     [TestMethod]
+    public void Web自由协议_即使带地址也单列跳过原因_单独导入不会清表()
+    {
+        const string raw = """{"RouteId":"plc1","Name":"扫码","Address":"D0","DataType":"Raw","RawOptions":{"ReceiveEnd":"0D"}}""";
+        var mixed = PlanByFile("[" + raw + """,{"RouteId":"plc1","Name":"输入","Address":"1","Access":1}]""");
+        Assert.AreEqual(1, mixed.Raw);
+        Assert.AreEqual(0, mixed.Invalid);
+        Assert.HasCount(1, mixed.Items);
+        var only = VariableExchange.Plan("[" + raw + "]", "plc1", true,
+            new[] { Var("plc1", "已有", "D1") }, Devices);
+        Assert.IsFalse(only.CanImport);
+        Assert.AreEqual(1, only.Skipped);
+        Assert.AreEqual(0, only.ClearCount);
+    }
+
+    [TestMethod]
+    public void Web导出的原始变量_两种分配方式都保留方向备注和设备()
+    {
+        const string json = """
+            [{"RouteId":"PLC1","Name":"输入","Address":"1","Note":"测量","Access":1},
+             {"RouteId":"plc2","Name":"命令","Address":"2","Access":2}]
+            """;
+        foreach (var target in new string[] { null, "plc1" })
+        {
+            var plan = VariableExchange.Plan(json, target, false, Array.Empty<VariableItem>(), Devices);
+            Assert.HasCount(2, plan.Items);
+            Assert.AreEqual("plc1", plan.Items[0].DeviceId);
+            Assert.AreEqual(target ?? "plc2", plan.Items[1].DeviceId);
+            Assert.AreEqual("测量", plan.Items[0].Description);
+            Assert.AreEqual(VariableAccess.ReadOnly, plan.Items[0].Access);
+            Assert.AreEqual(VariableAccess.WriteOnly, plan.Items[1].Access);
+        }
+    }
+
+    [TestMethod]
     public void 导入_老文件没有新字段_按默认值()
     {
         const string json = """
@@ -183,7 +234,7 @@ public class VariableExchangeTests
         Assert.AreEqual(4, v.Length, "Float 的读取长度按类型定");
         Assert.AreEqual(0, v.Decimals);
         Assert.IsFalse(v.IsPollingEnabled);
-        Assert.AreEqual(1000, v.ScanRateMs);
+        Assert.AreEqual(200, v.ScanRateMs);
         Assert.AreEqual(VariableAccess.WriteOnly, v.Access);
         Assert.AreEqual(VariableExchange.DefaultCategory, v.Category);
     }

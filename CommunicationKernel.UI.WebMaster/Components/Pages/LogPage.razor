@@ -26,9 +26,21 @@
                 disabled="@(view.BufferCount == 0)" title="把缓冲里的全部日志存成 .log 文件">导出文本</button>
         <button class="btn ghost" type="button" @onclick="CopyAsync"
                 disabled="@(view.Rows.Count == 0)" title="把当前筛选出来的这些行复制到剪贴板">复制</button>
-        <button class="btn ghost danger" type="button" @onclick="ClearAll"
-                disabled="@(view.BufferCount == 0)" title="清空缓冲。已写到磁盘的日志文件不受影响">清空</button>
+        <button class="btn ghost danger" type="button" @onclick="() => _confirmClear = true"
+                disabled="@(view.BufferCount == 0)" title="清空所有浏览器共用的日志缓冲">清空全部</button>
     </div>
+
+    @if (_confirmClear)
+    {
+        <ModalFrame Label="清空全部日志" ContentClass="add-form confirm-box" Centered="true" OnCancel="() => _confirmClear = false">
+            <h3>清空全部日志？</h3>
+            <p>当前列表显示 @view.Rows.Count 条，全站缓冲共有 @view.BufferCount 条。确认后，所有浏览器都会清空这份缓冲，磁盘日志仍可查阅。</p>
+            <div class="form-actions">
+                <button class="btn ghost" type="button" data-modal-initial @onclick="() => _confirmClear = false">取消</button>
+                <button class="btn danger" type="button" @onclick="ClearAll">确认清空全部</button>
+            </div>
+        </ModalFrame>
+    }
 
     <div class="page-body flush">
         <div class="log-panel">
@@ -169,6 +181,7 @@
 
     /// <summary>是否冻结画面。冻结只影响渲染，后台记录照常。</summary>
     private bool _paused;
+    private bool _confirmClear;
 
     /// <summary>冻结时刻，用来数「暂停期间新增了多少条」。</summary>
     private DateTime _pausedAt;
@@ -456,6 +469,7 @@
     /// </remarks>
     private void ClearAll()
     {
+        _confirmClear = false;
         _paused = false;
         _frozen = null;
         Logs.Clear();

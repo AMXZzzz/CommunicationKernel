@@ -296,6 +296,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             if (plan.Skipped > 0) {
                 // 分开说：只给一个总数的话，人不知道是该补字段、建设备还是改地址
                 List<string> why = new List<string>();
+                if (plan.Raw > 0) why.Add("自由协议变量仅 Web 端支持 " + plan.Raw + " 条");
                 if (plan.Invalid > 0) why.Add("缺名称或地址 " + plan.Invalid + " 条");
                 if (plan.UnknownDevice > 0) why.Add("设备不存在 " + plan.UnknownDevice + " 条");
                 if (plan.Duplicates > 0) why.Add("地址重复 " + plan.Duplicates + " 条");

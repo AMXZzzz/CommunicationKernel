@@ -19,14 +19,13 @@ using Microsoft.Extensions.Logging;
 // 3) 并发控制在 Router 层与 RouteEntry 门控，本文件不涉及。
 // 4) 监听地址由配置决定（appsettings.json 的 Kestrel:Endpoints:Grpc:Url），
 //    默认 http://localhost:5000 与 WPF 客户端默认地址一致。
-//    跨机部署（如宿主跑在树莓派、上位机在另一台）需改为 http://0.0.0.0:5000，
-//    暴露面风险见文件末尾的启动告警。
+//    跨机部署使用带服务端证书的 Kestrel HTTPS 端点和 Hosting__RemoteAccessToken。
 // 5) Protocols 必须是 Http2，不能是 Http1AndHttp2：
 //    gRPC 只跑在 HTTP/2 上，而明文端点没有 TLS ALPN 可供协议协商——
 //    Kestrel 在明文上同时配两种协议时无法区分，会退回纯 HTTP/1.1，
 //    此时所有 gRPC 调用被服务端以 HTTP_1_1_REQUIRED 直接拒绝。
 // 6) launchSettings.json 里 launchBrowser 必须为 false，且不要写 applicationUrl：
-//    · 本进程只暴露 gRPC（HTTP/2-only 明文），浏览器不做明文 h2c，
+//    · 默认回环端点使用 h2c，浏览器不做明文 HTTP/2，
 //      弹出来只会显示 "An HTTP/1.x request was sent to an HTTP/2 only endpoint."；
 //    · applicationUrl（即 ASPNETCORE_URLS）优先级低于上面第 4 条的
 //      Kestrel:Endpoints，写了也不生效，只会与实际绑定不符、误导排查。
@@ -92,56 +91,13 @@ HostingComposition.MapEndpoints(app);
 app.MapGet("/", () => "CommunicationKernel.Hosting.App is running. Use a gRPC client to call endpoints./ [引导文]: CommunicationKernel.Hosting.App 服务端初始化Done ");
 
 // ============================================================================
-// 监听地址的暴露面告警
-// ============================================================================
-// 本 gRPC 端点没有任何认证与授权：能建立连接就能注册路由、读写 PLC 寄存器。
-// 绑定到非回环地址意味着同一网段的任何主机都可以直接操作现场设备。
-//
-// 跨机部署（宿主在树莓派、上位机在别的机器）确实需要这么做，所以不禁止；
-// 但必须让运维在启动日志里明确看到自己打开了什么，而不是默认静默放行。
-//
-// 在 ApplicationStarted 里读 IServerAddressesFeature 而非读配置：
-// 命令行 --urls 与环境变量 ASPNETCORE_URLS 会覆盖 appsettings，
-// 只有服务器实际绑定完成后拿到的地址才是真正生效的那一份。
-app.Lifetime.ApplicationStarted.Register(() =>
-{
-    // 独立分类名，journalctl 可按 Hosting.App.Endpoint 过滤
+// 运行时记录实际绑定地址，便于现场核对 TLS 端点与端口。
+app.Lifetime.ApplicationStarted.Register(() => {
     var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Hosting.App.Endpoint");
-
-    // 实际绑定地址（含 --urls / ASPNETCORE_URLS 覆盖后的结果）
-    var addresses = app.Services.GetRequiredService<IServer>()
-        .Features.Get<IServerAddressesFeature>()?.Addresses;
-
-    // 拿不到地址特性（理论上只发生在被替换的服务器实现上），跳过告警
-    if (addresses is null || addresses.Count == 0)
-    {
-        // 非标准服务器实现，无法判断暴露面，只记一条警告
-        logger.LogWarning("无法获取实际监听地址，跳过暴露面检查。");
-        return;
-    }
-
-    // 逐地址检查：回环仅本机可达，非回环则警告无认证暴露
-    foreach (string address in addresses)
-    {
-        // 回环地址——仅本机可达，无需告警
-        bool isLoopback =
-            address.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
-            address.Contains("127.0.0.1", StringComparison.Ordinal) ||
-            address.Contains("[::1]", StringComparison.Ordinal);
-
-        // 回环地址不告警，只记 Information 方便确认绑定成功
-        if (isLoopback)
-        {
-            logger.LogInformation("gRPC 监听 {Address}（仅本机可达）。", address);
-            continue;
-        }
-
-        // 非回环——同网段可达，且服务端无认证
-        logger.LogWarning(
-            "gRPC 监听 {Address}：该地址可被同网段主机访问，而本服务不做任何认证——" +
-            "连上即可读写 PLC。请确认已通过防火墙、VLAN 或带认证的反向代理限制访问范围。",
-            address);
-    }
+    var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
+    if (addresses != null)
+        foreach (string address in addresses)
+            logger.LogInformation("gRPC 监听 {Address}；跨机控制要求 HTTPS 和已配置的访问令牌。", address);
 });
 
 // ============================================================================

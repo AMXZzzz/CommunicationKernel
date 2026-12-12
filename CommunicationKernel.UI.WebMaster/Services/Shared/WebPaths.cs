@@ -9,7 +9,7 @@ namespace CommunicationKernel.UI.WebMaster.Services;
 /// <summary>Web UI 本地文件路径。跟 exe 走，换机器拷贝整个目录即可。</summary>
 internal static class WebPaths
 {
-    /// <summary>exe 所在目录下的 <c>config</c>，例如 <c>…\net8.0\config\</c>。</summary>
+    /// <summary>exe 所在目录下的 <c>config</c>，例如 <c>…\net10.0\config\</c>。</summary>
     public static string Root
     {
         get
@@ -68,4 +68,13 @@ internal static class WebPaths
 
     /// <summary>内网穿透（frpc）设置。</summary>
     public static string TunnelFile => Path.Combine(Root, "web-tunnel.json");
+
+    /// <summary>
+    /// 报警记录：已经恢复的报警，供事后追溯。
+    /// </summary>
+    /// <remarks>
+    /// 这份是<b>运行产物</b>，不是配置——拷贝目录换机器时带不带都行，
+    /// 删掉也只是丢了追溯信息，不影响任何功能。
+    /// </remarks>
+    public static string AlarmLogFile => Path.Combine(Root, "web-alarm-log.json");
 }

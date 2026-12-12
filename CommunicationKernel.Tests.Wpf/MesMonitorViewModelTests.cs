@@ -239,6 +239,45 @@ public class MesMonitorViewModelTests
         Assert.IsTrue(r.Vm.HasActiveAlarm);
     }
 
+    /// <summary>
+    /// 确认过的报警照样算在「活动报警」里。
+    /// </summary>
+    /// <remarks>
+    /// 现场报的问题：点一下「确认」，产线上的报警徽标就没了，可机台的报警灯还亮着，
+    /// 人再想处理它，界面上已经找不到入口。
+    /// 确认只表示「有人看到了」，条件还成立就得一直显示——
+    /// 条件真的不成立时，数据源会把这条整个移除，那时才归零。
+    /// </remarks>
+    [TestMethod]
+    public void 已确认的报警_仍然算活动报警()
+    {
+        MesAlarm acked = Alarm("a1", "line1", "AOI NG");
+        acked.Acked = true;
+
+        using Rig r = new(new MesSnapshot {
+            Lines = new[] { Line("line1", 3) },
+            Alarms = new[] { acked },
+        });
+
+        Assert.AreEqual(1, r.Vm.ActiveAlarmCount, "确认不等于故障消失");
+        Assert.IsTrue(r.Vm.HasActiveAlarm, "确认过也照样标红");
+        Assert.AreEqual(1, r.Vm.Lines[0].AlarmCount, "产线徽标不能因为确认过就消失");
+    }
+
+    /// <summary>条件不成立时数据源会移除该条，这时才归零。</summary>
+    [TestMethod]
+    public void 没有报警时_计数归零()
+    {
+        using Rig r = new(new MesSnapshot {
+            Lines = new[] { Line("line1", 3) },
+            Alarms = Array.Empty<MesAlarm>(),
+        });
+
+        Assert.AreEqual(0, r.Vm.ActiveAlarmCount);
+        Assert.IsFalse(r.Vm.HasActiveAlarm);
+        Assert.AreEqual(0, r.Vm.Lines[0].AlarmCount);
+    }
+
     // =========================================================================
     // 就地刷新
     // =========================================================================

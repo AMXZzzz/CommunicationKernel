@@ -1,3 +1,11 @@
+    CommunicationKernel.Hosting.Sdk.AddressHintDto..ctor(System.String Text, System.Boolean Warning)
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.Deconstruct(System.String& Text, System.Boolean& Warning) -> System.Void
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.Equals(CommunicationKernel.Hosting.Sdk.AddressHintDto other) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.Equals(System.Object obj) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.GetHashCode() -> System.Int32
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.Text { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.AddressHintDto.Warning { get; set; } -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ByteOrder.ABCD : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.BADC : CommunicationKernel.Hosting.Sdk.ByteOrder
     CommunicationKernel.Hosting.Sdk.ByteOrder.CDAB : CommunicationKernel.Hosting.Sdk.ByteOrder
@@ -27,13 +35,18 @@
     CommunicationKernel.Hosting.Sdk.HealthResultDto.RouteCount { get; set; } -> System.Int32
     CommunicationKernel.Hosting.Sdk.HealthResultDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.HostingClient..ctor(System.String serverAddress, Microsoft.Extensions.Logging.ILogger<CommunicationKernel.Hosting.Sdk.HostingClient> logger)
+    CommunicationKernel.Hosting.Sdk.HostingClient.DescribeAddressAsync(System.String protocolId, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.AddressHintDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
     CommunicationKernel.Hosting.Sdk.HostingClient.GetDiagnosticsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.HealthAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.HealthResultDto>
+    CommunicationKernel.Hosting.Sdk.HostingClient.OpenRawChannelAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RawDeviceChannel>
+    CommunicationKernel.Hosting.Sdk.HostingClient.PauseRouteAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.QueryProtocolsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto>>
+    CommunicationKernel.Hosting.Sdk.HostingClient.QueryRouteSnapshotAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RouteListSnapshot>
     CommunicationKernel.Hosting.Sdk.HostingClient.QueryRoutesAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>>
     CommunicationKernel.Hosting.Sdk.HostingClient.QuerySerialPortsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.SerialPortDto>>
     CommunicationKernel.Hosting.Sdk.HostingClient.ReadAsync(System.String routeId, System.String dataAddress, System.Int32 length, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.ReadResultDto>
+    CommunicationKernel.Hosting.Sdk.HostingClient.RegisterRouteAsync(CommunicationKernel.Hosting.Sdk.RouteConnectOptions options, System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Int32 port, System.String station, System.String serialPort, System.Int32 baudRate, System.Int32 minIoIntervalMs, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.RegisterRouteAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Int32 port, System.String station, System.String serialPort, System.Int32 baudRate, System.Int32 minIoIntervalMs, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.RemoveRouteAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto>
     CommunicationKernel.Hosting.Sdk.HostingClient.WatchRouteStatusAsync(System.String routeId, System.Func<CommunicationKernel.Hosting.Sdk.RouteStatusDto, System.Threading.Tasks.Task> onStatus, System.Func<System.Threading.Tasks.Task> onDisconnected, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task
@@ -53,19 +66,24 @@
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.Success { get; set; } -> System.Boolean
     CommunicationKernel.Hosting.Sdk.HostingOperationResult.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.IAddressHintService.DescribeAddressAsync(System.String protocolId, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.AddressHintDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.GetDiagnosticsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.HealthAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.HealthResultDto>
+    CommunicationKernel.Hosting.Sdk.IHostingClient.PauseRouteAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.QueryProtocolsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto>>
+    CommunicationKernel.Hosting.Sdk.IHostingClient.QueryRouteSnapshotAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RouteListSnapshot>
     CommunicationKernel.Hosting.Sdk.IHostingClient.QueryRoutesAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>>
     CommunicationKernel.Hosting.Sdk.IHostingClient.QuerySerialPortsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.SerialPortDto>>
     CommunicationKernel.Hosting.Sdk.IHostingClient.ReadAsync(System.String routeId, System.String address, System.Int32 length, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.ReadResultDto>
+    CommunicationKernel.Hosting.Sdk.IHostingClient.RegisterRouteAsync(CommunicationKernel.Hosting.Sdk.RouteConnectOptions options, System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Int32 port, System.String station, System.String serialPort, System.Int32 baudRate, System.Int32 minIoIntervalMs, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.RegisterRouteAsync(System.String routeId, System.String protocolId, System.String transportKind, System.String address, System.Int32 port, System.String station, System.String serialPort, System.Int32 baudRate, System.Int32 minIoIntervalMs, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.RemoveRouteAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto>
     CommunicationKernel.Hosting.Sdk.IHostingClient.WatchRouteStatusAsync(System.String routeId, System.Func<CommunicationKernel.Hosting.Sdk.RouteStatusDto, System.Threading.Tasks.Task> onStatus, System.Func<System.Threading.Tasks.Task> onDisconnected, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task
     CommunicationKernel.Hosting.Sdk.IHostingClient.WriteAsync(System.String routeId, System.String address, System.Byte[] data, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.WriteResultDto>
+    CommunicationKernel.Hosting.Sdk.IRawChannelClient.OpenRawChannelAsync(System.String routeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<CommunicationKernel.Hosting.Sdk.RawDeviceChannel>
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto..ctor(System.String ProtocolId, System.String DisplayName, System.Collections.Generic.IReadOnlyList<System.String> SupportedTransports, System.Boolean RequiresStation, System.String StationHint)
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
-    CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Deconstruct(System.String& ProtocolId, System.String& DisplayName, System.Collections.Generic.IReadOnlyList`1[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]]& SupportedTransports, System.Boolean& RequiresStation, System.String& StationHint) -> System.Void
+    CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Deconstruct(System.String& ProtocolId, System.String& DisplayName, System.Collections.Generic.IReadOnlyList<System.String>& SupportedTransports, System.Boolean& RequiresStation, System.String& StationHint) -> System.Void
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DefaultByteOrder { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DefaultTransport { get; } -> System.String
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.DisplayName { get; set; } -> System.String
@@ -78,6 +96,9 @@
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.SupportedTransports { get; set; } -> System.Collections.Generic.IReadOnlyList<System.String>
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.Supports(System.String transportKind) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.RawDeviceChannel.Dispose() -> System.Void
+    CommunicationKernel.Hosting.Sdk.RawDeviceChannel.ReceiveAsync() -> System.Threading.Tasks.Task<System.Byte[]>
+    CommunicationKernel.Hosting.Sdk.RawDeviceChannel.SendAsync(System.Byte[] data) -> System.Threading.Tasks.Task
     CommunicationKernel.Hosting.Sdk.ReadResultDto..ctor(System.Boolean Success, System.String ErrorCode, System.String ErrorMessage, System.Byte[] Data)
     CommunicationKernel.Hosting.Sdk.ReadResultDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.ReadResultDto
     CommunicationKernel.Hosting.Sdk.ReadResultDto.Data { get; set; } -> System.Byte[]
@@ -93,6 +114,8 @@
     CommunicationKernel.Hosting.Sdk.RegisterFailure.ShouldKeepConfiguration(System.String errorCode) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RegisterFailureKind.BadConfiguration : CommunicationKernel.Hosting.Sdk.RegisterFailureKind
     CommunicationKernel.Hosting.Sdk.RegisterFailureKind.None : CommunicationKernel.Hosting.Sdk.RegisterFailureKind
+    CommunicationKernel.Hosting.Sdk.RegisterFailureKind.Paused : CommunicationKernel.Hosting.Sdk.RegisterFailureKind
+    CommunicationKernel.Hosting.Sdk.RegisterFailureKind.Pending : CommunicationKernel.Hosting.Sdk.RegisterFailureKind
     CommunicationKernel.Hosting.Sdk.RegisterFailureKind.Unreachable : CommunicationKernel.Hosting.Sdk.RegisterFailureKind
     CommunicationKernel.Hosting.Sdk.RegisterFailureKind.value__ : System.Int32
     CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto..ctor(System.Boolean Success, System.String ErrorCode, System.String ErrorMessage, System.String RouteId)
@@ -116,21 +139,44 @@
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.GetHashCode() -> System.Int32
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.PrintMembers(System.Text.StringBuilder builder) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions..ctor(System.String Parity, System.Int32 DataBits, System.String StopBits, System.Boolean ResumeManually)
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteConnectOptions
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.DataBits { get; set; } -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.Deconstruct(System.String& Parity, System.Int32& DataBits, System.String& StopBits, System.Boolean& ResumeManually) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.Equals(CommunicationKernel.Hosting.Sdk.RouteConnectOptions other) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.Equals(System.Object obj) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.GetHashCode() -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.Parity { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.ResumeManually { get; set; } -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.StopBits { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteConnectOptions.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto..ctor(System.String RouteId, System.String ProtocolId, System.String TransportKind, System.String Address, System.Int32 Port, System.String Station, System.String SerialPort, System.Int32 BaudRate)
     CommunicationKernel.Hosting.Sdk.RouteDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteDto
     CommunicationKernel.Hosting.Sdk.RouteDto.Address { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.BaudRate { get; set; } -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteDto.DataBits { get; set; } -> System.Int32
     CommunicationKernel.Hosting.Sdk.RouteDto.Deconstruct(System.String& RouteId, System.String& ProtocolId, System.String& TransportKind, System.String& Address, System.Int32& Port, System.String& Station, System.String& SerialPort, System.Int32& BaudRate) -> System.Void
     CommunicationKernel.Hosting.Sdk.RouteDto.Equals(CommunicationKernel.Hosting.Sdk.RouteDto other) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RouteDto.Equals(System.Object obj) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.RouteDto.GetHashCode() -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteDto.Parity { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.Port { get; set; } -> System.Int32
     CommunicationKernel.Hosting.Sdk.RouteDto.ProtocolId { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.RouteId { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.SerialPort { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.Station { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteDto.StopBits { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.RouteDto.TransportKind { get; set; } -> System.String
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot..ctor(System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto> Routes, System.Collections.Generic.IReadOnlyList<System.String> PausedRouteIds)
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteListSnapshot
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.Deconstruct(System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>& Routes, System.Collections.Generic.IReadOnlyList<System.String>& PausedRouteIds) -> System.Void
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.Equals(CommunicationKernel.Hosting.Sdk.RouteListSnapshot other) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.Equals(System.Object obj) -> System.Boolean
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.GetHashCode() -> System.Int32
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.PausedRouteIds { get; set; } -> System.Collections.Generic.IReadOnlyList<System.String>
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.Routes { get; set; } -> System.Collections.Generic.IReadOnlyList<CommunicationKernel.Hosting.Sdk.RouteDto>
+    CommunicationKernel.Hosting.Sdk.RouteListSnapshot.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.RouteStatusDto..ctor(System.String RouteId, System.Boolean Online, System.String ErrorCode, System.String ErrorMessage, System.DateTime Timestamp)
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.RouteStatusDto
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.Deconstruct(System.String& RouteId, System.Boolean& Online, System.String& ErrorCode, System.String& ErrorMessage, System.DateTime& Timestamp) -> System.Void
@@ -143,6 +189,8 @@
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.RouteId { get; set; } -> System.String
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.Timestamp { get; set; } -> System.DateTime
     CommunicationKernel.Hosting.Sdk.RouteStatusDto.ToString() -> System.String
+    CommunicationKernel.Hosting.Sdk.SerialFraming.NormalizeParity(System.String value) -> System.String
+    CommunicationKernel.Hosting.Sdk.SerialFraming.NormalizeStopBits(System.String value) -> System.String
     CommunicationKernel.Hosting.Sdk.SerialPortDto..ctor(System.String PortName, System.String Description)
     CommunicationKernel.Hosting.Sdk.SerialPortDto.<Clone>$() -> CommunicationKernel.Hosting.Sdk.SerialPortDto
     CommunicationKernel.Hosting.Sdk.SerialPortDto.Deconstruct(System.String& PortName, System.String& Description) -> System.Void
@@ -155,8 +203,11 @@
     CommunicationKernel.Hosting.Sdk.SerialPortDto.ToString() -> System.String
     CommunicationKernel.Hosting.Sdk.ValueCodec.Decode(System.Byte[] data, System.String dataType, CommunicationKernel.Hosting.Sdk.ByteOrder order) -> System.String
     CommunicationKernel.Hosting.Sdk.ValueCodec.DefaultLength(System.String dataType) -> System.Int32
+    CommunicationKernel.Hosting.Sdk.ValueCodec.FpStringBytes(System.Int32 maxBytes) -> System.Int32
+    CommunicationKernel.Hosting.Sdk.ValueCodec.FpStringWords(System.Int32 maxBytes) -> System.Int32
     CommunicationKernel.Hosting.Sdk.ValueCodec.IsVariableLength(System.String dataType) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ValueCodec.ParseOrder(System.String value) -> CommunicationKernel.Hosting.Sdk.ByteOrder
+    CommunicationKernel.Hosting.Sdk.ValueCodec.ReadLength(System.String dataType, System.Int32 declaredLength) -> System.Int32
     CommunicationKernel.Hosting.Sdk.ValueCodec.TryEncode(System.String text, System.String dataType, System.Int32 length, System.Byte[]& data, System.String& error, CommunicationKernel.Hosting.Sdk.ByteOrder order) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.ValueCodec.TryEncodeValue(System.Object value, System.String dataType, System.Int32 length, System.Byte[]& data, System.String& error, CommunicationKernel.Hosting.Sdk.ByteOrder order) -> System.Boolean
     CommunicationKernel.Hosting.Sdk.WriteResultDto..ctor(System.Boolean Success, System.String ErrorCode, System.String ErrorMessage)
@@ -174,15 +225,22 @@ class sealed CommunicationKernel.Hosting.Sdk.DiagnosticsResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HealthResultDto
 class sealed CommunicationKernel.Hosting.Sdk.HostingClient
 class sealed CommunicationKernel.Hosting.Sdk.ProtocolDescriptorDto
+class sealed CommunicationKernel.Hosting.Sdk.RawDeviceChannel
 class sealed CommunicationKernel.Hosting.Sdk.ReadResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RegisterRouteResultDto
 class sealed CommunicationKernel.Hosting.Sdk.RemoveRouteResultDto
+class sealed CommunicationKernel.Hosting.Sdk.RouteConnectOptions
 class sealed CommunicationKernel.Hosting.Sdk.RouteDto
+class sealed CommunicationKernel.Hosting.Sdk.RouteListSnapshot
 class sealed CommunicationKernel.Hosting.Sdk.RouteStatusDto
 class sealed CommunicationKernel.Hosting.Sdk.SerialPortDto
 class sealed CommunicationKernel.Hosting.Sdk.WriteResultDto
 class static CommunicationKernel.Hosting.Sdk.RegisterFailure
+class static CommunicationKernel.Hosting.Sdk.SerialFraming
 class static CommunicationKernel.Hosting.Sdk.ValueCodec
 enum CommunicationKernel.Hosting.Sdk.ByteOrder
 enum CommunicationKernel.Hosting.Sdk.RegisterFailureKind
+interface CommunicationKernel.Hosting.Sdk.IAddressHintService
 interface CommunicationKernel.Hosting.Sdk.IHostingClient
+interface CommunicationKernel.Hosting.Sdk.IRawChannelClient
+struct CommunicationKernel.Hosting.Sdk.AddressHintDto

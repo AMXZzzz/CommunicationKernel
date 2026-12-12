@@ -6,6 +6,10 @@
 // 作用: 描述变量数据类型，供配置页、ValueParser 与写值序列化使用。
 // -----------------------------------------------------------------------------
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
 namespace CommunicationKernel.UI.Wpf.Domain.Enums;
 
 /// <summary>
@@ -41,5 +45,29 @@ public enum VariableDataType {
     Double = 8,
 
     /// <summary>UTF-8 字符串，长度由变量 Length 决定。</summary>
-    String = 9
+    String = 9,
+
+    /// <summary>原样字节，十六进制显示。长度由变量 Length 决定。</summary>
+    /// <remarks>
+    /// 以前没有这一项，<see cref="String"/> 在 <c>ValueParser.ToCodecType</c> 里
+    /// 被映射成了 <c>Hex</c>——于是桌面版选「String」读回来是一串十六进制，
+    /// 而 Web 版同名类型给的是文本，同一条变量两端显示完全不同。
+    /// 补上 Hex 之后 String 才还原成真正的文本。
+    /// </remarks>
+    Hex = 10,
+
+    /// <summary>
+    /// 松下 FP 的 <c>STRING</c> 型：2 个字的长度头 + 字符区。
+    /// </summary>
+    /// <remarks>
+    /// 只对松下 FP 有意义。变量 Length 填的是 FPWIN 声明里 <c>STRING[n]</c> 的 n，
+    /// 不含长度头——真正读几个字节由 <c>ValueCodec.ReadLength</c> 换算。
+    /// </remarks>
+    StringFp = 11
+}
+
+/// <summary>新变量和模板可配置的通用类型。旧配置仍使用原枚举值读写。</summary>
+public static class VariableDataTypes {
+    public static IReadOnlyList<VariableDataType> Configurable { get; } = Array.AsReadOnly(
+        Enum.GetValues<VariableDataType>().Where(t => t != VariableDataType.StringFp).ToArray());
 }

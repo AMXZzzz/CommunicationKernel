@@ -26,4 +26,10 @@ public interface IProtocolDriverFactory {
     /// 传 null 时驱动使用自身内置默认值，便于单元测试直接构造无状态驱动。
     /// </param>
     IProtocolDriver CreateDriver(ProtocolDriverContext? context = null);
+
+    /// <summary>解释地址供编辑器显示。旧插件默认无提示。</summary>
+    ProtocolAddressHint DescribeAddress(string address) => default;
 }
+
+/// <summary>插件返回的地址说明和警告级别。</summary>
+public readonly record struct ProtocolAddressHint(string? Text, bool Warning = false);

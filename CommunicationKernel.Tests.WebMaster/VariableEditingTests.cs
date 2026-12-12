@@ -47,6 +47,78 @@ public class VariableEditingTests
     // ========================================================================
 
     [TestMethod]
+    public void 自由协议与寄存器共存_同设备限一行_删除可再建()
+    {
+        Rig rig = new();
+        var raw = Draft(name: "扫码", dataType: WebVariable.RawType, address: "");
+        rig.Editor.Save(Draft());
+        var results = new VariableSaveResult[2];
+        Parallel.Invoke(() => results[0] = rig.Editor.Save(raw),
+            () => results[1] = rig.Editor.Save(raw with { RouteId = " DEV-A " }));
+        Assert.HasCount(1, results.Where(r => r.Status == VariableSaveStatus.Added).ToArray());
+        Assert.HasCount(1, results.Where(r => r.Status == VariableSaveStatus.Invalid).ToArray());
+
+        WebVariable row = rig.Store.GetAll().Single(v => v.IsRaw);
+        Assert.AreEqual(VariableSaveStatus.Added, rig.Editor.Save(raw with { RouteId = "dev-b" }).Status);
+        Assert.AreEqual(VariableSaveStatus.Invalid, rig.Editor.Save(raw with { EditingId = row.Id, RouteId = "DEV-B" }).Status);
+        Assert.IsTrue(string.Equals("dev-a", row.RouteId, StringComparison.OrdinalIgnoreCase));
+        Assert.AreEqual(VariableSaveStatus.Updated, rig.Editor.Save(raw with { EditingId = row.Id, Name = "扫码枪" }).Status);
+        Assert.AreEqual(VariableRemoveStatus.Removed, rig.Editor.Remove(row.Id));
+        Assert.AreEqual(VariableSaveStatus.Added, rig.Editor.Save(raw).Status);
+    }
+
+    [TestMethod]
+    public async Task 自由协议参数随变量导入导出_冲突覆盖不动原表_批读跳过()
+    {
+        Rig rig = new();
+        var options = new RawVariableOptions("02", "03", "", "0D", true, false, true, "41");
+        var draft = Draft(name: "串流", address: "", dataType: WebVariable.RawType) with { InitialRawOptions = options };
+        rig.Editor.Save(draft);
+        string json = rig.Editor.ExportJson();
+        rig.Editor.Remove(rig.Store.GetAll().Single().Id);
+        rig.Editor.Import(json, VariableImportMode.Append, null);
+        Assert.AreEqual(options, new WebVariableStore(rig.Log).GetAll().Single().RawOptions);
+        var before = rig.Editor.ExportJson();
+        Assert.ThrowsExactly<System.Text.Json.JsonException>(() => rig.Editor.Import(json, VariableImportMode.Append, null));
+        string duplicates = "[" + json.Trim()[1..^1] + "," + json.Trim()[1..^1] + "]";
+        Assert.ThrowsExactly<System.Text.Json.JsonException>(() => rig.Editor.Import(duplicates, VariableImportMode.ReplaceAll, null));
+        Assert.AreEqual(before, rig.Editor.ExportJson());
+        rig.Editor.Import(json, VariableImportMode.ReplaceRoute, "DEV-A");
+
+        var row = rig.Store.GetAll().Single();
+        rig.Editor.TogglePolling(row.Id);
+        Assert.IsFalse(row.Polling);
+        Assert.AreEqual((0, 0), await rig.Io.RefreshManyAsync([row]));
+        Assert.IsFalse((await rig.Io.WriteAsync(row, "5")).Success);
+        Assert.AreEqual(0, rig.Client.Writes);
+    }
+
+    [TestMethod]
+    public void 编辑收发起止符_会落盘_保留另一窗口改过的发送正文()
+    {
+        Rig rig = new();
+        var original = new RawVariableOptions();
+        var add = Draft(name: "扫码结果", address: "", dataType: WebVariable.RawType) with { InitialRawOptions = original };
+        rig.Editor.Save(add);
+        var row = rig.Store.GetAll().Single();
+        var edit = add with { EditingId = row.Id, OriginalRawOptions = original };
+        var terminal = original with { Payload = "STATUS", SendHex = false };
+        Assert.IsNull(rig.Store.SaveRawOptions(row, row.RouteId, original, terminal));
+
+        var markers = original with { ReceiveStart = "02", ReceiveEnd = "03", SendStart = "text:Q", SendEnd = "0D" };
+        Assert.AreEqual(VariableSaveStatus.Updated, rig.Editor.Save(edit with { InitialRawOptions = markers }).Status);
+        Assert.AreEqual(markers with { Payload = "STATUS" }, new WebVariableStore(rig.Log).GetAll().Single().RawOptions);
+
+        // 终端还持有编辑前的起止符，只改正文也应当保留刚保存的分帧定义。
+        Assert.IsNull(rig.Store.SaveRawOptions(row, row.RouteId, terminal, terminal with { Payload = "PING" }));
+        Assert.AreEqual(markers with { Payload = "PING" }, row.RawOptions);
+        var bad = rig.Editor.Save(edit with { InitialRawOptions = markers with { ReceiveEnd = "F" } });
+        Assert.AreEqual(VariableSaveStatus.Invalid, bad.Status);
+        StringAssert.Contains(bad.Error, "接收结束符");
+        Assert.AreEqual("03", row.RawOptions!.ReceiveEnd);
+    }
+
+    [TestMethod]
     public void 必填项缺一_不保存()
     {
         Rig rig = new();
@@ -240,6 +312,32 @@ public class VariableEditingTests
     }
 
     [TestMethod]
+    public void 两端交换格式_设备备注与权限_覆盖零匹配保留原表()
+    {
+        Rig rig = new();
+        rig.Editor.Save(Draft(route: "keep"));
+        const string json = """
+            [{"deviceId":"DEV-A","name":"A","address":"1","access":"R","description":"说明","category":"测量"},
+             {"deviceId":"dev-b","name":"B","address":"2","access":"W"},
+             {"RouteId":"dev-a","Name":"C","Address":"3","Access":2}]
+            """;
+        var preview = rig.Editor.PreviewImport(json, "dev-a");
+        Assert.AreEqual(3, preview.Count);
+        Assert.AreEqual(2, preview.MatchingRoute);
+        Assert.AreEqual(new VariableImportResult(0, 0, 3), rig.Editor.Import(json, VariableImportMode.ReplaceRoute, "keep"));
+        Assert.AreEqual("keep", new WebVariableStore(rig.Log).GetAll().Single().RouteId);
+
+        rig.Editor.Import(json, VariableImportMode.Append, null);
+        var rows = new WebVariableStore(rig.Log).GetAll();
+        var a = rows.Single(v => v.Name == "A");
+        Assert.AreEqual("DEV-A", a.RouteId);
+        Assert.AreEqual("说明", a.Note);
+        Assert.AreEqual("测量", a.Category);
+        Assert.AreEqual(VariableAccess.ReadOnly, a.Access);
+        Assert.IsTrue(rows.Where(v => v.Name is "B" or "C").All(v => v.Access == VariableAccess.WriteOnly));
+    }
+
+    [TestMethod]
     public void 导入预检_读不懂或没有内容_说清楚且不改表()
     {
         Rig rig = new();
@@ -257,9 +355,9 @@ public class VariableEditingTests
     public async Task 只读变量写入_入口拦下_不发IO()
     {
         Rig rig = new();
-        WebVariable v = new() { Name = "输出频率", RouteId = "dev-a", Address = "30001", Access = VariableAccess.ReadOnly, WriteText = "5" };
+        WebVariable v = new() { Name = "输出频率", RouteId = "dev-a", Address = "30001", Access = VariableAccess.ReadOnly };
 
-        HostingOperationResult r = await rig.Io.WriteAsync(v);
+        HostingOperationResult r = await rig.Io.WriteAsync(v, "5");
 
         Assert.AreEqual("READ_ONLY", r.ErrorCode);
         Assert.AreEqual(0, rig.Client.Writes, "按钮禁用挡不住在方向被改之前就打开着的页面");
@@ -297,13 +395,159 @@ public class VariableEditingTests
     public async Task 写入成功_留审计日志()
     {
         Rig rig = new();
-        WebVariable v = new() { Name = "频率给定", RouteId = "dev-a", Address = "40001", DataType = "UInt16", Length = 2, WriteText = "50" };
+        WebVariable v = new() { Name = "频率给定", RouteId = "dev-a", Address = "40001", DataType = "UInt16", Length = 2 };
 
-        HostingOperationResult r = await rig.Io.WriteAsync(v);
+        HostingOperationResult r = await rig.Io.WriteAsync(v, "50");
 
         Assert.IsTrue(r.Success);
         Assert.IsTrue(rig.Log.Snapshot().Any(e => e.Message.Contains("写入 频率给定") && e.Message.Contains("= 50")),
             "改变现场设备状态的操作必须留痕");
+    }
+
+    [TestMethod]
+    public void 设备名只在重名时补路由标识()
+    {
+        var labels = WebVariableEditor.RouteLabels([
+            new("r1", "PLC", ""), new("r2", "plc", ""), new("r3", "进料站", "")]);
+        Assert.AreEqual("PLC（r1）", labels["R1"]);
+        Assert.AreEqual("plc（r2）", labels["r2"]);
+        Assert.AreEqual("进料站", labels["r3"]);
+    }
+
+    [TestMethod]
+    public async Task 页面回执和实际写入使用同一份点击快照()
+    {
+        Rig rig = new();
+        var row = new WebVariable { Name = "进料速度", RouteId = "A", Address = "40001" };
+        var submitted = rig.Store.CaptureWriteRequest(row, "12");
+        row.RouteId = "B";
+        row.Address = "40099";
+        row.Access = VariableAccess.ReadOnly;
+        rig.Client.OnWrite = (route, address, bytes, _) =>
+        {
+            Assert.AreEqual(submitted.RouteId, route);
+            Assert.AreEqual(submitted.Address, address);
+            Assert.AreEqual(12, (bytes[0] << 8) | bytes[1]);
+            return Task.FromResult(new WriteResultDto(true, "", ""));
+        };
+        Assert.IsTrue((await rig.Io.WriteAsync(submitted)).Success);
+        Assert.AreEqual(1, rig.Client.Writes);
+    }
+
+    [TestMethod]
+    public async Task 并发写入_实际字节与审计使用各自点击时的输入和地址()
+    {
+        Rig rig = new();
+        var row = new WebVariable { Name = "输出", RouteId = "dev-a", Address = "1" };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<(string Address, int Value)>();
+        rig.Client.OnWrite = async (_, address, data, ct) =>
+        {
+            sent.Add((address, (data[0] << 8) | data[1]));
+            await release.Task.WaitAsync(ct);
+            return new WriteResultDto(true, "", "");
+        };
+        var first = rig.Io.WriteAsync(row, "10");
+        row.Address = "2";
+        var second = rig.Io.WriteAsync(row, "20");
+        release.SetResult();
+        await Task.WhenAll(first, second);
+
+        CollectionAssert.AreEqual(new[] { ("1", 10), ("2", 20) }, sent);
+        Assert.IsTrue(rig.Log.Snapshot().Any(e => e.Message.Contains("dev-a 1）= 10")));
+        Assert.IsTrue(rig.Log.Snapshot().Any(e => e.Message.Contains("dev-a 2）= 20")));
+    }
+
+    [TestMethod]
+    public async Task 慢设备不挡其它设备下一拍_同一设备按顺序读取()
+    {
+        Rig rig = new();
+        using var poller = new VariablePoller(rig.Session, rig.Store, rig.Io, NullLogger<VariablePoller>.Instance);
+        foreach (var (route, address) in new[] { ("slow", "1"), ("slow", "2"), ("fast", "3") })
+            rig.Store.Add(new WebVariable { RouteId = route, Address = address, Polling = true, ScanRateMs = 200 });
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fastReads = 0, slowReads = 0;
+        rig.Client.OnRead = async (route, address, ct) =>
+        {
+            if (route == "slow")
+            {
+                Interlocked.Increment(ref slowReads);
+                if (address == "1") await release.Task.WaitAsync(ct);
+                else secondSlow.SetResult();
+            }
+            else Interlocked.Increment(ref fastReads);
+            return new ReadResultDto(true, "", "", [0, 1]);
+        };
+        try
+        {
+            poller.Schedule(_ => true, CancellationToken.None);
+            await Task.Delay(250);
+            poller.Schedule(_ => true, CancellationToken.None);
+            Assert.AreEqual(1, slowReads);
+            Assert.AreEqual(2, fastReads);
+        }
+        finally { release.SetResult(); }
+        await secondSlow.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [TestMethod]
+    public async Task 多个慢路由在途_剩余并发位持续供多个快路由使用()
+    {
+        Rig rig = new();
+        using var poller = new VariablePoller(rig.Session, rig.Store, rig.Io, NullLogger<VariablePoller>.Instance);
+        int slowCount = VariablePoller.MaxConcurrentReads - 1;
+        for (int i = 0; i < slowCount; i++)
+            rig.Store.Add(new WebVariable { RouteId = "slow" + i, Address = "1", Polling = true });
+        foreach (var route in new[] { "fast1", "fast2" })
+            rig.Store.Add(new WebVariable { RouteId = route, Address = "1", Polling = true, ScanRateMs = 200 });
+        int fastReads = 0, slowReads = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Client.OnRead = async (route, _, ct) =>
+        {
+            if (route.StartsWith("slow", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref slowReads);
+                await release.Task.WaitAsync(ct);
+            }
+            else Interlocked.Increment(ref fastReads);
+            return new ReadResultDto(true, "", "", [0, 1]);
+        };
+        try
+        {
+            poller.Schedule(_ => true, CancellationToken.None);
+            await Task.Delay(250);
+            poller.Schedule(_ => true, CancellationToken.None);
+            Assert.AreEqual(slowCount, slowReads);
+            Assert.AreEqual(4, fastReads);
+        }
+        finally { release.SetResult(); }
+    }
+
+    [TestMethod]
+    public async Task 多设备轮询_同时在途数有上限_剩余设备也会执行()
+    {
+        Rig rig = new();
+        using var poller = new VariablePoller(rig.Session, rig.Store, rig.Io, NullLogger<VariablePoller>.Instance);
+        const int count = VariablePoller.MaxConcurrentReads + 3;
+        for (int i = 0; i < count; i++)
+            rig.Store.Add(new WebVariable { RouteId = "plc" + i, Address = "1", Polling = true });
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int entered = 0;
+        rig.Client.OnRead = async (_, _, ct) =>
+        {
+            if (Interlocked.Increment(ref entered) == count) finished.SetResult();
+            await release.Task.WaitAsync(ct);
+            return new ReadResultDto(true, "", "", [0, 1]);
+        };
+        try
+        {
+            poller.Schedule(_ => true, CancellationToken.None);
+            Assert.AreEqual(VariablePoller.MaxConcurrentReads, entered);
+        }
+        finally { release.SetResult(); }
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
     // ========================================================================
@@ -327,6 +571,7 @@ public class VariableEditingTests
         public WebTemplateStore Templates { get; }
         public WebVariableEditor Editor { get; }
         public WebVariableService Io { get; }
+        public EngineSession Session { get; }
 
         public Rig()
         {
@@ -334,13 +579,13 @@ public class VariableEditingTests
             Devices = new WebDeviceStore(Log);
             Templates = new WebTemplateStore(Log);
 
-            EngineSession session = new(
+            Session = new(
                 Client, NullLogger<EngineSession>.Instance,
                 new DeviceReconciler(Client, Devices, Log), Log,
                 new WebRuntimeInfo(64000, 5000, EngineShared: false));
 
-            Editor = new WebVariableEditor(Store, Devices, Templates, session, Log);
-            Io = new WebVariableService(session, Devices, Store, Log);
+            Editor = new WebVariableEditor(Store, Devices, Templates, Session, Log);
+            Io = new WebVariableService(Session, Devices, Store, Log);
         }
     }
 
@@ -349,6 +594,8 @@ public class VariableEditingTests
     {
         public int Reads;
         public int Writes;
+        public Func<string, string, CancellationToken, Task<ReadResultDto>>? OnRead { get; set; }
+        public Func<string, string, byte[], CancellationToken, Task<WriteResultDto>>? OnWrite { get; set; }
 
         /// <summary>读回的字节。</summary>
         public byte[] ReadData { get; set; } = new byte[] { 0x00, 0x00 };
@@ -356,12 +603,14 @@ public class VariableEditingTests
         public Task<ReadResultDto> ReadAsync(string routeId, string address, int length, CancellationToken ct = default)
         {
             Interlocked.Increment(ref Reads);
+            if (OnRead is not null) return OnRead(routeId, address, ct);
             return Task.FromResult(new ReadResultDto(true, string.Empty, string.Empty, ReadData));
         }
 
         public Task<WriteResultDto> WriteAsync(string routeId, string address, byte[] data, CancellationToken ct = default)
         {
             Interlocked.Increment(ref Writes);
+            if (OnWrite is not null) return OnWrite(routeId, address, data, ct);
             return Task.FromResult(new WriteResultDto(true, string.Empty, string.Empty));
         }
 

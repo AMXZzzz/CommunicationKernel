@@ -14,6 +14,7 @@
 // -----------------------------------------------------------------------------
 
 using System;
+using CommunicationKernel.UI.Wpf.Domain.Models;
 
 using CommunicationKernel.UI.Wpf.Services.Mes;
 
@@ -122,4 +123,19 @@ public class DowntimeTrackerTests
 
         Assert.AreEqual("00:00:00", t.Tick(false, T0.AddMinutes(-5)));
     }
+    [TestMethod]
+    public void 通信中断或状态未知只累计未观测时长()
+    {
+        DowntimeTracker t = new();
+        t.Tick(MesState.Run, T0);
+        t.Tick(MesState.Stop, T0.AddMinutes(1));
+        t.Tick(MesState.Offline, T0.AddMinutes(3));
+        t.Tick(MesState.Unknown, T0.AddMinutes(4));
+        t.Tick(MesState.Stop, T0.AddMinutes(10));
+        var totals = t.Tick(MesState.Stop, T0.AddMinutes(11));
+        Assert.AreEqual("00:03:00", totals.Stopped);
+        Assert.AreEqual("00:07:00", totals.Unobserved);
+    }
+
+
 }

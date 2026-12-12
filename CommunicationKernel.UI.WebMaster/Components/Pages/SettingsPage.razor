@@ -245,7 +245,7 @@
                                 <div class="notice warn">
                                     已设访问口令。仍<b>建议</b>在反向代理上叠加 Basic Auth 或来源 IP 白名单——
                                     应用内的口令只是一道门槛，没有多用户、没有审计。
-                                    另外确认 gRPC 的 <span class="mono">:5000</span> 没有一并暴露出去，那个口没有任何认证。
+                                    内嵌引擎的 gRPC 仅监听本机回环端口，反代只需转发 Web 端口。
                                 </div>
                             }
 

@@ -391,6 +391,11 @@ html.is-phone .add-form, html.is-phone .add-form.wide {
        少一层元素选择器就压不过它，标签会照旧显示出来。 */
     .var-detail .var-table tbody td.name,
     .tpl-table tbody td.name { font-size: 14px; font-weight: 600; }
+    .var-detail .var-table tbody td.name:has(.row-device) {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
     .var-detail .var-table tbody td.name::before,
     .tpl-table tbody td.name::before { content: none; }
     /* 操作按钮铺满整行，别挤在右边 */

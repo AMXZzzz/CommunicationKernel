@@ -39,4 +39,7 @@
        宿主与两个内嵌引擎的界面都导入它。见该文件头部说明。 -->
   <Import Project="$(MSBuildThisFileDirectory)build\PluginDeployment.targets" />
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="CommunicationKernel.Tests.WebMaster" />
+  </ItemGroup>
 </Project>

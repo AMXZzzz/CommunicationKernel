@@ -39,7 +39,7 @@ namespace CommunicationKernel.Hosting.App.Services;
 ///    导致内存无限增长；状态采用最终一致模型，丢失旧快照不影响正确性。
 /// -----------------------------------------------------------------------------
 /// </summary>
-public sealed class HostingGrpcService : HostingApi.HostingApiBase {
+public sealed partial class HostingGrpcService : HostingApi.HostingApiBase {
     /// <summary>
     /// 报给客户端的宿主版本：<c>产品版本-grpc-v3</c>，例如 <c>V20260919_113528-grpc-v3</c>。
     /// </summary>
@@ -58,7 +58,7 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
     /// 本程序集的产品版本，去掉 <c>+</c> 之后的构建元数据。
     /// </summary>
     /// <remarks>
-    /// .NET 8 SDK 默认把 git 提交号拼在 InformationalVersion 后面
+    /// .NET SDK 默认把 git 提交号拼在 InformationalVersion 后面
     /// （<c>1.0.0+384d431…</c>，四十位；打包脚本已关掉，但本机开发构建仍带），状态栏放不下，
     /// 而打包时刻已经足够认出是哪一包。取不到时报 0.0.0 而不是抛——
     /// 版本号显示不出来不该让心跳失败。
@@ -84,6 +84,7 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
 
     // 结构化日志：慢客户端丢事件、注册失败等诊断都走这里
     private readonly ILogger<HostingGrpcService> _logger;
+    private readonly RouteConnectionControl _connections;
 
     // 注入内核、插件装配与日志；三者均为单例，与宿主同寿
     public HostingGrpcService (
@@ -92,7 +93,8 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
         // 协议插件清单与宿主机器串口枚举
         IRouteAssemblyService routeAssemblyService,
         // 推流丢事件、注册失败等诊断日志
-        ILogger<HostingGrpcService> logger) {
+        ILogger<HostingGrpcService> logger, RouteConnectionControl connections) {
+        _connections = connections;
 
         // 缺一不可：任一为空则 gRPC 端点无法工作
         ArgumentNullException.ThrowIfNull(hostRuntime);
@@ -177,8 +179,8 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
         };
 
         // 交给 EngineRuntime 组装传输+协议并挂入路由表；取消令牌来自 gRPC 调用上下文
-        OperationResult<string> register = await _hostRuntime
-            .RegisterRouteAsync(command, context.CancellationToken)
+        OperationResult<string> register = await _connections.RegisterAsync(request.RouteId, request.ResumeManually,
+            () => _hostRuntime.RegisterRouteAsync(command, context.CancellationToken), context.CancellationToken)
             .ConfigureAwait(false);
 
         // 业务失败也以响应字段返回，不抛 RpcException，便于 UI 展示 ErrorCode
@@ -213,7 +215,8 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
         // 投影为线上契约，切断 UI 对内核模型的依赖。
         // 地址与端口取自<b>端点</b>而不是 RouteKey：键是身份（串口路由的键里放的是串口名），
         // 端点才是注册时给的连接参数，客户端要的是后者
-        var response = new QueryRoutesResponse();
+        var response = new QueryRoutesResponse { SupportsPause = true };
+        response.PausedRouteIds.AddRange(_connections.PausedRoutes());
         foreach (RouteRuntimeInfo r in filtered) {
             response.Routes.Add(new RouteItem {
                 RouteId       = r.RouteId,
@@ -224,7 +227,10 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
                 Port          = r.Endpoint.Port,
                 Station       = r.RouteKey.Station ?? string.Empty,
                 SerialPort    = r.Endpoint.SerialPort ?? string.Empty,
-                BaudRate      = r.Endpoint.BaudRate ?? 0
+                BaudRate      = r.Endpoint.BaudRate ?? 0,
+                Parity        = r.Endpoint.Properties.TryGetValue("Parity", out var parity) ? parity : "None",
+                DataBits      = r.Endpoint.Properties.TryGetValue("DataBits", out var bits) && int.TryParse(bits, out var count) ? count : 8,
+                StopBits      = r.Endpoint.Properties.TryGetValue("StopBits", out var stop) ? stop : "1"
             });
         }
 
@@ -369,12 +375,13 @@ public sealed class HostingGrpcService : HostingApi.HostingApiBase {
         RemoveRouteRequest request, ServerCallContext context) {
 
         // 释放 TCP/串口与协议驱动，并从路由表摘除
-        OperationResult result = await _hostRuntime
-            .UnregisterRouteAsync(request.RouteId, context.CancellationToken)
+        OperationResult result = await _connections.RemoveAsync(request.RouteId, request.PauseReconnect,
+            () => _hostRuntime.UnregisterRouteAsync(request.RouteId.Trim(), context.CancellationToken), context.CancellationToken)
             .ConfigureAwait(false);
 
         // 同样以字段表达成败，不抛异常
         return new RemoveRouteResponse {
+            PausePersisted = request.PauseReconnect && result.Success,
             Success      = result.Success,
             ErrorCode    = result.ErrorCode.ToString(),
             ErrorMessage = result.Success ? string.Empty : result.ErrorMessage

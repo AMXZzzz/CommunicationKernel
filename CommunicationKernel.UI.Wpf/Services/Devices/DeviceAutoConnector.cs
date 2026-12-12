@@ -233,7 +233,9 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
             if (Interlocked.CompareExchange(ref _reconciling, 1, 0) != 0) return;
             try
             {
-                IReadOnlyList<RouteDto> live = await _client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
+                var snapshot = await _client.QueryRouteSnapshotAsync(ct).ConfigureAwait(false);
+                bool pausesChanged = Ledger.ApplyHostPauses(snapshot.PausedRouteIds);
+                IReadOnlyList<RouteDto> live = snapshot.Routes;
                 var present = new HashSet<string>(live.Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase);
 
                 IReadOnlyList<DeviceConfigStore.DeviceRecord> records = _config.GetAll();
@@ -280,6 +282,13 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                     // 端点被另一台设备占着是 RouteConflict，落进下面的失败分支、照常退避
                     bool already = RouteRegistration.IsAlreadyOnHost(code);
 
+                    // RouteRegistering = 另一次注册（多半是人刚点了「连接」）正卡在建链上。
+                    // 这一拍什么都没做成、也什么都没证明，两边都不记：记成功会把该有的
+                    // 退避清零，记失败会给一台可能正连得好好的设备平白加上退避。下一拍再看
+                    if (code == "RoutePaused") { Ledger.Hold(id); continue; }
+                    if (RouteRegistration.IsRegistrationInFlight(code))
+                        continue;
+
                     if (ok && await WithdrawIfHeldAsync(id).ConfigureAwait(false))
                         continue;
 
@@ -304,7 +313,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                 }
 
                 // 刚注册上的设备要从「仅本地配置」变成「宿主上有」，让设备服务刷新一次列表
-                if (registered) RoutesRegistered?.Invoke();
+                if (registered || pausesChanged) RoutesRegistered?.Invoke();
             }
             finally
             {
@@ -378,6 +387,12 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
                     return true;
                 }
 
+                // RouteRegistering：另一次注册正卡在建链上。本次连发都没发出去，
+                // 记进退避账等于拿别人那次的耗时惩罚这条路由
+                if (code == "RoutePaused") { Ledger.Hold(routeId); return false; }
+                if (!success && RouteRegistration.IsRegistrationInFlight(code))
+                    return false;
+
                 if (!success)
                 {
                     // 重注册失败（宿主未起、PLC 不可达、端点冲突）：记进同一本退避账，日志按同样的节奏限流
@@ -447,6 +462,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Devices
         private async Task<bool> WithdrawIfHeldAsync(string routeId)
         {
             if (!Ledger.IsHeld(routeId)) return false;
+            if (Ledger.HostTracksPauses) return true;
 
             await _client.RemoveRouteAsync(routeId).ConfigureAwait(false);
             _log?.Info("Device", _config.NameForLog(routeId) + " 在自动连接途中被手动断开，已撤回");

@@ -1,0 +1,7 @@
+@* 旧收藏仍可进入变量配置。收发窗口只能从具体变量打开。 *@
+@page "/raw-tcp"
+@inject NavigationManager Nav
+
+@code {
+    protected override void OnInitialized() => Nav.NavigateTo("/variables", replace: true);
+}

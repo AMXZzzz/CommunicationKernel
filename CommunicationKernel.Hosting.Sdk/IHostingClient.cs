@@ -58,7 +58,22 @@ namespace CommunicationKernel.Hosting.Sdk
             int    minIoIntervalMs = 100,
             CancellationToken ct   = default);
 
-        /// <summary>注销一条路由。</summary>
+        /// <summary>注册路由并传入串口格式。仅显式恢复时允许清除手动暂停。</summary>
+        Task<RegisterRouteResultDto> RegisterRouteAsync(
+            RouteConnectOptions options, string routeId, string protocolId, string transportKind,
+            string address, int port, string station, string serialPort = "", int baudRate = 0,
+            int minIoIntervalMs = 100, CancellationToken ct = default) =>
+            RegisterRouteAsync(routeId, protocolId, transportKind, address, port, station, serialPort, baudRate, minIoIntervalMs, ct);
+
+        /// <summary>注销路由并持久暂停。只有宿主确认保存才返回成功。旧实现完成注销但无法确认共享暂停时返回 LOCAL_PAUSE_ONLY。</summary>
+        async Task<RemoveRouteResultDto> PauseRouteAsync(string routeId, CancellationToken ct = default) =>
+            (await RemoveRouteAsync(routeId, ct).ConfigureAwait(false)).WithoutPauseReceipt();
+
+        /// <summary>查询路由及宿主记录的手动暂停清单。查询失败时抛出异常。</summary>
+        async Task<RouteListSnapshot> QueryRouteSnapshotAsync(CancellationToken ct = default) =>
+            new(await QueryRoutesAsync(ct: ct).ConfigureAwait(false), null);
+
+        /// <summary>注销当前路由。</summary>
         Task<RemoveRouteResultDto> RemoveRouteAsync(
             string routeId, CancellationToken ct = default);
 

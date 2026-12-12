@@ -7,6 +7,7 @@
 //       其测试集中在 ModbusCoreTests.cs，不再按插件分散重复。
 // -----------------------------------------------------------------------------
 
+using CommunicationKernel.Core.Abstractions.Errors;
 using CommunicationKernel.Core.Abstractions.Results;
 
 // ---- Siemens S7 internals
@@ -278,6 +279,67 @@ public class S7FrameBuilderTests
         // ============================================================================
         Assert.IsFalse(r.Success);
     }
+
+    // BYTE 传输尺寸（0x04）：长度字段单位为位，4 字节 → 0x0020
+    [TestMethod]
+    public void ParseReadResponse_ByteTransportSize_LengthInBits()
+    {
+        // ============================================================================
+        // Arrange / Act
+        // ============================================================================
+        var r = S7Frame.ParseReadResponse(ReadResponse(0x04, 32, new byte[] { 1, 2, 3, 4 }), 4);
+
+        // ============================================================================
+        // Assert
+        // ============================================================================
+        Assert.IsTrue(r.Success);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3, 4 }, r.Value);
+    }
+
+    // OCTET_STRING 传输尺寸（0x09）：长度字段单位为字节，不能再除以 8
+    [TestMethod]
+    public void ParseReadResponse_OctetStringTransportSize_LengthInBytes()
+    {
+        // ============================================================================
+        // Arrange / Act
+        // ============================================================================
+        var r = S7Frame.ParseReadResponse(ReadResponse(0x09, 4, new byte[] { 1, 2, 3, 4 }), 4);
+
+        // ============================================================================
+        // Assert
+        // ============================================================================
+        Assert.IsTrue(r.Success);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3, 4 }, r.Value);
+    }
+
+    // PLC 返回的字节数少于请求数必须报错，不得静默返回短数组
+    [TestMethod]
+    public void ParseReadResponse_ShorterThanRequested_ReturnsError()
+    {
+        // ============================================================================
+        // Arrange / Act
+        // ============================================================================
+        var r = S7Frame.ParseReadResponse(ReadResponse(0x04, 16, new byte[] { 1, 2 }), 4);
+
+        // ============================================================================
+        // Assert
+        // ============================================================================
+        Assert.IsFalse(r.Success);
+        Assert.AreEqual(KernelErrorCode.ProtocolError, r.ErrorCode);
+    }
+
+    /// <summary>拼一帧 Read Var 成功响应：TPKT(4)+COTP DT(3)+S7 头(12)+参数(2)+数据项(4+data)。</summary>
+    private static byte[] ReadResponse(byte transportSize, int rawLength, byte[] data)
+    {
+        byte[] f = new byte[25 + data.Length];
+        f[0] = 0x03; f[3] = (byte)f.Length;
+        f[7] = 0x32; f[8] = 0x03;
+        f[21] = 0xFF;
+        f[22] = transportSize;
+        f[23] = (byte)(rawLength >> 8); f[24] = (byte)rawLength;
+        Array.Copy(data, 0, f, 25, data.Length);
+        return f;
+    }
 }
 
 // =============================================================================
@@ -322,14 +384,17 @@ public class MewtocolAddressTests
         Assert.AreEqual(MewtocolArea.X, r.Value.Area);
     }
 
-    // 外部输出触点区前缀为 'Y'
+    // 外部输出触点区前缀为 'Y'；Y10 是「字 1 的第 0 位」，不是「第 10 号触点」
     [TestMethod]
-    public void Parse_Y10_ReturnsYAreaIndex10()
+    public void Parse_Y10_IsWord1Bit0()
     {
         // ============================================================================
         // Arrange / Act
         // ============================================================================
-        // 外部输出触点区前缀为 'Y'
+        // 触点地址的末位永远是位号：Y10 = 字 1、位 0。
+        // 这条曾经断言 Index == 10——那是把整个 "10" 当成了字号，
+        // 发出去的触点号会是 5 位的 "00010"，PLC 直接回 !41。
+        // 完整的记法与报文由 MewtocolAddressingTests 锁定。
         var r = MewtocolAddress.Parse("Y10");
 
         // ============================================================================
@@ -337,7 +402,9 @@ public class MewtocolAddressTests
         // ============================================================================
         Assert.IsTrue(r.Success, r.ErrorMessage);
         Assert.AreEqual(MewtocolArea.Y, r.Value.Area);
-        Assert.AreEqual(10, r.Value.Index);
+        Assert.AreEqual(MewtocolAccess.Bit, r.Value.Access);
+        Assert.AreEqual(1, r.Value.Index);
+        Assert.AreEqual(0, r.Value.BitIndex);
     }
 
     // 空地址必须失败

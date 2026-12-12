@@ -97,7 +97,7 @@ public sealed class DevicePageViewModel : ViewModelBase {
         _log     = logger;
 
         ConnectAllCommand    = new RelayCommand(() => _ = ConnectAllAsync(), () => PendingCount + FaultCount > 0);
-        DisconnectAllCommand = new RelayCommand(DisconnectAll, () => OnlineCount + ConnectingCount > 0);
+        DisconnectAllCommand = new RelayCommand(DisconnectAll, () => _list.Devices.Any(d => !d.IsHeld || d.IsConnected));
         RefreshCommand       = new RelayCommand(Refresh);
         AddCommand           = new RelayCommand(OpenAdd);
 
@@ -246,8 +246,14 @@ public sealed class DevicePageViewModel : ViewModelBase {
         if (IsSerial(info.TransportKind)) {
             if (string.IsNullOrWhiteSpace(info.SerialPort))
                 return "串口号不能为空；下拉为空时可直接输入，如 COM3";
-        } else if (string.IsNullOrWhiteSpace(info.Ip)) {
-            return "IP 地址不能为空";
+        } else {
+            if (string.IsNullOrWhiteSpace(info.Ip))
+                return "IP 地址不能为空";
+
+            // 端口填 0 会在连接时报「invalid TCP endpoint」，那条信息看不出是端口的问题。
+            // 此前表单还会把 0 悄悄换成 502——人以为存的是自己填的数，直到连上另一台设备才发现
+            if (info.Port <= 0)
+                return "TCP 端口必须大于 0";
         }
 
         // 和另一台设备指向同一台物理设备：宿主会以 RouteConflict 拒绝，存下来也永远连不上。
@@ -432,7 +438,7 @@ public sealed class DevicePageViewModel : ViewModelBase {
     /// <param name="sender">设备。</param>
     /// <param name="e">变化的属性。</param>
     private void OnDevicePropertyChanged(object sender, PropertyChangedEventArgs e) {
-        if (e.PropertyName == nameof(DeviceInfo.StatusType) || e.PropertyName == nameof(DeviceInfo.IsConnected))
+        if (e.PropertyName == nameof(DeviceInfo.StatusType) || e.PropertyName == nameof(DeviceInfo.IsConnected) || e.PropertyName == nameof(DeviceInfo.IsHeld))
             RaiseCounts();
     }
 

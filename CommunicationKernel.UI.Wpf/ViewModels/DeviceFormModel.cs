@@ -53,6 +53,9 @@ public sealed class DeviceFormText
 
     /// <summary>波特率。</summary>
     public string BaudRate { get; set; } = "";
+    public string Parity { get; set; } = "None";
+    public int DataBits { get; set; } = 8;
+    public string StopBits { get; set; } = "1";
 
     /// <summary>帧间静默（毫秒）。</summary>
     public string MinIoIntervalMs { get; set; } = "";
@@ -169,7 +172,34 @@ public sealed class DeviceFormModel
         _extraSettingsJson = string.IsNullOrWhiteSpace(info.ExtraSettingsJson) ? "{}" : info.ExtraSettingsJson;
 
         Protocols = Clean(protocols);
-        Protocol = Find(_wantedProtocolId) ?? Protocols.FirstOrDefault();
+
+        ProtocolDescriptorDto wanted = Find(_wantedProtocolId);
+
+        // 编辑一台已有设备，而它的协议不在当前清单里——宿主离线、插件还没加载完，
+        // 或者这台设备当初是在装了更多插件的机器上配的。
+        //
+        // 此前这里直接回落到清单第一个，等于静默改数据：打开编辑看一眼、点保存，
+        // 设备协议就被换成了碰巧排第一的那个，界面上没有任何地方提示发生过替换。
+        // 合成一个占位项顶上：协议 ID 原样保住，下拉里也照实写明它当前不可用。
+        if (!isNew && wanted is null && !string.IsNullOrWhiteSpace(_wantedProtocolId))
+        {
+            wanted = new ProtocolDescriptorDto(
+                _wantedProtocolId,
+                _wantedProtocolId + "（当前不可用）",
+                // 介质沿用这台设备已经存着的那种，别让表单把它也一起改了
+                string.IsNullOrWhiteSpace(info.TransportKind)
+                    ? new[] { "Tcp", "Serial" }
+                    : new[] { info.TransportKind },
+                // 原来填了站号就当它需要站号，免得保存时把站号一并丢掉
+                !string.IsNullOrWhiteSpace(info.Station),
+                string.Empty);
+
+            List<ProtocolDescriptorDto> merged = new List<ProtocolDescriptorDto> { wanted };
+            merged.AddRange(Protocols);
+            Protocols = merged;
+        }
+
+        Protocol = wanted ?? Protocols.FirstOrDefault();
 
         if (IsNew)
         {
@@ -302,6 +332,9 @@ public sealed class DeviceFormModel
             Port = (info.Port > 0 ? info.Port : DefaultPort).ToString(),
             SerialPort = info.SerialPort ?? "",
             BaudRate = (info.BaudRate > 0 ? info.BaudRate : DefaultBaudRate).ToString(),
+            Parity = SerialFraming.NormalizeParity(info.Parity),
+            DataBits = info.DataBits,
+            StopBits = SerialFraming.NormalizeStopBits(info.StopBits),
             MinIoIntervalMs = (info.MinIoIntervalMs > 0 ? info.MinIoIntervalMs : 0).ToString(),
             StationNo = (info.StationNo > 0 ? info.StationNo : 1).ToString(),
         };
@@ -335,7 +368,10 @@ public sealed class DeviceFormModel
         {
             // 串口名取可编辑下拉的 Text：宿主清单里没有、手工输入的设备名同样要保留
             d.SerialPort = (text.SerialPort ?? "").Trim();
-            d.BaudRate = PositiveOr(text.BaudRate, DefaultBaudRate);
+            d.BaudRate = PositiveOrKeepInvalid(text.BaudRate, DefaultBaudRate);
+            d.Parity = text.Parity;
+            d.DataBits = text.DataBits;
+            d.StopBits = SerialFraming.NormalizeStopBits(text.StopBits);
 
             // 负数与空都按 0：0 的含义是「按介质取引擎默认」。
             // 不能悄悄替人填 15——单台设备直连时 15ms 会白白压掉三分之一的轮询速度
@@ -346,7 +382,7 @@ public sealed class DeviceFormModel
         else
         {
             d.Ip = (text.Ip ?? "").Trim();
-            d.Port = PositiveOr(text.Port, DefaultPort);
+            d.Port = PositiveOrKeepInvalid(text.Port, DefaultPort);
             d.SerialPort = "";
             d.BaudRate = 0;
 
@@ -467,4 +503,26 @@ public sealed class DeviceFormModel
     /// <summary>解析正整数；没填、填错或不是正数时用 <paramref name="fallback"/>。</summary>
     private static int PositiveOr(string text, int fallback) =>
         int.TryParse((text ?? "").Trim(), out int n) && n > 0 ? n : fallback;
+
+    /// <summary>
+    /// 解析正整数；没填或压根不是数字时用 <paramref name="fallback"/>，
+    /// 但<b>填了一个非正数时原样带出</b>，交给上层校验拦下。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="PositiveOr"/> 只差「填了 0 或负数」这一种情形，而那一种恰恰最要紧：
+    /// 端口填 0 会被悄悄换成 502，人以为存的是自己填的那个数，直到连上另一台设备才发现。
+    /// <para>
+    /// 为什么「abc」仍然回落默认值：那串字符没有任何数字意图，是打错了；
+    /// 而「0」是人确实填了一个数——前者替他兜底是便利，后者替他改掉是代他做决定。
+    /// </para>
+    /// <para>Web 端对非正端口是明确阻止保存的（WebDeviceService 的 Validate）。</para>
+    /// </remarks>
+    private static int PositiveOrKeepInvalid(string text, int fallback)
+    {
+        string t = (text ?? "").Trim();
+        // 没填，或不是数字（打错字）：用默认值兜底
+        if (t.Length == 0 || !int.TryParse(t, out int n)) return fallback;
+        // 填了一个数：原样带出，正负由上层判
+        return n;
+    }
 }

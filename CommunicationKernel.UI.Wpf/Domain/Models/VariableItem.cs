@@ -60,7 +60,20 @@ public sealed class VariableItem : INotifyPropertyChanged {
 
     private VariableAccess _access = VariableAccess.ReadWrite;
     /// <summary>访问权限：只读、只写或读写均支持。</summary>
-    public VariableAccess Access { get => _access; set { _access = value; Notify(); } }
+    public VariableAccess Access { get => _access; set { _access = value; Notify(); Notify(nameof(CanRead)); Notify(nameof(CanWrite)); } }
+
+    /// <summary>
+    /// 能否读取。只写点位（脉冲指令）不可读。
+    /// </summary>
+    /// <remarks>
+    /// 只写点位 PLC 收到后立即动作并自行清零，回读恒为 0。
+    /// 给它开轮询只会得到一列恒零的假数据，而界面上与真实读值毫无区别——
+    /// 因此轮询服务与界面都以此属性为准拦截，见 VariablePollingService。
+    /// </remarks>
+    public bool CanRead => _access != VariableAccess.WriteOnly;
+
+    /// <summary>能否写入。只读点位（测量值）不可写。</summary>
+    public bool CanWrite => _access != VariableAccess.ReadOnly;
 
     private int _length = 2;
     /// <summary>读取字节数，传递给 gRPC ReadRequest.Length。默认 2 字节（对应 int16）。</summary>
@@ -98,8 +111,8 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// <summary>是否启用轮询读取。true = 由轮询服务按 ScanRateMs 周期自动读取。</summary>
     public bool IsPollingEnabled { get => _isPollingEnabled; set { _isPollingEnabled = value; Notify(); } }
 
-    private int _scanRateMs = 1000;
-    /// <summary>轮询间隔（毫秒），仅在 IsPollingEnabled 为 true 时生效。默认 1000ms。</summary>
+    private int _scanRateMs = 200;
+    /// <summary>轮询间隔（毫秒），仅在 IsPollingEnabled 为 true 时生效。默认 200ms。</summary>
     public int ScanRateMs { get => _scanRateMs; set { _scanRateMs = value; Notify(); } }
 
     private DateTime? _lastReadAt;
@@ -190,7 +203,8 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// <param name="dataType">数据类型。</param>
     /// <returns>数值类型（含浮点）为真；Bool / String 没有小数可言，为假。</returns>
     public static bool SupportsDecimals(VariableDataType dataType) =>
-        dataType is not (VariableDataType.Bool or VariableDataType.String);
+        dataType is not (VariableDataType.Bool or VariableDataType.String
+                         or VariableDataType.StringFp or VariableDataType.Hex);
 
     /// <summary>
     /// 用编辑表单的内容生成这条变量的新版本。
@@ -201,7 +215,7 @@ public sealed class VariableItem : INotifyPropertyChanged {
     /// <returns>新对象；本对象不动。</returns>
     /// <remarks>
     /// 此前编辑保存是拿表单新建的对象<b>整条替换</b>，表单上没有的字段全回到默认值：
-    /// 表格里开着的轮询被悄悄关掉、扫描周期回到 1000、模板标记丢失
+    /// 表格里开着的轮询被悄悄关掉、扫描周期回到 200、模板标记丢失
     /// （之后模板删掉这个功能时这行成了孤儿）。改个单位就这样，且没有任何提示。
     /// <para>
     /// 现在只改表单管的那几项，其余原样带过来。类型换成不支持小数的，小数位清零——

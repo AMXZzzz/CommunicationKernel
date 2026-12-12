@@ -47,6 +47,10 @@ public sealed record VariableReadOutcome(
 // 契约
 // ============================================================================
 
+/// <summary>点击写入时捕获的设备、点位和输入，同时用于实际 I/O 与操作回执。</summary>
+public sealed record VariableWriteRequest(
+    string RouteId, string Address, string Name, string DataType, int Length, int Decimals, VariableAccess Access, string Value);
+
 /// <summary>
 /// Web 端变量读写契约。页面与后台轮询器都只依赖本接口。
 /// </summary>
@@ -80,14 +84,17 @@ public interface IWebVariableService
     Task<(int Ok, int Total)> RefreshManyAsync(IReadOnlyList<WebVariable> rows, CancellationToken ct = default);
 
     /// <summary>
-    /// 把 <see cref="WebVariable.WriteText"/> 按设备字节序编码后写入。
+    /// 把本次操作提供的文本按设备字节序编码后写入。
     /// </summary>
     /// <remarks>
     /// 只读变量不发 I/O，直接返回 <c>READ_ONLY</c>；
     /// 编码失败（例如把 "abc" 当 Int16）同样不发 I/O，返回 <c>PARSE_ERROR</c>。
     /// 写成功记一条审计日志。
     /// </remarks>
-    Task<HostingOperationResult> WriteAsync(WebVariable row, CancellationToken ct = default);
+    Task<HostingOperationResult> WriteAsync(WebVariable row, string value, CancellationToken ct = default);
+
+    /// <summary>按页面已捕获的快照写入。</summary>
+    Task<HostingOperationResult> WriteAsync(VariableWriteRequest request, CancellationToken ct = default);
 
     /// <summary>
     /// 查询某条路由所配置的字节序，用于界面提示。
@@ -145,7 +152,8 @@ public sealed class WebVariableService : IWebVariableService
         if (r.Success)
             _store.ApplyRead(row.Id, r.DisplayValue, error: false);
         else
-            _store.ApplyRead(row.Id, r.ErrorCode, error: true);
+            _store.ApplyRead(row.Id, r.ErrorCode == "RouteBusy" && r.ErrorMessage.Contains("自由协议", StringComparison.Ordinal)
+                ? "自由协议收发中" : r.ErrorCode, error: true);
         return r;
     }
 
@@ -172,12 +180,18 @@ public sealed class WebVariableService : IWebVariableService
     {
         ArgumentNullException.ThrowIfNull(row);
 
+        if (row.IsRaw)
+            return new VariableReadOutcome(false, "RAW_CHANNEL", "请从该变量的「收发」接收数据", string.Empty);
         if (!row.CanRead)
             return new VariableReadOutcome(false, "WRITE_ONLY", row.Name + " 是只写点位，读不出有效值", string.Empty);
 
-        // 长度至少 1：0 会被部分协议判为非法请求而不是"读 0 个字节"
+        // 长度至少 1：0 会被部分协议判为非法请求而不是"读 0 个字节"。
+        // ReadLength 处理「声明长度 ≠ 线上字节数」的类型：松下 STRING[n]
+        // 还要多读 2 个字的长度头，这笔换算不能散落到各调用点。
         ReadResultDto result = await _session.Client
-            .ReadAsync(row.RouteId, row.Address, Math.Max(1, row.Length), ct)
+            .ReadAsync(
+                row.RouteId, row.Address,
+                Math.Max(1, ValueCodec.ReadLength(row.DataType, row.Length)), ct)
             .ConfigureAwait(false);
 
         if (!result.Success)
@@ -198,43 +212,47 @@ public sealed class WebVariableService : IWebVariableService
     }
 
     /// <inheritdoc />
-    public async Task<HostingOperationResult> WriteAsync(
-        WebVariable row, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(row);
+    public Task<HostingOperationResult> WriteAsync(WebVariable row, string value, CancellationToken ct = default) =>
+        WriteAsync(_store.CaptureWriteRequest(row, value), ct);
 
-        if (!row.CanWrite)
-            return HostingOperationResult.Fail("READ_ONLY", row.Name + " 是只读变量，不能写入");
+    /// <inheritdoc />
+    public async Task<HostingOperationResult> WriteAsync(VariableWriteRequest request, CancellationToken ct = default)
+    {
+        var (routeId, address, name, dataType, length, decimals, access, value) = request;
+        if (dataType == WebVariable.RawType)
+            return HostingOperationResult.Fail("RAW_CHANNEL", "请从该变量的「收发」发送报文");
+        if (!VariableAccessInfo.CanWrite(access))
+            return HostingOperationResult.Fail("READ_ONLY", name + " 是只读变量，不能写入");
 
         // 先把工程量换算回设备里的整数：填 50.4、配了 1 位小数，写下去的是 504
         if (!VariableScale.TryToRaw(
-                row.WriteText, row.DataType, row.Decimals, out string raw, out string scaleErr))
+                value, dataType, decimals, out string raw, out string scaleErr))
         {
             return HostingOperationResult.Fail("PARSE_ERROR", scaleErr);
         }
 
         // 先编码再发起 I/O：格式错误就没必要打扰 PLC
         if (!ValueCodec.TryEncode(
-                raw, row.DataType, row.Length,
-                out byte[] data, out string err, OrderOf(row.RouteId)))
+                raw, dataType, length,
+                out byte[] data, out string err, OrderOf(routeId)))
         {
             // 换算过就把换算结果一并说出来。否则操作员填的是 50.4，
             // 报错却在说 504000 超出范围，看不出这两个数是同一回事
-            string hint = VariableScale.IsActive(row.DataType, row.Decimals)
-                ? err + "（输入 " + row.WriteText.Trim() + " 按 " + row.Decimals + " 位小数换算为 " + raw + "）"
+            string hint = VariableScale.IsActive(dataType, decimals)
+                ? err + "（输入 " + value.Trim() + " 按 " + decimals + " 位小数换算为 " + raw + "）"
                 : err;
 
             return HostingOperationResult.Fail("PARSE_ERROR", hint);
         }
 
         WriteResultDto result = await _session.Client
-            .WriteAsync(row.RouteId, row.Address, data, ct)
+            .WriteAsync(routeId, address, data, ct)
             .ConfigureAwait(false);
 
         // 审计：谁在什么时候把哪个点位改成了什么，事后追查全靠这条。
         // 读取不记，否则日志会被轮询淹没
         if (result.Success)
-            _log.Info("Variables", "写入 " + row.Name + "（" + row.RouteId + " " + row.Address + "）= " + row.WriteText.Trim());
+            _log.Info("Variables", "写入 " + name + "（" + routeId + " " + address + "）= " + value.Trim());
 
         return result;
     }

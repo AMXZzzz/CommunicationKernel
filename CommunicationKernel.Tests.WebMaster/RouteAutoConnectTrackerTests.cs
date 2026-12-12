@@ -35,6 +35,22 @@ public class RouteAutoConnectTrackerTests {
         Assert.IsFalse(tracker.IsHeld("plc-1"));
     }
 
+    [TestMethod]
+    public void CardShowsCurrentAttemptAndRetryTimeUntilPauseOrRecovery() {
+        var clock = new Clock();
+        var tracker = new RouteAutoConnectTracker(() => clock.Now);
+        tracker.NoteFailure("A", "超时");
+        clock.Advance(10);
+        tracker.NoteFailure("A", "连接被拒绝");
+        Assert.AreEqual(new ConnectionFailure("连接被拒绝", clock.Now, clock.Now.AddSeconds(20)), tracker.GetFailure("a"));
+        tracker.Hold("A");
+        Assert.IsNull(tracker.GetFailure("a"));
+        tracker.Resume("A");
+        tracker.NoteFailure("A", "超时");
+        tracker.NoteSuccess("A");
+        Assert.IsNull(tracker.GetFailure("A"));
+    }
+
     // 退避 10 → 20 → 40 → 60 秒，之后一直 60 秒封顶
     [TestMethod]
     public void Failures_BackOff_10_20_40_ThenCapAt60() {

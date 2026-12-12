@@ -36,27 +36,50 @@ public static class HostingComposition {
 
     /// <summary>注册路由装配、引擎、gRPC。调用方再 MapEndpoints。</summary>
     public static void AddServices (IServiceCollection services, IConfiguration configuration) {
+        //! web app 增加图表
         services.AddGrpc();
 
+        //! 注册DI容器 - 设备管理对象
+        services.AddSingleton(_ => new RouteConnectionControl(
+            configuration["EngineRuntime:PausedRoutesFile"] ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CommunicationKernel", "paused-routes.json")));
+
+        //! 注册DI容器 - 插件管理对象
         services.AddSingleton<IRouteAssemblyService>(sp => {
+
+            //! 获取 插件路径 配置 
             string pluginDirectorySetting = configuration["EngineRuntime:PluginDirectory"] ?? "plugins";
+
+            //! 获取解析超时时间配置
             int defaultSerialIntervalMs = int.TryParse(
                     configuration["EngineRuntime:DefaultSerialMinIoIntervalMs"], out int value)
                 ? value
                 : 15;
+
+            //! 解析插件路径
             string resolvedPluginDirectory = Path.IsPathRooted(pluginDirectorySetting)
                 ? pluginDirectorySetting
                 : Path.Combine(AppContext.BaseDirectory, pluginDirectorySetting);
+
+            //! 返回插件管理器对象 
             return new PluginRouteAssemblyService(
                 pluginDirectory: resolvedPluginDirectory,
                 defaultSerialMinIoIntervalMs: defaultSerialIntervalMs,
                 loggerFactory: sp.GetRequiredService<ILoggerFactory>());
         });
 
+        //! 注册DI路由管理对象
         services.AddSingleton<IConnectionRouter>(sp =>
             new ConnectionRouter(sp.GetService<ILogger<ConnectionRouter>>()));
+
+        //! 并发读取对象
         services.AddSingleton<IReadCoordinator, ReadCoordinator>();
+
+        //! 串行读对象
         services.AddSingleton<IRouterOrchestrator, RouterOrchestrator>();
+
+        //! 读写引擎
         services.AddSingleton<EngineRuntime>();
     }
 
@@ -65,17 +88,29 @@ public static class HostingComposition {
         options.Protocols = HttpProtocols.Http2;
 
     /// <summary>映射 HostingApi。WebMaster 的 / 仍归 Blazor，不要在这里 MapGet。</summary>
-    public static void MapEndpoints (WebApplication app) =>
-        app.MapGrpcService<HostingGrpcService>();
+    public static void MapEndpoints(WebApplication app) => MapEndpoints(app, null);
+
+    /// <summary>内嵌 Web 宿主只允许通过专用的本机端口调用设备控制服务。</summary>
+    public static void MapEndpoints(WebApplication app, int? embeddedGrpcPort) {
+        var access = new GrpcControlAccess(embeddedGrpcPort, app.Configuration["Hosting:RemoteAccessToken"]);
+        app.MapGrpcService<HostingGrpcService>().Add(endpoint => {
+            var handle = endpoint.RequestDelegate!;
+            endpoint.RequestDelegate = context => access.DispatchAsync(context, handle);
+        });
+    }
 
     /// <summary>
     /// 立刻构造引擎并预热插件。返回已加载的协议 ID。
     /// 不预热的话，插件要等到第一笔 gRPC 才加载，无人值守现场会「服务在跑、一个协议都没有」。
     /// </summary>
     public static IReadOnlyList<string> Warmup (WebApplication app) {
+
+        //! 实例化
         _ = app.Services.GetRequiredService<EngineRuntime>();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Hosting.App.Startup");
         var assemblyService = app.Services.GetRequiredService<IRouteAssemblyService>();
+
+        //! 获取插件
         var protocols = assemblyService.GetAvailableProtocols();
         if (protocols.Count == 0) {
             logger.LogError(
@@ -84,9 +119,10 @@ public static class HostingComposition {
             return Array.Empty<string>();
         }
 
-        string[] ids = protocols.Select(p => p.ProtocolId).ToArray();
-        logger.LogInformation("已加载 {Count} 个协议：{Protocols}",
-            ids.Length, string.Join(", ", ids));
+        //! 获取协议字符
+        string[] ids = prot
+            ocols.Select(p => p.ProtocolId).ToArray();
+        logger.LogInformation("已加载 {Count} 个协议：{Protocols}",ids.Length, string.Join(", ", ids));
         return ids;
     }
 }

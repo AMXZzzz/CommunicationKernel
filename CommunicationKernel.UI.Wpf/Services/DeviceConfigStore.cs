@@ -91,6 +91,9 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             /// <summary>波特率，TCP 路由为 0。</summary>
             public int    BaudRate      { get; set; }
+            public string Parity { get; set; } = "None";
+            public int DataBits { get; set; } = 8;
+            public string StopBits { get; set; } = "1";
 
             /// <summary>
             /// 最小 I/O 间隔（毫秒）。0 表示交由引擎按介质取默认值，见
@@ -209,6 +212,9 @@ namespace CommunicationKernel.UI.Wpf.Services
                     StationNo         = info.StationNo,
                     SerialPort        = info.SerialPort,
                     BaudRate          = info.BaudRate,
+                    Parity = info.Parity,
+                    DataBits = info.DataBits,
+                    StopBits = info.StopBits,
                     MinIoIntervalMs   = info.MinIoIntervalMs,
                     ByteOrder         = info.ByteOrder,
                     Name              = info.Name,

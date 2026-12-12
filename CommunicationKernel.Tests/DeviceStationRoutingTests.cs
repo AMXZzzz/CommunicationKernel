@@ -211,7 +211,7 @@ public class StationFallbackTests
 [TestClass]
 public class ProtocolDriverContextTests
 {
-    // MEWTOCOL 帧头 '%' + 两位十六进制站号：23 → 0x17
+    // MEWTOCOL 帧头 '%' + 两位十进制站号：23 → "23"
     [TestMethod]
     public void MewtocolFactory_StationFromContext_AppliedToCleanAddress()
     {
@@ -225,16 +225,19 @@ public class ProtocolDriverContextTests
         // ============================================================================
         // Act
         // ============================================================================
-        // 干净地址构建出的帧应携带设备级站号 23（十六进制 "17"）
+        // 干净地址构建出的帧应携带设备级站号 23
         var frame = driver.BuildReadFrame("DT100", 2);
 
         // ============================================================================
         // Assert
         // ============================================================================
+        // 这条曾经断言 "%17#"，即把站号按十六进制写。站号 1 时两种写法一样，
+        // 所以单站现场看不出来；站号 ≥ 10 的多站链路上会读写到另一个物理站，
+        // 而且对方往往真的应答，全程 Success = true。完整口径见 MewtocolFrame.Frame。
         Assert.IsTrue(frame.Success);
         string text = System.Text.Encoding.ASCII.GetString(frame.Value);
-        StringAssert.StartsWith(text, "%17#",
-            "MEWTOCOL 帧头应为 '%' + 两位十六进制站号，23 → 0x17");
+        StringAssert.StartsWith(text, "%23#",
+            "MEWTOCOL 帧头应为 '%' + 两位十进制站号，23 → \"23\"");
     }
 
     // 未传 Context 时回落到站号 1，帧头为 %01#

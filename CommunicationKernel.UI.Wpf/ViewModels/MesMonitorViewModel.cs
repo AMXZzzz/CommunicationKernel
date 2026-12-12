@@ -227,10 +227,10 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
     /// <summary>离线数：离线工站 + 读值陈旧的离散设备。</summary>
     public int OfflineCount { get; private set; }
 
-    /// <summary>未确认的报警条数。</summary>
+    /// <summary>当前仍然成立的报警条数，已确认的也算在内。</summary>
     public int ActiveAlarmCount { get; private set; }
 
-    /// <summary>有未确认报警时「活动报警」那一格要变红。</summary>
+    /// <summary>有报警成立时「活动报警」那一格要变红，确认过也照样红。</summary>
     public bool HasActiveAlarm => ActiveAlarmCount > 0;
 
     // =========================================================================
@@ -258,6 +258,22 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
 
     /// <summary>活动报警条数。</summary>
     public int AlarmCount => Alarms.Count;
+
+    /// <summary>
+    /// 报警记录：已经恢复的报警，新的在前。
+    /// </summary>
+    /// <remarks>
+    /// 报警一恢复，活动列表就空了——事后想查「刚才那条是什么、响了多久」无从查起。
+    /// 记录落在 <c>alarm-log.json</c>，重启后还在：真正要查它的时候往往已经是下一班了。
+    /// </remarks>
+    public IReadOnlyList<MesAlarmLog> History { get; private set; } = new List<MesAlarmLog>();
+
+    /// <summary>没有记录时整块不显示。</summary>
+    public Visibility HistoryVisibility =>
+        History.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>记录区标题。</summary>
+    public string HistoryHeader => "报警记录 · " + History.Count + " 条（最多留 200 条）";
 
     /// <summary>报警摘要，形如「严重 1 · 预警 2」。</summary>
     public string AlarmSummary {
@@ -564,6 +580,15 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         OfflineCount = snap.OfflineCount;
         ActiveAlarmCount = snap.ActiveAlarmCount;
 
+        // 只在真的变了才换引用：每帧都换，整个记录列表会跟着重画，
+        // 而刷新是按轮询周期来的
+        if (HistoryChanged(snap.History)) {
+            History = snap.History;
+            OnPropertyChanged(nameof(History));
+            OnPropertyChanged(nameof(HistoryVisibility));
+            OnPropertyChanged(nameof(HistoryHeader));
+        }
+
         _feed = snap.Feed;
         _lastDataAt = snap.LastDataAt;
         _pollText = snap.PollText;
@@ -611,7 +636,8 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
             }
 
             MesHold hold = _control.Holds.FirstOrDefault(h => h.LineId == l.Id);
-            int alarms = snap.Alarms.Count(a => a.LineId == l.Id && !a.Acked);
+            // 不过滤已确认：确认只是「有人看到了」，故障还在时徽标就得一直挂着
+            int alarms = snap.Alarms.Count(a => a.LineId == l.Id);
 
             block.Apply(l, hold, alarms);
             block.SetSoloCollapsed(_collapsedSolo.Contains(l.Id));
@@ -831,6 +857,22 @@ public sealed class MesMonitorViewModel : ViewModelBase, IDisposable {
         Rebuild();
     }
 
+    /// <summary>
+    /// 记录列表是不是真的变了。
+    /// </summary>
+    /// <remarks>
+    /// 比条数 + 首条引用：记录条目生成之后就不再改动，而且新的总是插在最前，
+    /// 所以这两样一致就说明没有新记录。逐条比对没必要，每个轮询周期都要跑一次。
+    /// </remarks>
+    /// <param name="incoming">这一帧的记录。</param>
+    private bool HistoryChanged(IReadOnlyList<MesAlarmLog> incoming) {
+        if (incoming == null) return History.Count > 0;
+        if (incoming.Count != History.Count) return true;
+        if (incoming.Count == 0) return false;
+
+        return !ReferenceEquals(incoming[0], History[0]);
+    }
+
     /// <summary>确认全部报警。</summary>
     private void AckAll() {
         foreach (AlarmTile a in Alarms.ToList())
@@ -987,7 +1029,7 @@ public sealed class LineBlock : ViewModelBase {
     /// <summary>那句话的可见性。</summary>
     public Visibility WhyVisibility => WhyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>这条线上的未确认报警数。</summary>
+    /// <summary>这条线上仍然成立的报警数。</summary>
     public int AlarmCount { get; private set; }
 
     /// <summary>有未确认报警时整块描红边。</summary>
@@ -1073,7 +1115,7 @@ public sealed class LineBlock : ViewModelBase {
     /// <summary>用新快照刷新这一条线。</summary>
     /// <param name="l">产线快照。</param>
     /// <param name="hold">这条线上的保持；没有时为 null。</param>
-    /// <param name="alarmCount">这条线上的未确认报警数。</param>
+    /// <param name="alarmCount">这条线上仍然成立的报警数。</param>
     public void Apply(MesLine l, MesHold hold, int alarmCount) {
         Id = l.Id;
         Source = l;
@@ -1125,10 +1167,12 @@ public sealed class LineBlock : ViewModelBase {
             return;
         }
 
-        if (hold == null || (hold.StartHeld == 0 && hold.StopHeld == 0)) {
+        if (hold == null || l.State is MesState.Unknown or MesState.Offline || (hold.StartHeld == 0 && hold.StopHeld == 0)) {
             Badge = FromState(l.State);
             BadgeText = MesDisplay.Code(l.State);
-            BadgeWhy = "这条线现在没有保持中的指令，徽标显示的是状态点位读回来的状态。"
+            BadgeWhy = l.State is MesState.Unknown or MesState.Offline
+                ? "正在等待新鲜的状态读数。"
+                : "这条线现在没有保持中的指令，徽标显示的是状态点位读回来的状态。"
                 + "按「启动」或「停止」之后，MES 会一直把这条线维持在那个状态上。";
             return;
         }
@@ -1323,6 +1367,11 @@ public sealed class StationTile : ViewModelBase {
     /// <summary>该站活动报警数。</summary>
     public int AlarmCount { get; private set; }
 
+    /// <summary>这些报警里有没有「严重」。角标据此选红还是橙。</summary>
+    /// <remarks>两级一个颜色的话，配了级别等于没配——远看一眼工艺流，
+    /// 分不出哪站是「要停机」哪站是「留意一下」。</remarks>
+    public bool AlarmCritical { get; private set; }
+
     /// <summary>没有报警时不显示角标。</summary>
     public Visibility AlarmVisibility => AlarmCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1368,6 +1417,7 @@ public sealed class StationTile : ViewModelBase {
         State = s.State;
         SubText = s.SubText.Length > 0 ? s.SubText : "—";
         AlarmCount = s.AlarmCount;
+        AlarmCritical = s.AlarmCritical;
         StartLit = held == MesCommand.Start;
         StopLit = held == MesCommand.Stop;
         StartReason = s.Controls.Start.Reason;
@@ -1377,7 +1427,7 @@ public sealed class StationTile : ViewModelBase {
         ConnectorVisibility = hasPrev ? Visibility.Visible : Visibility.Collapsed;
         ConnectorState =
             s.State == MesState.Alarm ? MesState.Alarm
-            : s.State == MesState.Offline || prev == MesState.Offline ? MesState.Offline
+            : s.State is MesState.Offline or MesState.Unknown || prev is MesState.Offline or MesState.Unknown ? MesState.Offline
             : MesState.Run;
 
         OnPropertyChanged(string.Empty);
@@ -1491,7 +1541,8 @@ public sealed class AlarmTile : ViewModelBase {
             ? a.LineName + " · 第 " + (a.StationIndex + 1) + " 站 " + a.StationName
             : a.LineName;
 
-        When = a.RaisedAt + " · 已持续 " + a.DurationText;
+        When = a.RaisedAt + " · 已持续 " + a.DurationText
+            + (a.Observation.Length > 0 ? " · " + a.Observation : "");
 
         Related.Clear();
         foreach (MesRelatedValue r in a.Related) Related.Add(r);

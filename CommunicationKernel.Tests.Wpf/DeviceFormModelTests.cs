@@ -140,7 +140,13 @@ public class DeviceFormModelTests
     {
         DeviceFormModel f = new DeviceFormModel();
         f.Load(SavedMew(), false, Array.Empty<ProtocolDescriptorDto>());
-        Assert.IsNull(f.Protocol);
+
+        // 清单还没到：用占位项顶住，协议 ID 原样保留。
+        // 此前这里是 null / 落到清单第一个，人在这一刻点保存就把设备协议改掉了——
+        // 下面那条 Build 断言覆盖的是「清单到了之后」，这一条补的是「清单还没到」
+        Assert.AreEqual("mewtocol-com", f.Protocol.ProtocolId, "清单未到时也不能丢掉原协议");
+        Assert.AreEqual("mewtocol-com", f.Build(new DeviceFormText { Name = "松下1" }).Protocol,
+            "清单未到就保存，协议必须还是它自己");
 
         f.SetProtocols(new[] { ModbusTcp(), MewCom() });
 
@@ -183,7 +189,8 @@ public class DeviceFormModelTests
     {
         DeviceFormModel f = new DeviceFormModel();
         f.Load(SavedMew("BADC"), false, new[] { ModbusTcp() });
-        Assert.AreEqual("modbus-tcp", f.Protocol.ProtocolId, "暂时只能落到第一个");
+        Assert.AreEqual("mewtocol-com", f.Protocol.ProtocolId,
+            "清单里暂时没有它，用占位项保住原协议，而不是落到第一个（那会在保存时改掉设备）");
 
         f.SetProtocols(new[] { ModbusTcp(), MewCom() });
 
@@ -264,6 +271,18 @@ public class DeviceFormModelTests
     }
 
     [TestMethod]
+    public void 旧串口停止位名称经过编辑保存仍是两位()
+    {
+        var form = new DeviceFormModel();
+        var input = new DeviceInfo { TransportKind = "Serial", Protocol = MewCom().ProtocolId, Parity = "Even", DataBits = 7, StopBits = "Two" };
+        form.Load(input, false, new[] { MewCom() });
+        var saved = form.Build(DeviceFormModel.TextOf(input));
+        Assert.AreEqual("Even", saved.Parity);
+        Assert.AreEqual(7, saved.DataBits);
+        Assert.AreEqual("2", saved.StopBits);
+    }
+
+    [TestMethod]
     public void 构建_以太网_端口缺省_不带帧间静默与串口参数()
     {
         DeviceFormModel f = new DeviceFormModel();
@@ -337,5 +356,62 @@ public class DeviceFormModelTests
         foreach (ByteOrderOption o in DeviceFormModel.ByteOrders)
             Assert.AreEqual(o.Code, DeviceFormModel.ByteOrders[DeviceFormModel.ByteOrderIndex(DeviceFormModel.ByteOrderCode(o.Label))].Code);
         Assert.AreEqual(0, DeviceFormModel.ByteOrderIndex("??"));
+    }
+
+    // ========================================================================
+    // 填错的端口不替人改
+    // ========================================================================
+
+    /// <summary>
+    /// 端口填 0：原样带出，不替人换成 502。
+    /// </summary>
+    /// <remarks>
+    /// 此前会被 PositiveOr 悄悄换掉，上层校验因此看不到原始输入，
+    /// 人以为存的是自己填的那个数，直到连上另一台设备才发现。
+    /// 「没填」用默认值是便利，「填了 0」用默认值是代他做决定。
+    /// </remarks>
+    [TestMethod]
+    public void 构建_端口填零_原样带出交给上层校验()
+    {
+        DeviceFormModel f = new DeviceFormModel();
+        f.Load(null, true, new[] { ModbusTcp() });
+
+        DeviceInfo d = f.Build(new DeviceFormText {
+            Name = "PLC", Ip = "10.0.0.1", Port = "0", StationNo = "1",
+        });
+
+        Assert.AreEqual(0, d.Port, "填了 0 就是 0，不能悄悄换成默认端口");
+    }
+
+    /// <summary>端口没填：仍然用默认值兜底，这是便利，不是代做决定。</summary>
+    [TestMethod]
+    public void 构建_端口留空_仍用默认值()
+    {
+        DeviceFormModel f = new DeviceFormModel();
+        f.Load(null, true, new[] { ModbusTcp() });
+
+        DeviceInfo d = f.Build(new DeviceFormText {
+            Name = "PLC", Ip = "10.0.0.1", Port = "", StationNo = "1",
+        });
+
+        Assert.AreEqual(DeviceFormModel.DefaultPort, d.Port);
+    }
+
+    /// <summary>端口填的不是数字：当打错字处理，回落默认值。</summary>
+    /// <remarks>
+    /// 与「填 0」区别对待：那串字符没有任何数字意图，是手滑；
+    /// 而 0 是人确实填了一个数。
+    /// </remarks>
+    [TestMethod]
+    public void 构建_端口非数字_回落默认值()
+    {
+        DeviceFormModel f = new DeviceFormModel();
+        f.Load(null, true, new[] { ModbusTcp() });
+
+        DeviceInfo d = f.Build(new DeviceFormText {
+            Name = "PLC", Ip = "10.0.0.1", Port = "abc", StationNo = "1",
+        });
+
+        Assert.AreEqual(DeviceFormModel.DefaultPort, d.Port);
     }
 }

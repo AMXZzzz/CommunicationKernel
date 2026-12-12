@@ -16,9 +16,7 @@
 //   下一个节拍（几秒后）它就自己连回去了。现场检修时要让上位机松开串口，
 //   结果它反复抢回去，比不能断开更糟。
 //
-// 保持只在内存里:
-//   程序重启后一律照常自动连接。这是「打开就能用」的本意——
-//   人断开是为了这一次检修、换线，不是要把设备永久停用；真不要了就删掉它。
+// 本地缓存用于卡片显示和重试，宿主统一维护暂停状态并将其持久化。
 // -----------------------------------------------------------------------------
 
 using System;
@@ -26,6 +24,9 @@ using System.Collections.Generic;
 
 namespace CommunicationKernel.UI.WebMaster.Services
 {
+    /// <summary>尚未注册的设备最近一次连接错误及下次自动尝试的时间，均为 UTC。</summary>
+    public sealed record ConnectionFailure(string Reason, DateTime At, DateTime NextAt);
+
     /// <summary>
     /// 后台自动连接的记账：人工断开的保持，与连不上时的退避。线程安全。
     /// </summary>
@@ -50,7 +51,7 @@ namespace CommunicationKernel.UI.WebMaster.Services
             public int Failures;
 
             /// <summary>下一次可以再试的时刻。</summary>
-            public DateTime NextAt;
+            public ConnectionFailure Last = default!;
         }
 
         /// <param name="clock">时间源，默认 <see cref="DateTime.UtcNow"/>。</param>
@@ -62,6 +63,26 @@ namespace CommunicationKernel.UI.WebMaster.Services
         // ============================================================================
         // 人工断开的保持
         // ============================================================================
+
+        public bool HostTracksPauses { get; private set; }
+
+        /// <summary>成功查询到支持暂停的宿主后，用它的状态替换客户端缓存。</summary>
+        public bool ApplyHostPauses(IReadOnlyList<string> paused)
+        {
+            lock (_gate)
+            {
+                HostTracksPauses = paused != null;
+                if (paused == null) return false;
+                if (_held.SetEquals(paused)) return false;
+                _held.Clear();
+                foreach (var id in paused)
+                {
+                    _held.Add(id);
+                    _retry.Remove(id);
+                }
+                return true;
+            }
+        }
 
         /// <summary>这条路由是不是被人手动断开了。</summary>
         /// <param name="routeId">路由 ID；空值一律 false。</param>
@@ -146,7 +167,8 @@ namespace CommunicationKernel.UI.WebMaster.Services
             var alive = new HashSet<string>(keep ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             lock (_gate)
             {
-                _held.RemoveWhere(id => !alive.Contains(id));
+                if (!HostTracksPauses)
+                    _held.RemoveWhere(id => !alive.Contains(id));
                 foreach (string id in new List<string>(_retry.Keys))
                 {
                     if (!alive.Contains(id)) _retry.Remove(id);
@@ -185,7 +207,7 @@ namespace CommunicationKernel.UI.WebMaster.Services
                 if (_held.Contains(routeId)) return false;
 
                 // 没有记录 = 头一回见它不在线，立刻试
-                return !_retry.TryGetValue(routeId, out Retry? r) || _clock() >= r.NextAt;
+                return !_retry.TryGetValue(routeId, out Retry? r) || _clock() >= r.Last.NextAt;
             }
         }
 
@@ -193,8 +215,9 @@ namespace CommunicationKernel.UI.WebMaster.Services
         /// 记一次连接失败，并把下次重试往后推。
         /// </summary>
         /// <param name="routeId">路由 ID。</param>
+        /// <param name="reason">给设备卡片显示的失败原因。</param>
         /// <returns>连续失败次数（含这一次），交给 <see cref="ShouldLog"/> 决定写不写日志。</returns>
-        public int NoteFailure(string routeId)
+        public int NoteFailure(string routeId, string reason = "")
         {
             if (string.IsNullOrWhiteSpace(routeId)) return 0;
             lock (_gate)
@@ -206,9 +229,16 @@ namespace CommunicationKernel.UI.WebMaster.Services
                 }
 
                 r.Failures++;
-                r.NextAt = _clock() + BackoffFor(r.Failures);
+                var now = _clock();
+                r.Last = new(reason, now, now + BackoffFor(r.Failures));
                 return r.Failures;
             }
+        }
+
+        /// <summary>同一次失败的原因和时间须一起读，防止页面把两次尝试拼在一起。</summary>
+        public ConnectionFailure? GetFailure(string routeId)
+        {
+            lock (_gate) return _retry.TryGetValue(routeId, out var retry) ? retry.Last : null;
         }
 
         /// <summary>

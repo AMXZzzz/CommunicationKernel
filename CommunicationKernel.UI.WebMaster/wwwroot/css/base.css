@@ -577,6 +577,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 /* 点遮罩关闭：各页都是在这个元素上挂 @onclick="关闭"。
    「按住拖选文字、拖到弹窗外松手就被关掉」由 js/app.js 统一截住，
    只放行按下和松开都落在遮罩上的那一下——新写弹窗不用管这件事。 */
+ck-modal-frame { display: contents; }
+dialog.add-form-overlay { box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: inherit; }
+dialog.add-form-overlay:not([open]) { display: none; }
+dialog.add-form-overlay::backdrop { background: transparent; }
+
 .add-form-overlay {
     position: fixed;
     inset: 0;
@@ -1789,6 +1794,15 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     font-size: 12.5px;
 }
 
+.var-detail .variable-ops-col { width: 164px; }
+.var-detail .name .row-device { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); white-space: normal; overflow-wrap: anywhere; }
+.var-detail .row-write { flex: 1; min-width: 0; }
+.var-detail .write-receipt { margin-top: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.var-detail .write-receipt.pending { color: var(--text-muted); }
+.var-detail .write-receipt.success { color: var(--success-ink); }
+.var-detail .write-receipt.unknown { color: var(--warning-ink); }
+.var-detail .write-receipt.error { color: var(--danger-ink); }
+
 /* 轮询开关：圆点表示开关，按钮文字是周期毫秒数 */
 .btn-sm.toggle::before { content: "○ "; }
 .btn-sm.toggle.on { color: var(--success-ink); border-color: var(--success); }
@@ -2127,6 +2141,19 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     text-align: left;
 }
 .page-mes .alarm-chip:hover { background: rgba(239, 68, 68, .18); }
+/* 预警：整块换成橙，不只是换个图标颜色。
+   边框、底色、图标一起换，余光扫过就能分出来 */
+.page-mes .alarm-chip.warn {
+    border-color: var(--warning);
+    background: rgba(245, 158, 11, .1);
+}
+.page-mes .alarm-chip.warn:hover { background: rgba(245, 158, 11, .18); }
+.page-mes .alarm-chip.warn .ic { background: var(--warning); color: #1a1a1a; }
+
+/* 报警规则编辑里的「级别」下拉：选完之后整条规则要能一眼看出轻重。
+   原生 option 没法逐项上色，所以给下拉本身上色 */
+select.sev-pick.crit { color: var(--danger-ink); border-color: rgba(239, 68, 68, .5); }
+select.sev-pick.warn { color: var(--warning-ink); border-color: rgba(245, 158, 11, .5); }
 .page-mes .alarm-chip .ic {
     flex: none;
     width: 18px;
@@ -2243,6 +2270,9 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     font-size: 10px;
     font-weight: 700;
 }
+/* 预警用橙、严重用红。两级一个颜色的话，配了级别等于没配——
+   远远看一眼产线图，分不出哪站是「要停机」哪站是「留意一下」 */
+.page-mes .st .alm.warn { background: var(--warning); color: #1a1a1a; }
 
 /* ------------------------------------------------------- 线内离散设备 */
 .page-mes .solo { margin: 0 16px 14px; border-top: 1px dashed var(--border); }
@@ -2400,7 +2430,28 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
 .page-mes .dr-hd .x:hover, .page-mes .dt-hd .x:hover { color: var(--text); }
 
 .page-mes .dr-list { flex: 1; min-height: 0; overflow: auto; }
-.page-mes .al { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+/* 左侧色条：严重红、预警橙。原先两级只差一个 8px 的小圆点，
+   一屏十几条滚下来根本分不出轻重 */
+.page-mes .al {
+    padding: 12px 16px 12px 13px;
+    border-bottom: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+}
+.page-mes .al.warn { border-left-color: var(--warning); }
+
+/* 报警记录区：已恢复的压暗、色条转灰，和还在响的那些一眼分得开 */
+.page-mes .al-sec {
+    padding: 10px 16px 6px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-dim);
+}
+.page-mes .al-sec .note { margin-left: 8px; font-weight: 400; color: var(--text-muted); }
+.page-mes .al.done { opacity: .62; border-left-color: var(--border); }
+.page-mes .al.done .t i { background: var(--text-muted); }
+.page-mes .al.done.warn .t i { background: var(--warning); opacity: .7; }
 .page-mes .al .t { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .page-mes .al .t i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
 .page-mes .al.warn .t i { background: var(--warning); }
@@ -3291,3 +3342,18 @@ input[readonly] { background: #171717; color: var(--text-muted); cursor: not-all
     margin-top: 10px;
 }
 .page-lines .pm-add .warn { font-size: 11.5px; color: var(--warning-ink); }
+
+/* 变量行的收发窗口；日志单独滚动，打开时能看到发送区。 */
+.raw-dialog { width: min(900px, 100%); max-height: 100%; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.raw-dialog .form-hd { padding: 12px 16px; margin: 0; }
+.raw-dialog .raw-title { font-size: 15px; margin: 0; }
+.raw-marker-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+.raw-marker-fields input { width: 100%; min-width: 0; margin-top: 4px; }
+.var-table td.raw-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raw-workspace { padding: 16px; display: grid; gap: 16px; overflow: auto; }
+.raw-panel { min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.raw-panel .toolbar { height: auto; min-height: var(--toolbar-h); flex-wrap: wrap; gap: 12px; }
+.raw-panel label { display: inline-flex; align-items: center; gap: 6px; }
+.raw-received, .raw-payload { display: block; width: 100%; margin: 0; padding: 12px 16px; box-sizing: border-box; font-family: var(--font-mono); }
+.raw-received { height: clamp(12rem, 32vh, 24rem); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-payload { min-height: 6rem; resize: vertical; border: 0; background: transparent; color: inherit; }

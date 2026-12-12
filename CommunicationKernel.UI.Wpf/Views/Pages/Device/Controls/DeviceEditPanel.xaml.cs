@@ -337,6 +337,12 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
             txtIp.Text        = text.Ip;
             txtPort.Text      = text.Port;
             cmbBaudRate.Text  = text.BaudRate;
+            cmbParity.ItemsSource = new[] { "None", "Even", "Odd", "Mark", "Space" };
+            cmbDataBits.ItemsSource = new[] { 5, 6, 7, 8 };
+            cmbStopBits.ItemsSource = new[] { "1", "1.5", "2" };
+            cmbParity.SelectedItem = text.Parity;
+            cmbDataBits.SelectedItem = text.DataBits;
+            cmbStopBits.SelectedItem = text.StopBits;
             txtMinIo.Text     = text.MinIoIntervalMs;
             txtStationNo.Text = text.StationNo;
 
@@ -370,6 +376,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Device {
                 // 取 Text 而非 SelectedItem——下拉框是可编辑的，手工输入的设备名同样要保留
                 SerialPort      = cmbSerialPort.Text,
                 BaudRate        = cmbBaudRate.Text,
+                Parity          = (string)cmbParity.SelectedItem ?? "None",
+                DataBits        = cmbDataBits.SelectedItem is int bits ? bits : 8,
+                StopBits        = (string)cmbStopBits.SelectedItem ?? "1",
                 MinIoIntervalMs = txtMinIo.Text,
                 StationNo       = txtStationNo.Text,
             });

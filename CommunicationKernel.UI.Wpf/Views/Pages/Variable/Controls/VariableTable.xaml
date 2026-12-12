@@ -1,36 +1,110 @@
 ﻿<!--
   文件: VariableTable.xaml
   层级: UI 层 — WPF Views
-  作用: 变量表：筛选页签、行列表、底栏计数与读写说明。
+  作用: 变量表：筛选页签、搜索、行列表、底栏计数与读写说明。
+
+  列与页签按 Web 版对齐（两端代码独立，对齐的是行为不是实现）：
+    页签  全部 / 轮询中 / 有错误 —— 现场排查时问的是「哪些在读」「哪些读不到」，
+          而不是「哪些只读」；按权限分页签在配置阶段才有用，运行阶段没人看。
+    列    名称 地址 类型 字节 当前值 刷新 写入 轮询 操作
+          「字节」和「刷新」是值对不对的两个前提：字节数错了解释就错，
+          值正确但已是十几秒前的，和读失败一样危险却不会标红。
 -->
 <UserControl x:Class="CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls.VariableTable"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FocusVisualStyle="{x:Null}">
 
+    <UserControl.Resources>
+        <!-- 当前值：错误红 / 陈旧灰 / 正常亮。
+             三态要分得开——陈旧与正常都「有值」，但陈旧的那个不能当现场实况用 -->
+        <Style x:Key="VarValueText" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Primary}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ValueState}" Value="err">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ValueState}" Value="stale">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 刷新年龄：超过陈旧判据变色，提示这个值已经不新了 -->
+        <Style x:Key="VarAgeText" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding AgeIsStale}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Warning}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 轮询按钮：显示周期而不是勾选框。
+             勾选框只能表达开/关，而现场真正要核对的是「这条多久读一次」 -->
+        <Style x:Key="VarPollBtn" TargetType="Button" BasedOn="{StaticResource SF.Style.SmallButton}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PollOn}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Success}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 删除按钮：模板行不能单条删，置灰而不是隐藏——
+             隐藏会让这一行少一个按钮，「读」「编辑」随之右移，整列参差不齐 -->
+        <Style x:Key="VarDeleteBtn" TargetType="Button" BasedOn="{StaticResource SF.Style.SmallButton}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanDelete}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Error}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
     <DockPanel>
-        <!-- 筛选 -->
+        <!-- 顶栏：筛选页签 + 搜索 -->
         <Border DockPanel.Dock="Top"
                 BorderBrush="{StaticResource SF.Brush.Var.PanelBorder}"
                 BorderThickness="0,0,0,1"
                 Background="{StaticResource SF.Brush.Var.HeaderBg}">
-            <StackPanel Orientation="Horizontal">
-                <RadioButton x:Name="tabAll" Content="全部 (0)" IsChecked="True"
-                             Style="{StaticResource SF.Style.VarFilterTab}"
-                             Checked="Filter_Checked" Tag="All"/>
-                <RadioButton x:Name="tabRead" Content="只读 (0)"
-                             Style="{StaticResource SF.Style.VarFilterTab}"
-                             Checked="Filter_Checked" Tag="Read"/>
-                <RadioButton x:Name="tabWrite" Content="可写 (0)"
-                             Style="{StaticResource SF.Style.VarFilterTab}"
-                             Checked="Filter_Checked" Tag="Write"/>
-                <RadioButton x:Name="tabStatus" Content="状态点 (0)"
-                             Style="{StaticResource SF.Style.VarFilterTab}"
-                             Checked="Filter_Checked" Tag="状态点"/>
-                <RadioButton x:Name="tabData" Content="监控数据 (0)"
-                             Style="{StaticResource SF.Style.VarFilterTab}"
-                             Checked="Filter_Checked" Tag="监控数据"/>
-            </StackPanel>
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <RadioButton x:Name="tabAll" Content="全部 (0)" IsChecked="True"
+                                 Style="{StaticResource SF.Style.VarFilterTab}"
+                                 Checked="Filter_Checked" Tag="All"/>
+                    <RadioButton x:Name="tabPolling" Content="轮询中 (0)"
+                                 Style="{StaticResource SF.Style.VarFilterTab}"
+                                 Checked="Filter_Checked" Tag="Polling"/>
+                    <RadioButton x:Name="tabError" Content="有错误 (0)"
+                                 Style="{StaticResource SF.Style.VarFilterTab}"
+                                 Checked="Filter_Checked" Tag="Error"/>
+                </StackPanel>
+
+                <!-- 名称与地址一起搜：现场既会按功能名找（「频率给定」），
+                     也会拿着 PLC 程序里的地址反查（「DT100」），两种都得中 -->
+                <TextBox x:Name="txtSearch" Width="200" Height="26"
+                         HorizontalAlignment="Right" VerticalAlignment="Center"
+                         Margin="0,0,12,0"
+                         Style="{StaticResource SF.Style.DialogTextBox}"
+                         Tag="搜索名称 / 地址"
+                         ToolTip="按名称或地址过滤，不区分大小写"
+                         TextChanged="Search_TextChanged"/>
+                <DockPanel Grid.Row="1" Margin="8,2,12,6">
+                    <Button x:Name="btnReadVisible" Content="批量读取" DockPanel.Dock="Left"
+                            Style="{StaticResource SF.Style.SmallButton}" IsEnabled="False"
+                            ToolTip="读取当前筛选中的可读变量" Click="BtnReadVisible_Click"/>
+                    <TextBlock x:Name="txtBatchResult" Margin="8,0,0,0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                </DockPanel>
+            </Grid>
         </Border>
 
         <!-- 底栏 -->
@@ -42,9 +116,9 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="txtFtAll" Text="共 0 个变量"
                                Style="{StaticResource SF.Style.VarFooterText}" Margin="0,0,16,0"/>
-                    <TextBlock x:Name="txtFtRead" Text="只读 0"
+                    <TextBlock x:Name="txtFtPoll" Text="轮询 0"
                                Style="{StaticResource SF.Style.VarFooterText}" Margin="0,0,16,0"/>
-                    <TextBlock x:Name="txtFtWrite" Text="可写 0"
+                    <TextBlock x:Name="txtFtErr" Text="错误 0"
                                Style="{StaticResource SF.Style.VarFooterText}" Margin="0,0,16,0"/>
                     <TextBlock x:Name="txtFtLive" Text=""
                                Style="{StaticResource SF.Style.VarFooterText}"/>
@@ -64,52 +138,43 @@
                 BorderThickness="0,1,0,0" Padding="16,10">
             <TextBlock FontSize="12" LineHeight="22" TextWrapping="Wrap"
                        Foreground="{StaticResource SF.Brush.Text.Secondary}">
-                <Run Text="· "/><Run Text="R" FontWeight="SemiBold"
-                                      Foreground="{StaticResource SF.Brush.Var.Addr}"/>
-                <Run Text=" 只读 — 仅实时显示，供 MES 监控使用"/><LineBreak/>
-                <Run Text="· "/><Run Text="W" FontWeight="SemiBold"
-                                      Foreground="{StaticResource SF.Brush.Var.Addr}"/>
-                <Run Text=" 只写 — 可下发到 PLC"/><LineBreak/>
-                <Run Text="· "/><Run Text="R/W" FontWeight="SemiBold"
-                                      Foreground="{StaticResource SF.Brush.Var.Addr}"/>
-                <Run Text=" 读写 — 既显示当前值，也可修改后写入"/><LineBreak/>
-                <Run Text="· 可写变量在「实时值」列可直接改数，点「写入」下发到 PLC"/>
+                <Run Text="· 轮询列显示扫描周期（毫秒），绿色表示正在轮询；点一下开关"/><LineBreak/>
+                <Run Text="· 只写点位不能轮询 — 回读恒为 0，开了只会得到一列假数据"/><LineBreak/>
+                <Run Text="· 只读变量禁止写入 — 往测量值里写数可能被设备当成非法参数而报警"/><LineBreak/>
+                <Run Text="· 刷新超过 10 秒变色 = 值已陈旧，与读失败一样不可当作现场实况"/>
             </TextBlock>
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,8,0,0"
                       Background="Transparent" Focusable="False" FocusVisualStyle="{x:Null}">
             <StackPanel>
-                <!-- 表头 -->
+                <!-- 表头。列宽用星号而非固定值：两端表格都要在窄窗口下可用 -->
                 <Border Margin="0,0,0,8" Padding="10,8"
                         Background="{StaticResource SF.Brush.Var.HeaderBg}"
                         BorderBrush="{StaticResource SF.Brush.Var.PanelBorder}"
                         BorderThickness="1" CornerRadius="6">
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="40"/>
-                            <ColumnDefinition Width="120"/>
-                            <ColumnDefinition Width="100"/>
-                            <ColumnDefinition Width="72"/>
-                            <ColumnDefinition Width="52"/>
-                            <ColumnDefinition Width="80"/>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="48"/>
-                            <ColumnDefinition Width="76"/>
-                            <ColumnDefinition Width="52"/>
-                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="1.9*"/>
+                            <ColumnDefinition Width="1.0*"/>
+                            <ColumnDefinition Width="0.95*"/>
+                            <ColumnDefinition Width="0.55*"/>
+                            <ColumnDefinition Width="1.5*"/>
+                            <ColumnDefinition Width="0.7*"/>
+                            <ColumnDefinition Width="1.5*"/>
+                            <ColumnDefinition Width="0.8*"/>
+                            <ColumnDefinition Width="1.4*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="#" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="1" Text="显示名称" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="2" Text="地址" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="3" Text="类型" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="4" Text="读写" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="5" Text="实时值" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Text="名称" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="1" Text="地址" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="3" Text="字节" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="4" Text="当前值" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="5" Text="刷新" Style="{StaticResource SF.Style.VarHeaderText}"/>
                         <TextBlock Grid.Column="6" Text="写入" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="7" Text="单位" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="8" Text="分类" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="9" Text="轮询" Style="{StaticResource SF.Style.VarHeaderText}"/>
-                        <TextBlock Grid.Column="10" Text="操作" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="7" Text="轮询" Style="{StaticResource SF.Style.VarHeaderText}"/>
+                        <TextBlock Grid.Column="8" Text="操作" Style="{StaticResource SF.Style.VarHeaderText}"
+                                   HorizontalAlignment="Right"/>
                     </Grid>
                 </Border>
 
@@ -139,31 +204,43 @@
                                 </Border.ToolTip>
 
                                 <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="40"/>
-                                        <ColumnDefinition Width="120"/>
-                                        <ColumnDefinition Width="100"/>
-                                        <ColumnDefinition Width="72"/>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="80"/>
-                                        <ColumnDefinition Width="150"/>
-                                        <ColumnDefinition Width="48"/>
-                                        <ColumnDefinition Width="76"/>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="1.9*"/>
+                                        <ColumnDefinition Width="1.0*"/>
+                                        <ColumnDefinition Width="0.95*"/>
+                                        <ColumnDefinition Width="0.55*"/>
+                                        <ColumnDefinition Width="1.5*"/>
+                                        <ColumnDefinition Width="0.7*"/>
+                                        <ColumnDefinition Width="1.5*"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                        <ColumnDefinition Width="1.4*"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <TextBlock Text="{Binding Index}" VerticalAlignment="Center"
-                                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center"
-                                               FontWeight="Medium" TextTrimming="CharacterEllipsis"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Address}" VerticalAlignment="Center"
+                                    <!-- 名称 + 模板徽标。
+                                         来源标在名字旁边，视线不用横跨整行才知道这条能不能删 -->
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontWeight="Medium" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                        <Border CornerRadius="3" Padding="4,1" Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding TemplateBadgeVisibility}"
+                                                Background="{StaticResource SF.Brush.Var.Category.Bg}"
+                                                ToolTip="{Binding TemplateBadgeHint}">
+                                            <TextBlock Text="{Binding TemplateBadge}" FontSize="10"
+                                                       Foreground="{StaticResource SF.Brush.Var.Category.Fg}"/>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1" Text="{Binding Address}" VerticalAlignment="Center"
                                                FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource SF.Brush.Var.Addr}"/>
 
-                                    <!-- 类型徽章：纯 XAML DataTrigger（按 DataType 文本配色，所以小数位另起一个标记，不拼进徽章文字） -->
-                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <!-- 类型徽章 + 小数位标记。
+                                         配了小数位就必须标出来：值显示成 50.4 时看不出设备里存的是
+                                         50.4 还是 504——而排查时这两个数差十倍 -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Border CornerRadius="3" Padding="6,2"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <Border.Style>
@@ -172,7 +249,6 @@
                                             <TextBlock Text="{Binding DataType}" FontSize="11"
                                                        Style="{StaticResource SF.Style.VarTypeBadgeText}"/>
                                         </Border>
-                                        <!-- 小数位：「.1」表示按 1 位小数显示与输入；悬停看是否换算 -->
                                         <TextBlock Text="{Binding DecimalsText}" FontSize="11" FontFamily="Consolas"
                                                    Margin="3,0,0,0" VerticalAlignment="Center"
                                                    Visibility="{Binding DecimalsVisibility}"
@@ -180,65 +256,84 @@
                                                    Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
                                     </StackPanel>
 
-                                    <!-- 读写徽章 -->
-                                    <Border Grid.Column="4" CornerRadius="3" Padding="6,2"
-                                            HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <Border.Style>
-                                            <StaticResource ResourceKey="SF.Style.VarAccessBadgeBorder"/>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding AccessText}" FontSize="10" FontWeight="SemiBold"
-                                                   Style="{StaticResource SF.Style.VarAccessBadgeText}"/>
-                                    </Border>
-
-                                    <!-- 实时值（始终显示） -->
-                                    <TextBlock Grid.Column="5"
-                                               Text="{Binding ValueText}"
-                                               FontFamily="Consolas" FontWeight="SemiBold"
-                                               VerticalAlignment="Center"
-                                               Foreground="{StaticResource SF.Brush.Text.Primary}"/>
-
-                                    <!-- 写入（独立列，仅可写变量显示） -->
-                                    <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox Text="{Binding WriteText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 Width="90" Height="26"
-                                                 Visibility="{Binding WriteEditorVisibility}"
-                                                 Style="{StaticResource SF.Style.DialogTextBox}"
-                                                 Tag="{Binding WritePlaceholder}"
-                                                 ToolTip="{Binding WritePlaceholder}"
-                                                 GotKeyboardFocus="WriteTextBox_FocusChanged"
-                                                 LostKeyboardFocus="WriteTextBox_FocusChanged"
-                                                 PreviewKeyDown="WriteTextBox_PreviewKeyDown"/>
-                                        <Button Content="写入"
-                                                Margin="6,0,0,0"
-                                                Style="{StaticResource SF.Style.VarWriteBtn}"
-                                                Visibility="{Binding WriteEditorVisibility}"
-                                                Tag="{Binding Id}" Click="BtnWrite_Click"/>
-                                    </StackPanel>
-
-                                    <TextBlock Grid.Column="7" Text="{Binding UnitText}" VerticalAlignment="Center"
+                                    <!-- 字节数：解释读回字节的前提，错了整条值都是错的 -->
+                                    <TextBlock Grid.Column="3" Text="{Binding LengthText}" VerticalAlignment="Center"
+                                               FontFamily="Consolas" FontSize="12"
                                                Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
 
-                                    <!-- 分类徽章 -->
-                                    <Border Grid.Column="8" CornerRadius="3" Padding="6,2"
+                                    <!-- 当前值 + 单位。单位小一号跟在数字后面，不参与对齐 -->
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ValueText}" Style="{StaticResource VarValueText}"
+                                                   ToolTip="{Binding ValueToolTip}"/>
+                                        <TextBlock Text="{Binding UnitSuffix}" FontSize="11" Margin="3,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding UnitVisibility}"
+                                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                                    </StackPanel>
+
+                                    <!-- 刷新年龄：值本身正确但已是十几秒前的，与读失败一样危险，
+                                         而前者不会标红——只能靠这一列暴露 -->
+                                    <TextBlock Grid.Column="5" Text="{Binding AgeText}"
+                                               Style="{StaticResource VarAgeText}"
+                                               ToolTip="{Binding AgeToolTip}"/>
+
+                                    <!-- 写入：只读变量禁用输入框与按钮，从源头杜绝误写 -->
+                                    <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,4,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding Write.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Height="26" IsEnabled="{Binding CanWrite}"
+                                                 Style="{StaticResource SF.Style.DialogTextBox}" Tag="{Binding WritePlaceholder}"
+                                                 ToolTip="{Binding WritePlaceholder}" PreviewKeyDown="WriteTextBox_PreviewKeyDown"/>
+                                        <Button Grid.Column="1" Content="写" Margin="4,0,0,0"
+                                                Click="BtnWrite_Click" Tag="{Binding Id}" ToolTip="{Binding WriteToolTip}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource SF.Style.VarWriteBtn}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CanWrite}" Value="False"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                                        <DataTrigger Binding="{Binding Write.CanSubmit}" Value="False"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </Grid>
+                                    <TextBlock Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="6" Text="{Binding Write.Message}"
+                                               ToolTip="{Binding Write.Message}" TextWrapping="Wrap" TextAlignment="Right" Margin="0,3,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource SF.Brush.Text.Secondary}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Write.Message}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding Write.Kind}" Value="ok"><Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.SuccessInk}"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding Write.Kind}" Value="unknown"><Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Warning}"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding Write.Kind}" Value="error"><Setter Property="Foreground" Value="{StaticResource SF.Brush.Status.Error}"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <!-- 轮询：显示周期；只写点位禁用并显示短横 -->
+                                    <Button Grid.Column="7"
+                                            Content="{Binding PollText}"
+                                            Style="{StaticResource VarPollBtn}"
+                                            IsEnabled="{Binding CanRead}"
                                             HorizontalAlignment="Left" VerticalAlignment="Center"
-                                            Background="{StaticResource SF.Brush.Var.Category.Bg}">
-                                        <TextBlock Text="{Binding Category}" FontSize="11"
-                                                   Foreground="{StaticResource SF.Brush.Var.Category.Fg}"/>
-                                    </Border>
+                                            ToolTip="{Binding PollToolTip}"
+                                            Tag="{Binding Id}" Click="BtnPoll_Click"/>
 
-                                    <!-- 轮询开关：勾选后 VariablePollingService 按 ScanRateMs 周期读取 -->
-                                    <CheckBox Grid.Column="9"
-                                              IsChecked="{Binding IsPollingEnabled, Mode=OneWay}"
-                                              Tag="{Binding Id}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Click="ChkPoll_Click"
-                                              ToolTip="启用轮询后将按扫描周期自动读取实时值"/>
-
-                                    <StackPanel Grid.Column="10" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="✎" Style="{StaticResource SF.Style.VarRowIcon}"
+                                    <StackPanel Grid.Column="8" Orientation="Horizontal"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button Content="读" Style="{StaticResource SF.Style.SmallButton}"
+                                                IsEnabled="{Binding CanRead}"
+                                                ToolTip="{Binding ReadToolTip}"
+                                                Tag="{Binding Id}" Click="BtnRead_Click"/>
+                                        <Button Content="编辑" Margin="4,0,0,0"
+                                                Style="{StaticResource SF.Style.SmallButton}"
                                                 Tag="{Binding Id}" Click="BtnEdit_Click" ToolTip="编辑"/>
-                                        <Button Content="×" Style="{StaticResource SF.Style.VarRowIcon}"
-                                                Tag="{Binding Id}" Click="BtnDelete_Click" ToolTip="删除"/>
+                                        <Button Content="删" Margin="4,0,0,0"
+                                                Style="{StaticResource VarDeleteBtn}"
+                                                IsEnabled="{Binding CanDelete}"
+                                                ToolTip="{Binding DeleteToolTip}"
+                                                Tag="{Binding Id}" Click="BtnDelete_Click"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>

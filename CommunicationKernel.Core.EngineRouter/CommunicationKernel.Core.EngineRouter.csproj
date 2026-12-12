@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <InternalsVisibleTo Include="CommunicationKernel.Core.EngineRuntime" />
   </ItemGroup>
 
 </Project>

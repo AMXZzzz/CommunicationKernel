@@ -3,15 +3,23 @@
 // -----------------------------------------------------------------------------
 // 文件: Views/Pages/Variable/Controls/VariableTable.xaml.cs
 // 层级: UI 层 — WPF Views
-// 作用: 变量表：筛选、计数、轮询开关、写入；徽章颜色由 XAML DataTrigger 负责。
+// 作用: 变量表：筛选、搜索、计数、轮询开关、单次读、写入；颜色由 XAML DataTrigger 负责。
+//
+// 页签与列按 Web 版对齐（两端代码独立，对齐的是行为）：
+//   页签  全部 / 轮询中 / 有错误
+//   列    名称 地址 类型 字节 当前值 刷新 写入 轮询 操作
 // -----------------------------------------------------------------------------
 
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CommunicationKernel.UI.Wpf.ViewModels;
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
+using System.Windows.Threading;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
@@ -19,18 +27,35 @@ using CommunicationKernel.UI.Wpf.Services;
 
 namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
     /// <summary>
-    /// 变量表：筛选与计数；徽章颜色由 XAML DataTrigger 负责。
+    /// 变量表：筛选与计数；颜色由 XAML DataTrigger 负责。
     /// </summary>
     public partial class VariableTable : UserControl {
+        /// <summary>
+        /// 读值超过这个秒数就算陈旧。与 Web 版同值。
+        /// </summary>
+        /// <remarks>
+        /// 值正确但已是十几秒前的，和读失败一样不能当现场实况用，
+        /// 而前者不会标红——只能靠「刷新」列和这个判据把它暴露出来。
+        /// </remarks>
+        private const int StaleSeconds = 10;
+
+        /// <summary>年龄列的刷新间隔。秒级即可，再快只是徒增重绘。</summary>
+        private static readonly TimeSpan AgeTick = TimeSpan.FromSeconds(1);
+
         /// <summary>由页面注入。</summary>
         public IVariableService VariableService { get; set; }
 
-        /// <summary>变量增删或轮询开关变化时触发，供页面刷新左侧设备列表的计数。</summary>
-        public event Action VariablesChanged;
+        /// <summary>请求页面确认删除该变量。</summary>
+        public event Action<VariableItem> DeleteRequested;
         /// <summary>请求打开编辑弹层。本控件只发事件，不认识弹层类型。</summary>
         public event Action<VariableItem> EditRequested;
         /// <summary>请求写入：参数为（变量 Id，输入框文本）。解析与下发由页面负责。</summary>
         public event Action<string, string> WriteRequested;
+        /// <summary>请求单次读取：参数为变量 Id。下发由页面负责。</summary>
+        internal Func<string, Task<bool>> ReadVariable { get; set; }
+        internal Func<string, VariableWriteState> WriteStateFor { get; set; }
+        private readonly List<Row> _deviceRows = new();
+        private bool _readingBatch;
 
         /// <summary>
         /// 当前显示的行。
@@ -42,15 +67,33 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         private readonly ObservableCollection<Row> _rows = new ObservableCollection<Row>();
         /// <summary>当前显示的设备 Id；筛选与删除都只作用于这台。</summary>
         private string _deviceId;
-        /// <summary>当前筛选页签：All / Read / Write / 状态点 / 监控数据。</summary>
+        /// <summary>当前筛选页签：All / Polling / Error。</summary>
         private string _filterTag = "All";
+        /// <summary>搜索关键字，按名称或地址匹配，不区分大小写。</summary>
+        private string _search = "";
+
+        /// <summary>
+        /// 驱动「刷新」列的计时器。
+        /// </summary>
+        /// <remarks>
+        /// 年龄是算出来的而不是读来的：没有新读值时它也必须继续走，
+        /// 否则一条停了轮询的变量会把最后一次的「0.3s」一直显示下去，
+        /// 看着像还在刷新。
+        /// </remarks>
+        private readonly DispatcherTimer _ageTimer;
 
         /// <summary>解析 XAML、绑定行集合，并挂上卸载时的退订钩子。</summary>
         public VariableTable () {
             // 解析 XAML，绑定行集合；卸载时断开 PropertyChanged 避免泄漏
             InitializeComponent();
             listRows.ItemsSource = _rows;
-            Unloaded += (s, e) => DetachAllRows();
+
+            _ageTimer = new DispatcherTimer { Interval = AgeTick };
+            _ageTimer.Tick += (s, e) => RefreshAges();
+
+            // 控件不在视野里就停表：后台页签没必要每秒重算一遍年龄
+            Loaded += (s, e) => { Rebuild(); _ageTimer.Start(); };
+            Unloaded += (s, e) => { _ageTimer.Stop(); DetachAllRows(); };
         }
 
         /// <summary>
@@ -63,8 +106,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         /// </remarks>
         private void DetachAllRows () {
             // 控件卸载或重建前先退订 LastValue，避免已销毁行仍被轮询刷新
+            foreach (Row r in _deviceRows) r.Detach();
+            _deviceRows.Clear();
+        }
+
+        /// <summary>逐行重算「刷新」列。只动年龄，不碰值与写入框。</summary>
+        private void RefreshAges () {
             foreach (Row r in _rows)
-                r.Detach();
+                r.RefreshAge();
         }
 
         // ============================================================================
@@ -85,9 +134,18 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             var rb = sender as RadioButton;
             // 非筛选页签来源忽略
             if (rb == null || rb.Tag == null) return;
-            // Tag：All / Read / Write / 状态点 / 监控数据
+            // Tag：All / Polling / Error
             _filterTag = rb.Tag.ToString();
-            Rebuild();
+            RefreshProjection();
+        }
+
+        /// <summary>搜索框输入：即时过滤，不等回车。</summary>
+        private void Search_TextChanged (object sender, TextChangedEventArgs e) {
+            var box = sender as TextBox;
+            // 控件尚未加载完成时忽略
+            if (box == null) return;
+            _search = box.Text ?? "";
+            RefreshProjection();
         }
 
         // ============================================================================
@@ -95,33 +153,70 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         // ============================================================================
 
         /// <summary>
-        /// 轮询开关点击：同步新值到 VariableItem，调用 Update 触发 VariablesChanged，
-        /// VariablePollingService 收到通知后重建轮询任务集合。
+        /// 轮询按钮：翻转该变量的轮询开关，
+        /// VariablePollingService 收到 VariablesChanged 后重建轮询任务集合。
         /// </summary>
-        private void ChkPoll_Click(object sender, RoutedEventArgs e) {
-            CheckBox cb = sender as CheckBox;
-            // CheckBox 或服务未就绪时无法改轮询
-            if (cb == null || VariableService == null) return;
-            string id = cb.Tag as string;
-            // Tag 存变量 Id，找不到则忽略这次点击
-            if (string.IsNullOrEmpty(id)) return;
+        /// <remarks>
+        /// 只写点位的按钮在 XAML 里已经 IsEnabled=false，正常点不到；
+        /// 这里仍然判一次 CanRead，挡住键盘回车等绕过路径——
+        /// 让只写点位进轮询会得到一列恒零的假数据。
+        /// </remarks>
+        private void BtnPoll_Click (object sender, RoutedEventArgs e) {
+            string id = (sender as FrameworkElement)?.Tag as string;
+            // 无 Id 或服务未就绪时无法改轮询
+            if (string.IsNullOrEmpty(id) || VariableService == null) return;
 
-            bool newValue = cb.IsChecked == true;
             VariableItem item = FindVariable(id);
             // 行已被删或已切设备时不再写回
             if (item == null) return;
+            // 只写点位不参与轮询
+            if (!item.CanRead) return;
 
-            // 更新 VariableItem 上的轮询标志，然后通知服务层重建轮询集合
-            item.IsPollingEnabled = newValue;
+            // 翻转轮询标志，然后通知服务层重建轮询集合
+            item.IsPollingEnabled = !item.IsPollingEnabled;
             VariableService.Update(item);
+        }
 
-            // 同步 Row 视图模型的属性，使 CheckBox 保持正确绑定状态
-            foreach (Row r in _rows) {
-                if (r.Id == id) {
-                    r.IsPollingEnabled = newValue;
-                    break;
+        /// <summary>单次读取按钮：把变量 Id 交给页面下发一次 Read。</summary>
+        /// <remarks>
+        /// 轮询之外必须留一个手动入口：调试点位时常常只想确认一次当前值，
+        /// 为此开轮询会在总线上留下一条持续的周期流量。
+        /// </remarks>
+        private async void BtnRead_Click (object sender, RoutedEventArgs e) {
+            string id = (sender as FrameworkElement)?.Tag as string;
+            // 无 Id 时无从读起
+            if (string.IsNullOrEmpty(id)) return;
+            if (ReadVariable != null) await ReadVariable(id);
+        }
+
+        private async void BtnReadVisible_Click(object sender, RoutedEventArgs e) {
+            if (_readingBatch || ReadVariable == null) return;
+            var ids = _rows.Where(row => row.CanRead).Select(row => row.Id).ToArray();
+            if (ids.Length == 0) return;
+            string scope = DeviceTitle;
+            int completed = 0, succeeded = 0;
+            _readingBatch = true;
+            UpdateBatchButton();
+            try {
+                foreach (string id in ids) {
+                    txtBatchResult.Text = $"{scope} · 正在读取 {completed + 1}/{ids.Length}";
+                    if (await ReadVariable(id)) succeeded++;
+                    completed++;
                 }
+                txtBatchResult.Text = $"{scope} · 读取成功 {succeeded}/{ids.Length}";
+                int failed = ids.Length - succeeded;
+                if (failed > 0) txtBatchResult.Text += $"，失败 {failed}";
+            } finally {
+                _readingBatch = false;
+                UpdateBatchButton();
             }
+        }
+
+        internal string DeviceTitle { get; set; } = "";
+
+        private void UpdateBatchButton() {
+            if (btnReadVisible != null)
+                btnReadVisible.IsEnabled = !_readingBatch && ReadVariable != null && _rows.Any(r => r.CanRead);
         }
 
         /// <summary>折叠/展开底栏提示条。</summary>
@@ -140,139 +235,100 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             if (item != null) EditRequested?.Invoke(item);
         }
 
-        /// <summary>删除按钮：从存储移除后重建表并通知计数刷新。</summary>
-        /// <remarks>三步顺序固定：先落存储、再重建视图、最后广播。
-        /// 先广播会让订阅方读到还没更新的存储。</remarks>
+        /// <summary>删除按钮将源变量交给页面确认。</summary>
         private void BtnDelete_Click (object sender, RoutedEventArgs e) {
-            string id = (sender as FrameworkElement)?.Tag as string;
-            // 无 Id 或服务未注入时不能删
-            if (string.IsNullOrEmpty(id) || VariableService == null) return;
-            // 从存储移除后重建表，并通知左侧设备列表刷新变量计数
-            VariableService.Remove(id);
-            Rebuild();
-            VariablesChanged?.Invoke();
+            if (sender is FrameworkElement { DataContext: Row row } && row.CanDelete)
+                DeleteRequested?.Invoke(row.Source);
         }
 
-        /// <summary>写入按钮：清掉该行的 dirty 标记后把文本交给页面解析下发。</summary>
+        /// <summary>提交本行草稿，由页面记录回执。</summary>
         private void BtnWrite_Click (object sender, RoutedEventArgs e) {
-            // 从行对象取 Id，不从 Tag 取：写入框的 Tag 现在是占位提示
-            // （输入框样式把 Tag 显示成 placeholder），再往里塞 Id 的话，
-            // 空框里会显示出一串变量 Id
-            string id = ((sender as FrameworkElement)?.DataContext as Row)?.Id
-                ?? (sender as FrameworkElement)?.Tag as string;
-            // 没有变量 Id 就无法下发写入
-            if (string.IsNullOrEmpty(id)) return;
-            // 按 Id 找到行，清 dirty 后把写入值交给页面
-            foreach (Row r in _rows) {
-                if (r.Id == id) {
-                    r.ClearWriteDirty();
-                    WriteRequested?.Invoke(id, r.WriteText ?? "");
-                    return;
-                }
-            }
-        }
-
-        /// <summary>写入框回车等同点「写入」；其余按键交回文本框。</summary>
-        /// <summary>
-        /// 写入框得到 / 失去键盘焦点：告诉这一行「有人正在这里输入」。
-        /// </summary>
-        /// <remarks>
-        /// 行上的 <c>IsWriteEditable</c> 靠这个标记决定轮询回来的读值能不能顶掉写入框。
-        /// 此前这一步没接上（<c>SetWriteFocused</c> 从没被调用），焦点标记恒为 false：
-        /// 人点进框里、还没来得及敲字，下一次轮询就把框里的文字换掉，光标和选区跟着复位——
-        /// 全选了准备改，一秒后选区没了，敲下去的字接在旧值后面。
-        /// </remarks>
-        private void WriteTextBox_FocusChanged (object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e) {
-            if (sender is FrameworkElement box && box.DataContext is Row row)
-                row.SetWriteFocused(box.IsKeyboardFocusWithin);
+            if (sender is FrameworkElement { DataContext: Row row } && row.CanWrite && row.Write.CanSubmit)
+                WriteRequested?.Invoke(row.Id, row.Write.Draft);
         }
 
         private void WriteTextBox_PreviewKeyDown (object sender, System.Windows.Input.KeyEventArgs e) {
-            // 只拦截 Enter，当作点「写入」；其它键交给文本框
+            // 只拦截 Enter，当作点「写」；其它键交给文本框
             if (e == null || e.Key != System.Windows.Input.Key.Enter) return;
             e.Handled = true;
-            BtnWrite_Click(sender, e);
+            if (!e.IsRepeat) BtnWrite_Click(sender, e);
         }
 
         /// <summary>
-        /// 按当前设备与筛选页签重建整张表，同时刷新 Tab 角标与底栏计数。
+        /// 按当前设备、页签与搜索词重建整张表，同时刷新 Tab 角标与底栏计数。
         /// </summary>
         /// <remarks>
         /// 计数统计<b>不</b>受筛选影响——Tab 上的数字要反映各类别的全量，
-        /// 否则点进「只读」后其它页签的角标会全变成 0。
+        /// 否则点进「轮询中」后其它页签的角标会全变成 0。
         /// </remarks>
         private void Rebuild () {
             // 先退订旧行再清空，避免残留订阅刷到已移除的行
             DetachAllRows();
             _rows.Clear();
-            int all = 0, read = 0, write = 0, status = 0, data = 0;
-
-            // 未选设备：清空计数并显示空状态
-            if (string.IsNullOrEmpty(_deviceId) || VariableService == null) {
-                UpdateTabCounts(0, 0, 0, 0, 0);
-                UpdateFooter(0, 0, 0);
-                txtEmpty.Visibility = Visibility.Visible;
-                return;
+            if (!string.IsNullOrEmpty(_deviceId) && VariableService != null) {
+                foreach (var item in VariableService.Variables.Where(v => v.DeviceId == _deviceId)) {
+                    var write = WriteStateFor?.Invoke(item.Id) ?? new VariableWriteState();
+                    _deviceRows.Add(Row.From(item, StaleSeconds, write, RefreshProjection));
+                }
             }
-
-            int index = 1;
-            foreach (VariableItem v in VariableService.Variables) {
-                // 只统计当前设备
-                if (v == null || v.DeviceId != _deviceId) continue;
-
-                // 计数按权限/分类累加，给 Tab 和底栏用（不受当前筛选影响）
-                all++;
-                if (v.Access == VariableAccess.ReadOnly) read++;
-                if (v.Access == VariableAccess.WriteOnly || v.Access == VariableAccess.ReadWrite)
-                    write++;
-                if (v.Category == "状态点") status++;
-                if (v.Category == "监控数据") data++;
-
-                // 页签过滤未命中的不进表格，但仍计入上方 Tab 数字
-                if (!PassFilter(v)) continue;
-                _rows.Add(Row.From(v, index++));
-            }
-
-            // 同步 Tab 角标和底栏计数；无可见行时显示空状态
-            UpdateTabCounts(all, read, write, status, data);
-            UpdateFooter(all, read, write);
-            txtEmpty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RefreshProjection();
         }
 
-        /// <summary>判断某个变量是否应出现在当前筛选页签下。</summary>
-        /// <remarks>「可写」同时涵盖 WriteOnly 与 ReadWrite——操作员找的是"能不能写"，
-        /// 不是精确的访问权限分类。</remarks>
+        private void RefreshProjection() {
+            if (txtEmpty == null) return;
+            var visible = _deviceRows.Where(row => PassFilter(row.Source)).ToList();
+            var keep = visible.ToHashSet();
+            for (int i = _rows.Count - 1; i >= 0; i--)
+                if (!keep.Contains(_rows[i])) _rows.RemoveAt(i);
+            for (int i = 0; i < visible.Count; i++)
+                if (i >= _rows.Count || _rows[i] != visible[i]) _rows.Insert(i, visible[i]);
+
+            int all = _deviceRows.Count;
+            int polling = _deviceRows.Count(row => row.CanRead && row.Source.IsPollingEnabled);
+            int errors = _deviceRows.Count(row => !string.IsNullOrEmpty(row.Source.LastError));
+            UpdateTabCounts(all, polling, errors);
+            UpdateFooter(all, polling, errors);
+            txtEmpty.Text = all == 0 ? "该设备暂无变量" : "当前筛选没有匹配的变量";
+            txtEmpty.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBatchButton();
+        }
+
         private bool PassFilter (VariableItem v) {
-            // 「全部」或未选页签：不过滤
+            // 搜索词先过：两个字段任一命中即可
+            if (!string.IsNullOrEmpty(_search)) {
+                string k = _search.Trim();
+                if (k.Length > 0) {
+                    bool hit =
+                        (v.Name != null && v.Name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)
+                        || (v.Address != null && v.Address.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (!hit) return false;
+                }
+            }
+
+            // 「全部」或未选页签：不再过滤
             if (string.IsNullOrEmpty(_filterTag) || _filterTag == "All") return true;
             switch (_filterTag) {
-                case "Read": return v.Access == VariableAccess.ReadOnly;
-                case "Write":
-                    return v.Access == VariableAccess.WriteOnly
-                        || v.Access == VariableAccess.ReadWrite;
-                case "状态点": return v.Category == "状态点";
-                case "监控数据": return v.Category == "监控数据";
+                case "Polling": return v.IsPollingEnabled && v.CanRead;
+                case "Error": return !string.IsNullOrEmpty(v.LastError);
                 default: return true;
             }
         }
 
-        /// <summary>刷新五个页签的角标数字。</summary>
+        /// <summary>刷新三个页签的角标数字。</summary>
         /// <remarks>逐个判空：本方法可能在 XAML 尚未完全加载时被调用。</remarks>
-        private void UpdateTabCounts (int all, int read, int write, int status, int data) {
+        private void UpdateTabCounts (int all, int polling, int error) {
             // 控件可能尚未加载，逐个判空后再改 Content
             if (tabAll != null) tabAll.Content = string.Format("全部 ({0})", all);
-            if (tabRead != null) tabRead.Content = string.Format("只读 ({0})", read);
-            if (tabWrite != null) tabWrite.Content = string.Format("可写 ({0})", write);
-            if (tabStatus != null) tabStatus.Content = string.Format("状态点 ({0})", status);
-            if (tabData != null) tabData.Content = string.Format("监控数据 ({0})", data);
+            if (tabPolling != null) tabPolling.Content = string.Format("轮询中 ({0})", polling);
+            if (tabError != null) tabError.Content = string.Format("有错误 ({0})", error);
         }
 
         /// <summary>刷新底栏统计。与页签角标共用同一套数字，避免两处对不上。</summary>
-        private void UpdateFooter (int all, int read, int write) {
+        private void UpdateFooter (int all, int polling, int error) {
             // 底栏与 Tab 使用同一套统计，避免筛选后数字对不上
             if (txtFtAll != null) txtFtAll.Text = string.Format("共 {0} 个变量", all);
-            if (txtFtRead != null) txtFtRead.Text = string.Format("只读 {0}", read);
-            if (txtFtWrite != null) txtFtWrite.Text = string.Format("可写 {0}", write);
+            if (txtFtPoll != null) txtFtPoll.Text = string.Format("轮询 {0}", polling);
+            if (txtFtErr != null) txtFtErr.Text = string.Format("错误 {0}", error);
         }
 
         /// <summary>按 Id 在服务的变量列表里找源对象；找不到返回 null。</summary>
@@ -290,7 +346,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         // ============================================================================
 
         /// <summary>
-        /// 行视图模型：订阅 VariableItem.LastValue，轮询读回后刷新界面。
+        /// 行视图模型：订阅 VariableItem 的读值与错误，轮询读回后刷新界面。
         /// </summary>
         private sealed class Row : INotifyPropertyChanged {
             /// <summary>属性变更通知，供 WPF 绑定刷新单元格。</summary>
@@ -298,45 +354,35 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
 
             /// <summary>源变量。本行订阅它的 PropertyChanged，退订见 <see cref="Detach"/>。</summary>
             private VariableItem _source;
-            /// <summary>当前读值的显示文本。</summary>
+            /// <summary>陈旧判据（秒），由控件传入，两端取同一个值。</summary>
+            private int _staleSeconds;
             private string _valueText;
-            /// <summary>写入框的文本。</summary>
-            private string _writeText;
-            /// <summary>
-            /// 操作员是否改动过写入框但尚未提交。
-            /// </summary>
-            /// <remarks>
-            /// 用来挡住轮询覆盖：正在输入的内容不能被后台读值刷掉，
-            /// 否则打到一半的数字会突然变成 PLC 的当前值。
-            /// </remarks>
-            private bool _writeDirty;
-            /// <summary>写入框是否有焦点。与 dirty 一起决定能否被外部刷新。</summary>
-            private bool _writeFocused;
-            /// <summary>轮询开关的当前值。</summary>
-            private bool _isPollingEnabled;
-
+            private string _valueState;
+            private string _valueToolTip;
+            private string _ageText = "—";
+            private bool _ageIsStale;
+            public VariableWriteState Write { get; private set; }
+            public VariableItem Source => _source;
+            private Action _filterChanged;
+            private string _pollText;
+            private bool _pollOn;
+            private string _pollToolTip;
             /// <summary>变量 Id，按钮 Tag 与查找都用它。</summary>
             public string Id { get; set; }
-            /// <summary>行号，从 1 起算，仅供显示。</summary>
-            public int Index { get; set; }
             /// <summary>变量名。</summary>
             public string Name { get; set; }
             /// <summary>设备地址原文，本层不解析其格式。</summary>
             public string Address { get; set; }
             /// <summary>数据类型的显示文本。</summary>
             public string DataType { get; set; }
-            /// <summary>访问权限的显示文本（只读 / 只写 / 读写）。</summary>
-            public string AccessText { get; set; }
-            /// <summary>工程单位；无单位时为空字符串。</summary>
-            public string UnitText { get; set; }
-            /// <summary>分类（状态点 / 监控数据），用于页签筛选。</summary>
-            public string Category { get; set; }
+            /// <summary>读取字节数。解释读回字节的前提，错了整条值都是错的。</summary>
+            public string LengthText { get; set; }
+            /// <summary>工程单位，跟在数值后面；无单位时隐藏。</summary>
+            public string UnitSuffix { get; set; }
+            /// <summary>单位是否显示。</summary>
+            public Visibility UnitVisibility { get; set; }
             /// <summary>备注，鼠标悬停时显示。</summary>
             public string Description { get; set; }
-            /// <summary>读值列是否可见——只写变量没有读值可显示。</summary>
-            public Visibility ValueTextVisibility { get; set; }
-            /// <summary>写入编辑器是否可见——只读变量不给写入入口，从源头杜绝误写。</summary>
-            public Visibility WriteEditorVisibility { get; set; }
             /// <summary>备注 tooltip 是否可见；无备注时隐藏，避免弹出空气泡。</summary>
             public Visibility DescToolTipVisibility { get; set; }
             /// <summary>类型徽章旁的小数位标记，如「.1」；没配小数位时为空串。</summary>
@@ -345,6 +391,26 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             public string DecimalsHint { get; set; }
             /// <summary>小数位标记是否可见。</summary>
             public Visibility DecimalsVisibility { get; set; }
+            /// <summary>能否读取；决定「读」按钮与轮询按钮是否可用。</summary>
+            public bool CanRead { get; set; }
+            /// <summary>能否写入；决定写入框与「写」按钮是否可用。</summary>
+            public bool CanWrite { get; set; }
+            /// <summary>能否单条删除；模板生成的行不行。</summary>
+            public bool CanDelete { get; set; }
+            /// <summary>模板徽标文字；非模板行为空。</summary>
+            public string TemplateBadge { get; set; }
+            /// <summary>模板徽标是否可见。</summary>
+            public Visibility TemplateBadgeVisibility { get; set; }
+            /// <summary>模板徽标的悬停说明。</summary>
+            public string TemplateBadgeHint { get; set; }
+            /// <summary>「读」按钮的悬停说明。</summary>
+            public string ReadToolTip { get; set; }
+            /// <summary>「写」按钮的悬停说明。</summary>
+            public string WriteToolTip { get; set; }
+            /// <summary>「删」按钮的悬停说明。</summary>
+            public string DeleteToolTip { get; set; }
+            /// <summary>「刷新」列的悬停说明。</summary>
+            public string AgeToolTip { get; set; }
             /// <summary>
             /// 写入框的占位提示。
             /// </summary>
@@ -354,18 +420,22 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             /// </remarks>
             public string WritePlaceholder { get; set; }
 
-            /// <summary>
-            /// 是否启用轮询。绑定 CheckBox.IsChecked（OneWay），
-            /// 点击时由 ChkPoll_Click 写回此属性并调用 VariableService.Update。
-            /// </summary>
-            public bool IsPollingEnabled {
-                get { return _isPollingEnabled; }
-                set {
-                    // 值未变不 Raise，避免 CheckBox 来回触发
-                    if (_isPollingEnabled == value) return;
-                    _isPollingEnabled = value;
-                    Raise(nameof(IsPollingEnabled));
-                }
+            /// <summary>轮询按钮文字：周期毫秒数；只写点位显短横。</summary>
+            public string PollText {
+                get { return _pollText; }
+                set { if (_pollText == value) return; _pollText = value; Raise(nameof(PollText)); }
+            }
+
+            /// <summary>轮询是否开启。为 true 时按钮转绿。</summary>
+            public bool PollOn {
+                get { return _pollOn; }
+                set { if (_pollOn == value) return; _pollOn = value; Raise(nameof(PollOn)); }
+            }
+
+            /// <summary>轮询按钮的悬停说明。</summary>
+            public string PollToolTip {
+                get { return _pollToolTip; }
+                set { if (_pollToolTip == value) return; _pollToolTip = value; Raise(nameof(PollToolTip)); }
             }
 
             /// <summary>轮询读回的当前值文本。相同值不发通知，减轻高频刷新下的绑定开销。</summary>
@@ -379,38 +449,45 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 }
             }
 
-            /// <summary>写入框内容。一经修改即标记 dirty，防止轮询回写冲掉正在编辑的内容。</summary>
-            public string WriteText {
-                get { return _writeText; }
-                set {
-                    // 操作员改了写入框才标 dirty，避免轮询回写冲掉正在编辑的内容
-                    if (_writeText == value) return;
-                    _writeText = value;
-                    _writeDirty = true;
-                    Raise(nameof(WriteText));
-                }
+            /// <summary>值单元格的状态：err / stale / 空串（正常）。驱动 XAML 配色。</summary>
+            public string ValueState {
+                get { return _valueState; }
+                set { if (_valueState == value) return; _valueState = value; Raise(nameof(ValueState)); }
             }
 
-            /// <summary>记录写入框的焦点状态，由写入框的键盘焦点事件调用（见 WriteTextBox_FocusChanged）。</summary>
-            public void SetWriteFocused (bool focused) {
-                _writeFocused = focused;
+            /// <summary>值单元格的悬停说明，错误时携带完整错误文本。</summary>
+            public string ValueToolTip {
+                get { return _valueToolTip; }
+                set { if (_valueToolTip == value) return; _valueToolTip = value; Raise(nameof(ValueToolTip)); }
             }
 
-            /// <summary>
-            /// 写入框此刻能否被外部（轮询回填）覆盖。
-            /// </summary>
-            /// <remarks>
-            /// 焦点在框内、或已改过内容尚未提交，都不允许覆盖——
-            /// 否则操作员打到一半的数字会突然被 PLC 的当前值顶掉，
-            /// 而且看不出是被改了，很容易误写出去。
-            /// </remarks>
-            public bool IsWriteEditable () {
-                // 焦点在框内或已改过内容时，禁止用 LastValue 覆盖写入框
-                return !_writeFocused && !_writeDirty;
+            /// <summary>「刷新」列文本：距上次读取多久。</summary>
+            public string AgeText {
+                get { return _ageText; }
+                set { if (_ageText == value) return; _ageText = value; Raise(nameof(AgeText)); }
             }
 
-            /// <summary>提交写入后清掉 dirty，让写入框重新跟随读值。</summary>
-            public void ClearWriteDirty () { _writeDirty = false; }
+            /// <summary>年龄是否已超过陈旧判据。为 true 时「刷新」列变色。</summary>
+            public bool AgeIsStale {
+                get { return _ageIsStale; }
+                set { if (_ageIsStale == value) return; _ageIsStale = value; Raise(nameof(AgeIsStale)); }
+            }
+
+            /// <summary>同步本行轮询按钮。</summary>
+            public void ApplyPolling (bool enabled) {
+                PollOn = enabled;
+                PollText = BuildPollText(CanRead, enabled, _source != null ? _source.ScanRateMs : 0);
+                PollToolTip = BuildPollToolTip(CanRead, enabled);
+            }
+
+            /// <summary>重算「刷新」列。由控件的秒级计时器驱动。</summary>
+            public void RefreshAge () {
+                VariableItem v = _source;
+                // 已 Detach 的行不再参与刷新
+                if (v == null) return;
+                AgeText = BuildAgeText(v, CanRead);
+                AgeIsStale = IsStale(v, _staleSeconds);
+            }
 
             /// <summary>
             /// 退订源变量，切断「轮询 → 本行」的刷新链路。幂等。
@@ -431,59 +508,136 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             /// 由源变量构造一行，并订阅其读值变化。
             /// </summary>
             /// <param name="v">源变量。</param>
-            /// <param name="index">显示行号，从 1 起算。</param>
+            /// <param name="staleSeconds">陈旧判据（秒）。</param>
             /// <remarks>
             /// 构造时就订阅，因此每个 Row 都必须配对调用 <see cref="Detach"/>——
             /// 见 <see cref="DetachAllRows"/>。
             /// </remarks>
-            public static Row From (VariableItem v, int index) {
-                // 枚举转界面文案：只读 R、只写 W、其余 R/W
-                string access = "R/W";
-                if (v.Access == VariableAccess.ReadOnly) access = "R";
-                else if (v.Access == VariableAccess.WriteOnly) access = "W";
-
-                bool canWrite = v.Access == VariableAccess.WriteOnly
-                             || v.Access == VariableAccess.ReadWrite;
+            public static Row From (VariableItem v, int staleSeconds, VariableWriteState write, Action filterChanged) {
+                bool canRead = v.CanRead;
+                bool canWrite = v.CanWrite;
+                bool fromTemplate = !string.IsNullOrEmpty(v.TemplateId);
                 string desc = v.Description ?? "";
-                string val = v.LastValue != null ? v.LastValue.ToString() : "—";
-                string write = v.LastValue != null ? v.LastValue.ToString() : "";
                 bool scaled = VariableScale.IsActive(v.DataType, v.Decimals);
+                string unit = v.Unit ?? "";
 
                 var row = new Row {
                     Id = v.Id,
-                    Index = index,
                     Name = v.Name ?? "",
                     Address = v.Address ?? "",
                     DataType = v.DataType.ToString(),
-                    AccessText = access,
-                    UnitText = string.IsNullOrWhiteSpace(v.Unit) ? "—" : v.Unit,
-                    Category = string.IsNullOrWhiteSpace(v.Category) ? "—" : v.Category,
+                    LengthText = v.Length.ToString(),
+                    UnitSuffix = unit,
+                    UnitVisibility = string.IsNullOrWhiteSpace(unit)
+                        ? Visibility.Collapsed : Visibility.Visible,
                     Description = desc,
-                    ValueTextVisibility = Visibility.Visible,  // 始终显示实时值，写入编辑器独立
-                    WriteEditorVisibility = canWrite ? Visibility.Visible : Visibility.Collapsed,
                     DescToolTipVisibility = string.IsNullOrWhiteSpace(desc)
                         ? Visibility.Collapsed : Visibility.Visible,
                     DecimalsText = scaled ? "." + v.Decimals : "",
                     DecimalsHint = VariableScale.Hint(v.DataType, v.Decimals),
                     DecimalsVisibility = scaled ? Visibility.Visible : Visibility.Collapsed,
-                    WritePlaceholder = scaled ? "值 · " + v.Decimals + " 位小数" : "新值",
+                    WritePlaceholder = !canWrite
+                        ? "只读"
+                        : (scaled ? "值 · " + v.Decimals + " 位小数" : "值"),
+                    CanRead = canRead,
+                    CanWrite = canWrite,
+                    CanDelete = !fromTemplate,
+                    TemplateBadge = fromTemplate ? "模板" : "",
+                    TemplateBadgeVisibility = fromTemplate ? Visibility.Visible : Visibility.Collapsed,
+                    TemplateBadgeHint = fromTemplate
+                        ? "来自模板，不能单条删除；要删请在模板库里改" : "",
+                    ReadToolTip = canRead ? "读取一次" : "该变量为只写，读不出有效值",
+                    WriteToolTip = canWrite ? "写入" : "该变量为只读，不能写入",
+                    DeleteToolTip = fromTemplate ? "模板生成的变量不能单条删除" : "删除",
+                    AgeToolTip = "距上次读取的时间；超过 " + staleSeconds + " 秒即视为陈旧",
                 };
-                row._valueText = val;
-                row._writeText = write;
-                row._writeDirty = false;
-                row._isPollingEnabled = v.IsPollingEnabled;
+
+                row._staleSeconds = staleSeconds;
                 row._source = v;
-                // 订阅 LastValue，轮询读回后刷新本行
+                row.Write = write;
+                row._filterChanged = filterChanged;
+                row.ApplyValue(v);
+                row.ApplyPolling(v.IsPollingEnabled);
+                row.RefreshAge();
+
+                // 订阅读值与错误，轮询读回后刷新本行
                 v.PropertyChanged += row.OnSourcePropertyChanged;
                 return row;
             }
 
+            /// <summary>把源变量的读值与错误态投影到本行。</summary>
+            /// <remarks>
+            /// 三态要分得开：读失败(红) / 从未读或已陈旧(灰) / 正常(亮)。
+            /// 陈旧与正常都是「有值」，但陈旧的那个不能当作现场实况用。
+            /// </remarks>
+            private void ApplyValue (VariableItem v) {
+                bool isError = !string.IsNullOrEmpty(v.LastError);
+
+                if (isError) {
+                    ValueText = v.LastError == VariablePollingService.RawChannelInUse ? v.LastError : "读失败";
+                    ValueState = "err";
+                    ValueToolTip = v.LastError;
+                    return;
+                }
+
+                bool hasValue = v.LastValue != null;
+                ValueText = hasValue ? v.LastValue.ToString() : "--";
+                ValueState = (!hasValue || v.LastReadAt == null || IsStale(v, _staleSeconds))
+                    ? "stale" : "";
+                ValueToolTip = v.LastReadAt.HasValue
+                    ? "最近读取 " + v.LastReadAt.Value.ToString("HH:mm:ss")
+                    : "尚未读取";
+            }
+
+            /// <summary>距上次读取是否已超过陈旧判据。</summary>
+            private static bool IsStale (VariableItem v, int staleSeconds) {
+                if (v.LastReadAt == null) return true;
+                return (DateTime.Now - v.LastReadAt.Value).TotalSeconds > staleSeconds;
+            }
+
             /// <summary>
-            /// 源变量读值变化时刷新本行。
+            /// 刷新年龄文本。
+            /// </summary>
+            /// <remarks>
+            /// 1 分钟内给一位小数（能看出轮询周期对不对），超过则退到分钟——
+            /// 那时精确到零点几秒已无意义，只需要知道「很久没动了」。
+            /// <para>
+            /// 只写点位不参与轮询，它这一格的时间只会一路涨下去。涨到「32.2s」时
+            /// 看着像通讯停了，而那只是上一次手动读的时刻——从来就没有人在替它刷新。
+            /// 给短横，别让它冒充一个在走的时钟。
+            /// </para>
+            /// </remarks>
+            private static string BuildAgeText (VariableItem v, bool canRead) {
+                if (v.LastReadAt == null) return "—";
+                if (!canRead) return "—";
+
+                double s = (DateTime.Now - v.LastReadAt.Value).TotalSeconds;
+                // 系统对时回拨
+                if (s < 0) return "0.0s";
+                if (s < 60) return s.ToString("0.0") + "s";
+                if (s < 3600) return ((int)(s / 60)) + "m";
+                return ((int)(s / 3600)) + "h";
+            }
+
+            /// <summary>轮询按钮文字：显示周期而不是开关状态。</summary>
+            private static string BuildPollText (bool canRead, bool enabled, int scanRateMs) {
+                // 只写点位不参与轮询，给短横而不是一个会误导人的数字
+                if (!canRead) return "—";
+                return scanRateMs > 0 ? scanRateMs.ToString() : "200";
+            }
+
+            /// <summary>轮询按钮的悬停说明。</summary>
+            private static string BuildPollToolTip (bool canRead, bool enabled) {
+                if (!canRead) return "只写点位无法轮询：回读恒为 0，开了只会得到一列假数据";
+                return enabled ? "轮询中，点击停止" : "已停止，点击开始";
+            }
+
+            /// <summary>
+            /// 源变量读值或错误变化时刷新本行。
             /// </summary>
             /// <remarks>
             /// <para>
-            /// <b>只关心 LastValue。</b>其它字段（名称、地址、类型）的变更走整表 Rebuild，
+            /// <b>只关心读值相关字段。</b>名称、地址、类型的变更走整表 Rebuild，
             /// 逐行刷新那些字段既无必要也容易与筛选状态不一致。
             /// </para>
             /// <para>
@@ -492,23 +646,28 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             /// </para>
             /// </remarks>
             private void OnSourcePropertyChanged (object sender, PropertyChangedEventArgs e) {
-                // 只关心 LastValue；其它字段变更走 Rebuild 而不是逐行刷
                 if (e == null) return;
-                if (e.PropertyName != nameof(VariableItem.LastValue) && e.PropertyName != "LastValue")
-                    return;
+
+                string p = e.PropertyName;
+                bool interested = p == nameof(VariableItem.LastValue)
+                               || p == nameof(VariableItem.LastError)
+                               || p == nameof(VariableItem.LastReadAt)
+                               || p == nameof(VariableItem.IsPollingEnabled);
+                if (!interested) return;
 
                 VariableItem v = _source;
                 // 已 Detach 则不再更新
                 if (v == null) return;
 
                 Action apply = () => {
-                    string text = v.LastValue != null ? v.LastValue.ToString() : "—";
-                    ValueText = text;
-                    // 写入框空闲时跟读值走，正在编辑则保留操作员输入
-                    if (IsWriteEditable()) {
-                        _writeText = v.LastValue != null ? v.LastValue.ToString() : "";
-                        Raise(nameof(WriteText));
-                    }
+                    if (_source != v) return;
+                    bool hadError = ValueState == "err";
+                    bool wasPolling = PollOn;
+                    ApplyValue(v);
+                    RefreshAge();
+                    if (p == nameof(VariableItem.IsPollingEnabled)) ApplyPolling(v.IsPollingEnabled);
+                    if (hadError != (ValueState == "err") || wasPolling != PollOn)
+                        _filterChanged();
                 };
 
                 // 轮询线程可能非 UI 线程，必须封送到 Dispatcher

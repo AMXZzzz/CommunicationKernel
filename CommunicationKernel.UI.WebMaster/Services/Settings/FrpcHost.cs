@@ -210,7 +210,11 @@ public sealed class FrpcHost : IHostedService, IDisposable
         sb.AppendLine($"localPort = {_localPort}");
         sb.AppendLine($"remotePort = {_settings.RemotePort}");
 
-        File.WriteAllText(path, sb.ToString());
+        // 先写临时文件再原子替换：直接覆盖时掉电会留下半截 toml，
+        // frpc 下次启动直接解析失败、隧道静默不起，而界面上看不出任何原因。
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, sb.ToString());
+        File.Move(tmp, path, overwrite: true);
     }
 
     /// <summary>生成的 frpc 配置路径，与其它配置同放 config/。</summary>

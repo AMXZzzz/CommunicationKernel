@@ -157,7 +157,7 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 产线块：.page-mes .line —— 有未确认报警时整块描红边 -->
+        <!-- 产线块：.page-mes .line —— 有报警成立时整块描红边 -->
         <Style x:Key="MM.Line" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource SF.Brush.Bg.Card}"/>
             <Setter Property="BorderBrush" Value="{StaticResource SF.Brush.Border.Default}"/>
@@ -562,7 +562,10 @@
                                                 <Run Text="节拍"/><Run Text=" "/><Run Text="{Binding Kpi.CycleText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}">
-                                                <Run Text="停机"/><Run Text=" "/><Run Text="{Binding Kpi.DowntimeText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                                <Run Text="确认停机 "/><Run Text="{Binding Kpi.DowntimeText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}" FontWeight="SemiBold" Foreground="{StaticResource SF.Brush.Text.Primary}"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="{StaticResource SF.Brush.Text.Dim}" Margin="0,0,22,0">
+                                                <Run Text="未观测 "/><Run Text="{Binding Kpi.UnobservedText, Mode=OneWay}" FontFamily="{StaticResource SF.Font.Mono}"/>
                                             </TextBlock>
                                         </WrapPanel>
                                     </Border>
@@ -583,11 +586,27 @@
                                                             <Grid>
                                                                 <Ellipse Style="{StaticResource MM.StationLed}"
                                                                          HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                                                                <!-- 预警橙、严重红：两级一个颜色的话，
+                                                                     远看一眼工艺流分不出哪站要停机 -->
                                                                 <Border Visibility="{Binding AlarmVisibility}"
                                                                         HorizontalAlignment="Left" VerticalAlignment="Top"
-                                                                        Background="{StaticResource SF.Brush.Status.Error}"
                                                                         CornerRadius="8" MinWidth="16" Padding="4,0"
-                                                                        ToolTip="未确认报警数">
+                                                                        ToolTip="仍然成立的报警数">
+                                                                    <!-- 默认色必须写成 Setter，不能写成 Border 上的
+                                                                         Background 特性：本地值优先级高于 Style 触发器，
+                                                                         写在上面的话严重那一档永远变不成红的 -->
+                                                                    <Border.Style>
+                                                                        <Style TargetType="Border">
+                                                                            <Setter Property="Background"
+                                                                                    Value="{StaticResource SF.Brush.Status.Warning}"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding AlarmCritical}" Value="True">
+                                                                                    <Setter Property="Background"
+                                                                                            Value="{StaticResource SF.Brush.Status.Error}"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Border.Style>
                                                                     <TextBlock Text="{Binding AlarmCount}" FontSize="10" FontWeight="Bold"
                                                                                HorizontalAlignment="Center" Foreground="White"/>
                                                                 </Border>
@@ -759,7 +778,7 @@
 
                 <!-- 页尾说明 -->
                 <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,2,0,0"
-                           Text="工站状态来自「产线配置」里指定的状态点位，读值由变量轮询刷新——点位没设轮询时会显示为离线。离散设备只显示变量值，不参与报警与整线控制；读失败、或超过几个扫描周期没有新值时，数值变灰并标「陈旧」。"/>
+                           Text="工站状态由轮询刷新。点位未绑定、未启用轮询或读值无效时显示「状态未知」。设备通信中断时显示「离线」。离散设备采集失败或超过刷新期限时标为「陈旧」。"/>
             </StackPanel>
         </ScrollViewer>
 
@@ -834,6 +853,50 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+
+            <!-- 报警记录：已经恢复的那些。报警一好就什么都不剩的话，
+                 事后想查「刚才那条是什么、响了多久」已经无从查起。
+                 落在 alarm-log.json，重启后还在 -->
+                            <StackPanel Visibility="{Binding HistoryVisibility}" Margin="0,10,0,0">
+                                <TextBlock Text="{Binding HistoryHeader}" FontSize="11" FontWeight="SemiBold"
+                                           Margin="0,0,0,6"
+                                           Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                <ItemsControl ItemsSource="{Binding History}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{StaticResource SF.Brush.Bg.App}"
+                                                    CornerRadius="6" Padding="12,8" Margin="0,0,0,4"
+                                                    Opacity="0.62">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="BorderThickness" Value="3,0,0,0"/>
+                                                        <Setter Property="BorderBrush"
+                                                                Value="{StaticResource SF.Brush.Border.Default}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Severity}" Value="Critical">
+                                                                <Setter Property="BorderBrush"
+                                                                        Value="{StaticResource SF.Brush.Status.Error}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Code}" FontSize="11" VerticalAlignment="Center"
+                                                                   Margin="0,0,8,0"
+                                                                   Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                    <TextBlock Style="{StaticResource SF.Style.Hint}" Margin="0,3,0,0">
+                                                        <Run Text="{Binding LineName, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding StationName, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding RaisedText, Mode=OneWay}"/><Run Text=" → "/><Run Text="{Binding ClearedText, Mode=OneWay}"/><Run Text="　持续 "/><Run Text="{Binding DurationText, Mode=OneWay}"/><Run Text="　"/><Run Text="{Binding Reason, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
 
                             <!-- 详情 -->
                             <Border Visibility="{Binding DetailVisibility}" Style="{StaticResource SF.Style.Card}"

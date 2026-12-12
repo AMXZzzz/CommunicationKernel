@@ -312,8 +312,8 @@
                         <Condition Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Offline}"/>
                         <Condition Binding="{Binding IsHeld}" Value="True"/>
                     </MultiDataTrigger.Conditions>
-                    <Setter TargetName="hint" Property="Text" Value="已断开 · 不自动重连"/>
-                    <Setter TargetName="hint" Property="ToolTip" Value="你点过「断开」：本次运行期间后台不会再自动连它。点下方「连接」或工具栏「一键连接」恢复；程序重启后照常自动连接。"/>
+                    <Setter TargetName="hint" Property="Text" Value="本端已暂停重连"/>
+                    <Setter TargetName="hint" Property="ToolTip" Value="本客户端已暂停自动重连。点「连接」或「一键连接」恢复。"/>
                 </MultiDataTrigger>
                 <DataTrigger Binding="{Binding StatusType}" Value="{x:Static enums:DeviceStatusType.Connecting}">
                     <Setter TargetName="pill" Property="Text" Value="连接中"/>

@@ -29,7 +29,20 @@ public sealed record RouteDto(
     int    Port,
     string Station,
     string SerialPort,
-    int    BaudRate);
+    int    BaudRate) {
+    /// <summary>串口校验位。</summary>
+    public string Parity { get; init; } = "None";
+    /// <summary>串口数据位。</summary>
+    public int DataBits { get; init; } = 8;
+    /// <summary>串口停止位。</summary>
+    public string StopBits { get; init; } = "1";
+}
+
+/// <summary>注册路由的串口格式及人工恢复意图。</summary>
+public sealed record RouteConnectOptions(string Parity = "None", int DataBits = 8, string StopBits = "1", bool ResumeManually = false);
+
+/// <summary>宿主路由快照。旧宿主不提供暂停清单时 PausedRouteIds 为 null。</summary>
+public sealed record RouteListSnapshot(IReadOnlyList<RouteDto> Routes, IReadOnlyList<string> PausedRouteIds);
 
 /// <summary>路由状态事件 DTO，来自 WatchRouteStatus 流。</summary>
 public sealed record RouteStatusDto(
@@ -118,7 +131,7 @@ public sealed record SerialPortDto(string PortName, string Description) {
 /// 封装所有 HostingApi gRPC 调用。
 /// 单例生命周期：应用启动时由 DI 容器创建，应用退出时 Dispose。
 /// </summary>
-public sealed class HostingClient : IHostingClient {
+public sealed partial class HostingClient : IHostingClient, IRawChannelClient {
 
     // ============================================================================
     // 常量
@@ -167,7 +180,7 @@ public sealed class HostingClient : IHostingClient {
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<HostingClient>.Instance;
 
         // 创建 gRPC 通道：每个 GrpcChannel 对应一个 HTTP/2 连接池，应复用
-        _channel = GrpcChannel.ForAddress(serverAddress);
+        _channel = CreateChannel(serverAddress);
 
         // 创建 stub：轻量级，不持有连接，可频繁 new 但无需这样做
         _stub = new HostingApi.HostingApiClient(_channel);
@@ -269,7 +282,7 @@ public sealed class HostingClient : IHostingClient {
     /// 串口共享总线时需要它来满足从站的帧间静默要求。
     /// </param>
     /// <param name="ct">取消令牌。</param>
-    public async Task<RegisterRouteResultDto>
+    public Task<RegisterRouteResultDto>
         RegisterRouteAsync(
             string routeId,
             string protocolId,
@@ -280,7 +293,14 @@ public sealed class HostingClient : IHostingClient {
             string serialPort      = "",
             int    baudRate        = 0,
             int    minIoIntervalMs = 100,
-            CancellationToken ct   = default) {
+            CancellationToken ct   = default) =>
+        RegisterRouteAsync(new RouteConnectOptions(), routeId, protocolId, transportKind, address, port, station, serialPort, baudRate, minIoIntervalMs, ct);
+
+    /// <inheritdoc/>
+    public async Task<RegisterRouteResultDto> RegisterRouteAsync(
+        RouteConnectOptions options, string routeId, string protocolId, string transportKind,
+        string address, int port, string station, string serialPort = "", int baudRate = 0,
+        int minIoIntervalMs = 100, CancellationToken ct = default) {
         try {
             // 构造 Protobuf 请求消息。
             // Protobuf 的 string 字段不接受 null，统一归一为空字符串。
@@ -294,6 +314,10 @@ public sealed class HostingClient : IHostingClient {
                 SerialPort      = serialPort    ?? string.Empty,
                 BaudRate        = baudRate,
                 MinIoIntervalMs = minIoIntervalMs,
+                Parity = options.Parity ?? "",
+                DataBits = options.DataBits,
+                StopBits = options.StopBits ?? "",
+                ResumeManually = options.ResumeManually,
             };
 
             // 注册路由要在服务端建立真实 PLC 连接，是最容易长时间挂起的调用之一，
@@ -328,7 +352,15 @@ public sealed class HostingClient : IHostingClient {
         string protocolId   = "",
         string transportKind = "",
         string address      = "",
-        CancellationToken ct = default) {
+        CancellationToken ct = default) =>
+        (await QuerySnapshotAsync(routeId, protocolId, transportKind, address, ct).ConfigureAwait(false)).Routes;
+
+    /// <inheritdoc/>
+    public Task<RouteListSnapshot> QueryRouteSnapshotAsync(CancellationToken ct = default) =>
+        QuerySnapshotAsync("", "", "", "", ct);
+
+    private async Task<RouteListSnapshot> QuerySnapshotAsync(
+        string routeId, string protocolId, string transportKind, string address, CancellationToken ct) {
         try {
             // 带截止时间的查询：路由表快照，空过滤条件表示全量；不涉及 PLC I/O
             QueryRoutesResponse resp = await _stub.QueryRoutesAsync(
@@ -342,16 +374,20 @@ public sealed class HostingClient : IHostingClient {
                 cancellationToken: ct).ConfigureAwait(false);
 
             // 将 Protobuf RouteItem 投影为本地 DTO，避免 ViewModel 依赖 Protobuf 类型
-            return resp.Routes
+            var routes = resp.Routes
                 .Select(r => new RouteDto(r.RouteId, r.ProtocolId, r.TransportKind,
                                           r.Address, r.Port, r.Station,
-                                          r.SerialPort, r.BaudRate))
-                .ToList();
+                                          r.SerialPort, r.BaudRate) {
+                    Parity = SerialFraming.NormalizeParity(r.Parity),
+                    DataBits = r.DataBits == 0 ? 8 : r.DataBits,
+                    StopBits = SerialFraming.NormalizeStopBits(r.StopBits)
+                }).ToList();
+            return new RouteListSnapshot(routes, resp.SupportsPause ? resp.PausedRouteIds.ToArray() : null);
         }
         catch (RpcException ex) {
-            // 查询失败返回空列表：UI 可继续展示本地缓存，不因一次 RPC 失败清空界面
+            ct.ThrowIfCancellationRequested();
             _logger.LogError(ex, "QueryRoutes RPC 异常");
-            return Array.Empty<RouteDto>();
+            throw;
         }
     }
 
@@ -364,12 +400,18 @@ public sealed class HostingClient : IHostingClient {
     /// 结果以 <see cref="RemoveRouteResultDto"/> 返回；
     /// 服务端尚未实现时（Unimplemented）视为成功，由调用方在本地删除。
     /// </summary>
-    public async Task<RemoveRouteResultDto>
-        RemoveRouteAsync(string routeId, CancellationToken ct = default) {
+    public Task<RemoveRouteResultDto> RemoveRouteAsync(string routeId, CancellationToken ct = default) =>
+        RemoveCoreAsync(routeId, false, ct);
+
+    /// <inheritdoc/>
+    public Task<RemoveRouteResultDto> PauseRouteAsync(string routeId, CancellationToken ct = default) =>
+        RemoveCoreAsync(routeId, true, ct);
+
+    private async Task<RemoveRouteResultDto> RemoveCoreAsync(string routeId, bool pauseReconnect, CancellationToken ct) {
         try {
             // 注销要等服务端释放 TCP/串口，使用连接类截止时间
             RemoveRouteResponse resp = await _stub.RemoveRouteAsync(
-                new RemoveRouteRequest { RouteId = routeId },
+                new RemoveRouteRequest { RouteId = routeId, PauseReconnect = pauseReconnect },
                 deadline: DateTime.UtcNow.AddSeconds(ConnectDeadlineSeconds),
                 cancellationToken: ct).ConfigureAwait(false);
 
@@ -379,7 +421,8 @@ public sealed class HostingClient : IHostingClient {
                 _logger.LogInformation("路由已删除: {RouteId}", routeId);
 
             // 业务成败原样返回，由 UI 决定是否从本地列表移除
-            return new RemoveRouteResultDto(resp.Success, resp.ErrorCode, resp.ErrorMessage);
+            var removed = new RemoveRouteResultDto(resp.Success, resp.ErrorCode, resp.ErrorMessage);
+            return pauseReconnect && !resp.PausePersisted ? removed.WithoutPauseReceipt() : removed;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.Unimplemented) {
             // 服务端不认识该接口 ≠ 删除成功。

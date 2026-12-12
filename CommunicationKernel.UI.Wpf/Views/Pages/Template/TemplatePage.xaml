@@ -308,12 +308,23 @@
                                                              LostFocus="Edit_Committed"/>
 
                                                     <TextBlock Text="类型" Style="{StaticResource TP.FieldLabel}"/>
-                                                    <ComboBox Width="92" Height="26" FontSize="12" Margin="0 0 10 0"
-                                                              Style="{StaticResource SF.Style.ComboBox}"
-                                                              ItemsSource="{Binding DataContext.DataTypes,
-                                                                            RelativeSource={RelativeSource AncestorType=Page}}"
-                                                              SelectedItem="{Binding DataType, Mode=TwoWay}"
-                                                              SelectionChanged="Edit_Changed"/>
+                                                    <Grid Width="92" Height="26" Margin="0 0 10 0">
+                                                        <ComboBox x:Name="slotType" FontSize="12" Style="{StaticResource SF.Style.ComboBox}"
+                                                                  ItemsSource="{Binding DataContext.DataTypes, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                  SelectedItem="{Binding DataType, Mode=OneWay}" SelectionChanged="SlotType_Changed"/>
+                                                        <TextBlock Text="保留原类型" IsHitTestVisible="False" Margin="6 0 0 0" VerticalAlignment="Center" FontSize="12">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=slotType}" Value="-1">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Grid>
 
                                                     <TextBlock Text="读写" Style="{StaticResource TP.FieldLabel}"/>
                                                     <ComboBox Width="92" Height="26" FontSize="12" Margin="0 0 10 0"

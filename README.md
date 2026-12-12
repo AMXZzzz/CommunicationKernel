@@ -1,6 +1,6 @@
 # CommunicationKernel
 
-企业级上位机通信内核（.NET 8）。协议解析与物理连接只发生在现场宿主，
+企业级上位机通信内核（.NET 10）。协议解析与物理连接只发生在现场宿主，
 UI 只持有 `route_id` 与 SDK DTO。
 
 支持 Modbus（TCP / RTU / ASCII）、Panasonic MEWTOCOL、Siemens S7，
@@ -15,6 +15,7 @@ UI 只持有 `route_id` 与 SDK DTO。
 | [`架构.md`](架构.md) | 逐项目、逐类、逐方法的实现与调用链；端到端时序 | 要看懂某段代码在干什么 |
 | [`部署-Linux与树莓派.md`](部署-Linux与树莓派.md) | 现场网关发布、监听、串口、systemd、公网中转 | 要把它装到现场 |
 | [`打包发布-Windows安装包.md`](打包发布-Windows安装包.md) | Windows 安装向导：Web 版与桌面版两个包的打包、升级、卸载 | 要发给别人装 |
+| [`tools/从站仿真器/README.md`](tools/从站仿真器/README.md) | 假 PLC：三个从站仿真器怎么构建、怎么跑 | 手头没有真设备要联调 |
 | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) | 助手硬约束（与结构纪律同源） | 让 AI 改这个仓库之前 |
 
 ## 金字塔（L0 → L7）
@@ -37,8 +38,8 @@ L0  Core.Abstractions         契约根，零工程引用
 | | Web 版 | 桌面版 | 现场网关 |
 |---|---|---|---|
 | 谁持有引擎 | `UI.WebMaster` 同进程带上 `Hosting.App` | `UI.Wpf` 同进程带起引擎（地址是本机回环时） | 独立 `Hosting.App.exe` |
-| 口 | Blazor `:64000` + gRPC `:5000` | gRPC `127.0.0.1:5000`，**只绑回环** | 仅 gRPC `:5000`（默认 `localhost`，跨机要改监听地址） |
-| UI 怎么连 | `HostingClient` → `127.0.0.1:5000` | `HostingClient` → 设置里的地址 | 桌面版把地址改成现场机器 |
+| 口 | Blazor `:64000`，gRPC 仅在专用回环端口 `:5000` | gRPC `127.0.0.1:5000`，**只绑回环** | 默认回环 h2c `:5000`；跨机使用 Kestrel HTTPS 和控制令牌 |
+| UI 怎么连 | `HostingClient` → `127.0.0.1:5000` | `HostingClient` → 设置里的地址 | 远程 WPF / SDK 使用现场网关的 HTTPS 地址 |
 | 适用 | 本机监控、手机同一 WiFi | 单机上位机 | 树莓派网关 + 办公室桌面版；多台上位机 |
 
 本机同时只能有一份引擎，由全机唯一的宿主互斥量保证：
@@ -47,13 +48,15 @@ L0  Core.Abstractions         契约根，零工程引用
 - `Hosting.App.exe` 本身就是引擎，抢不到就拒绝启动；
 - 桌面版的地址指向别的机器时也只连接、不在本机起。
 
+跨机连接独立宿主时，Kestrel 需配置客户端信任的服务端证书，并设置宿主环境变量 `Hosting__RemoteAccessToken`。在 WPF 设置或 SDK 构造参数中填网关的 HTTPS 地址，客户端环境变量 `CK_GRPC_SERVER` 填同一 HTTPS 源（协议、主机和端口），`CK_GRPC_TOKEN` 填匹配的令牌。配置步骤见[Linux 网关远程连接](部署-Linux与树莓派.md#第-2-步配置远程-https-和控制令牌)。
+
 两个上位机即使与引擎同进程，也一律经 gRPC 回环访问它，不直接调引擎类型。
 第三方嵌入直连 `EngineRuntime`（`StaticRouteAssemblyService`）见部署文档形态 A。
 
 ## 怎么跑
 
 ```bash
-# 本机上位机（托盘 + 浏览器 :64000，内含宿主 :5000）
+# 本机上位机（托盘 + 浏览器 :64000，内嵌 gRPC 仅监听回环）
 dotnet run --project CommunicationKernel.UI.WebMaster
 
 # 桌面版：单独开时自带引擎；本机已开着 Web 版时共用它的引擎（默认地址 http://localhost:5000）
@@ -71,9 +74,8 @@ Web：`http://localhost:64000`，同一 WiFi 手机 `http://<电脑IP>:64000`。
 
 - 设备配置保存后，后台每 5 秒对账一次，把「本地有配置、宿主上没有」的设备注册上去；
   连不上按 10 → 20 → 40 → 60 秒退避，PLC 上电后自己接上，不必逐台点「连接」。
-  桌面版「添加」还会当场注册一次；Web 版点「保存并连接」当场连，只点「保存」的交给下一拍对账。
-- 「断开」会从宿主**注销**路由（真的松开串口与 socket），配置保留；本次运行期间后台不再自动连它，
-  卡片显示「已断开 · 不自动重连」。点「连接」或「一键连接」恢复；程序重启后照常自动连接。
+  桌面版「添加」还会当场注册一次；Web 新设备可选「保存，后台自动连接」或「保存并立即连接」。编辑宿主上已有的路由时，「保存并重连」使新参数立即生效。
+- 「断开」会从宿主**注销**路由（真的松开串口与 socket），配置保留。当前版本宿主统一记录人工暂停，重启后仍生效。点「连接」或「一键连接」恢复；连接旧版宿主时，本端暂停仅在当前运行期间有效。
 - 「一键断开」连同正在后台重试的设备一起保持住——检修、换线时上位机不会再去抢串口。
 
 ## 协议（对照用，UI 禁止硬编码此表）
@@ -82,6 +84,7 @@ Web：`http://localhost:64000`，同一 WiFi 手机 `http://<电脑IP>:64000`。
 
 | ProtocolId | 介质 | 默认端口 | 站号 |
 |---|---|---|---|
+| `raw-tcp` | Tcp | 按设备填写 | 无 |
 | `modbus-tcp` | Tcp | 502 | 要 |
 | `modbus-rtu` / `modbus-ascii` | Serial / Tcp | — | 要 |
 | `panasonic-mewtocol` | Serial / Tcp | 9094 | 要（1–99） |
@@ -114,13 +117,13 @@ dotnet test CommunicationKernel.slnx -c Release
 
 | 工程 | 覆盖 | 目标框架 |
 |---|---|---|
-| `CommunicationKernel.Tests` | 引擎、路由、插件、SDK、公共 API 基线 | `net8.0` |
-| `CommunicationKernel.Tests.WebMaster` | Web 版的服务与存储（可见 WebMaster 的 internal 成员） | `net8.0-windows` |
-| `CommunicationKernel.Tests.Wpf` | 桌面版的服务、存储、ViewModel 与表单模型（不含 XAML 视图） | `net8.0-windows` |
+| `CommunicationKernel.Tests` | 引擎、路由、插件、SDK、公共 API 基线 | `net10.0` |
+| `CommunicationKernel.Tests.WebMaster` | Web 版的服务与存储（可见 WebMaster 的 internal 成员） | `net10.0-windows` |
+| `CommunicationKernel.Tests.Wpf` | 桌面版的服务、存储、ViewModel 与表单模型（不含 XAML 视图） | `net10.0-windows` |
 
 `TreatWarningsAsErrors=true`——未使用的 using、未使用的参数、不可达代码都会让构建失败。
-两个上位机（Web 版带 WinForms 托盘）与它们的测试工程都是 `net8.0-windows`，只能在 Windows 构建；
-引擎、插件、SDK 与 `Hosting.App` 是 `net8.0`，可在 Linux / 树莓派上构建运行。
+两个上位机（Web 版带 WinForms 托盘）与它们的测试工程都是 `net10.0-windows`，只能在 Windows 构建；
+引擎、插件、SDK 与 `Hosting.App` 是 `net10.0`，可在 Linux / 树莓派上构建运行。
 
 改 `Hosting.Sdk` / `Core.EngineRuntime` 公共 API 须同步 `Tests/ApiBaselines/`：
 
@@ -131,18 +134,7 @@ UPDATE_API_BASELINE=1 dotnet test CommunicationKernel.Tests -c Release --filter 
 PowerShell 里写作 `$env:UPDATE_API_BASELINE='1'; dotnet test …`。
 
 > 视图层（XAML、Razor 页面）没有自动化测试。改了界面之后要在真程序上走一遍：
-> 桌面版用 UIAutomation 脚本点控件、读文字、截图；Web 版用浏览器；需要设备时用本机的 Modbus 应答器。
-
-### 压测
-
-`tools/SoakHarness/` 刻意不在解决方案里（它直连 `EngineRuntime`，不经 gRPC，不属于产品代码）：
-
-```bash
-dotnet run -c Release --project tools/SoakHarness -- --minutes 10 --plcs 120
-```
-
-每台 PLC 一个独立回环从站、一条独立连接、一个独立门控，形态是「单机串行、多机并行」——
-与现场一致。所有路由打同一个端口测出来的是另一回事。
+> 桌面版用 UIAutomation 脚本点控件、读文字、截图；Web 版用浏览器；需要设备时用 `tools/从站仿真器/` 里的假 PLC。
 
 ## 仓库约定
 

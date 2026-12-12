@@ -30,7 +30,7 @@ param(
     #
     # 默认 true，且刻意在命令行显式传给 dotnet publish，不依赖 .pubxml 里的值——
     # 那个文件由 Visual Studio 的发布界面维护，勾一下就会被改写，
-    # 而改成 false 之后打出的包在没装 .NET 8 的机器上直接起不来，
+    # 而改成 false 之后打出的包在没装 .NET 10 的机器上直接起不来，
     # 且安装过程一切正常，只有双击图标时"什么都不发生"（两个程序都是 WinExe，无控制台）。
     # 现场工控机常年不联网、也未必有管理员，让安装包自带运行时最省事。
     [bool] $SelfContained = $true
@@ -116,7 +116,7 @@ $scArg = if ($SelfContained) { 'true' } else { 'false' }
 #
 #   Version               纯数字那一种，程序集版本与文件版本都从它来
 #   InformationalVersion  给人看的那一种；程序状态栏显示的就是它
-#   IncludeSourceRevision… 关掉。.NET 8 默认把四十位 git 提交号拼在
+#   IncludeSourceRevision… 关掉。.NET 10 默认把四十位 git 提交号拼在
 #                         InformationalVersion 后面，文件属性里的「产品版本」
 #                         就成了 V20260919_113528+384d431… 一长串
 $VersionArgs = @(
@@ -131,17 +131,19 @@ $VersionArgs = @(
 
 <#
 .SYNOPSIS
-  插件目录里的 DLL 数是否够。
-.DESCRIPTION
-  插件缺失时程序不报错，只是一个协议都用不了——必须在打包前拦住。
-  5 = 3 个协议 + 2 个传输；第三方依赖（System.IO.Ports 等）另算，只会更多。
+  按宿主交付清单逐项检查协议和传输插件。
 #>
 function Assert-Plugins([string] $PublishIn) {
-    $n = @(Get-ChildItem (Join-Path $PublishIn 'plugins') -Filter 'CommunicationKernel.Plugins.*.dll').Count
-    if ($n -lt 5) {
-        throw "plugins 目录只有 $n 个插件 DLL，应为 5 个（3 协议 + 2 传输）。插件缺失时程序不报错，只是一个协议都用不了。"
-    }
-    return $n
+    $manifestPath = Join-Path $Root 'CommunicationKernel.Hosting.App/build/PluginDeployment.targets'
+    $manifest = [xml](Get-Content -Raw -LiteralPath $manifestPath)
+    $expected = @($manifest.SelectNodes('//PluginProject') | ForEach-Object {
+        [IO.Path]::GetFileNameWithoutExtension($_.GetAttribute('Include').Replace('\', '/')) + '.dll'
+    })
+    if ($expected.Count -eq 0) { throw "插件交付清单为空：$manifestPath" }
+    $pluginDir = Join-Path $PublishIn 'plugins'
+    $missing = @($expected | Where-Object { -not (Test-Path -LiteralPath (Join-Path $pluginDir $_) -PathType Leaf) })
+    if ($missing.Count) { throw "发布目录缺少插件：$($missing -join ', ')" }
+    return $expected.Count
 }
 
 <#
@@ -150,7 +152,7 @@ function Assert-Plugins([string] $PublishIn) {
 #>
 function Publish-Web {
     $project   = Join-Path $Root 'CommunicationKernel.UI.WebMaster'
-    $publishIn = Join-Path $project 'bin\Release\net8.0-windows\publish\win-x64'
+    $publishIn = Join-Path $project 'bin\Release\net10.0-windows\publish\win-x64'
 
     if (-not $SkipPublish) {
         Write-Host "`n[Web] 发布自包含单文件产物（首次约 1 分钟）…" -ForegroundColor Yellow
@@ -200,7 +202,7 @@ Web 自包含发布未生效：主 exe 只有 $exeMB MB（自包含应为 150 MB
 #>
 function Publish-Wpf {
     $project   = Join-Path $Root 'CommunicationKernel.UI.Wpf'
-    $publishIn = Join-Path $project 'bin\Release\net8.0-windows\publish\win-x64'
+    $publishIn = Join-Path $project 'bin\Release\net10.0-windows\publish\win-x64'
 
     if (-not $SkipPublish) {
         Write-Host "`n[Wpf] 发布自包含文件夹产物（首次约 1 分钟）…" -ForegroundColor Yellow
@@ -277,7 +279,7 @@ function Build-Setup([string] $IssName, [string] $SetupPrefix, [string] $Label) 
 # =============================================================================
 
 $Mode = if ($SelfContained) { '自包含（目标机无需安装 .NET）' }
-        else { '框架依赖（目标机需 .NET 8 桌面运行时 + ASP.NET Core 运行时）' }
+        else { '框架依赖（目标机需 .NET 10 桌面运行时 + ASP.NET Core 运行时）' }
 Write-Host "打包: $App，$Mode" -ForegroundColor Cyan
 if ($SkipPublish) { Write-Host "已跳过发布（-SkipPublish），直接用现有产物" -ForegroundColor DarkGray }
 

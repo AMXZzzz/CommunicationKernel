@@ -21,6 +21,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 
+using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.ViewModels;
 using CommunicationKernel.UI.Wpf.Views.Controls;
@@ -136,6 +137,16 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Template {
             if (!SelectorEdits.IsUserChange(sender)) return;
 
             _vm.Touch();
+        }
+
+        private void SlotType_Changed (object sender, SelectionChangedEventArgs e) {
+            e.Handled = true;
+            // 旧类型不在列表中；只有用户主动选择通用类型才替换原配置。
+            if (sender is ComboBox { DataContext: TemplateSlot slot, SelectedItem: VariableDataType type }
+                && SelectorEdits.IsUserChange(sender)) {
+                slot.DataType = type;
+                _vm.Touch();
+            }
         }
 
         // ---------------------------------------------------------------------

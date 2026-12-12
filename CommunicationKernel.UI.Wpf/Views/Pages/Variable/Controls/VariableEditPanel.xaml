@@ -112,13 +112,19 @@
                         <Run Text="*" Foreground="{StaticResource SF.Brush.Status.Error}"/>
                     </TextBlock>
                     <TextBox x:Name="txtAddress" FontFamily="Consolas"
-                             Style="{StaticResource SF.Style.DialogTextBox}"/>
+                             Style="{StaticResource SF.Style.DialogTextBox}"
+                             TextChanged="TxtAddress_TextChanged"/>
                     <TextBlock FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
                                Foreground="{StaticResource SF.Brush.Text.Secondary}">
                         <Run Text="地址由所选协议解释：状态点用位地址（如 R10A、M0.0）；数值/字符串用字地址（如 DT100、DB1.DBW0）"/>
                         <LineBreak/>
                         <Run Text="站号已在设备配置中统一设置，此处只需填写地址本身。"/>
                     </TextBlock>
+
+                    <!-- 说明由当前协议插件产生。 -->
+                    <TextBlock x:Name="txtAddressHint" FontSize="11" Margin="0,4,0,0"
+                               TextWrapping="Wrap" Visibility="Collapsed"
+                               Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
 
                     <Grid Margin="0,14,0,0">
                         <Grid.ColumnDefinitions>
@@ -142,6 +148,20 @@
                             <TextBox x:Name="txtUnit" Style="{StaticResource SF.Style.DialogTextBox}"/>
                         </StackPanel>
                     </Grid>
+
+                    <!-- 读取字节数：只对变长类型出现。
+                         定长类型的字节数由类型本身决定，摆个输入框只会让人以为能改。
+                         这一栏以前根本没有，于是桌面版选了文本类型也只能用默认长度 -->
+                    <StackPanel x:Name="panelLength" Margin="0,14,0,0" Visibility="Collapsed">
+                        <TextBlock FontSize="12" Margin="0,0,0,6">
+                            <Run Text="读取字节数 " Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                            <Run x:Name="runLengthNote" FontSize="11" Foreground="{StaticResource SF.Brush.Text.Dim}"/>
+                        </TextBlock>
+                        <TextBox x:Name="txtLength" Style="{StaticResource SF.Style.DialogTextBox}"
+                                 TextChanged="TxtLength_TextChanged"/>
+                        <TextBlock x:Name="txtLengthHint" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource SF.Brush.Text.Secondary}"/>
+                    </StackPanel>
 
                     <!-- 小数位：只对数值类型出现（Bool / String 没有小数可言）。
                          整数类型是「设备里存 ×10ⁿ」的换算，浮点只定显示位数——下拉项与下面的例子会说清是哪一种 -->

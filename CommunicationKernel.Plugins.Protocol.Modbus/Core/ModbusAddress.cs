@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------------
 
 using System.Globalization;
+using CommunicationKernel.Core.Protocol.Abstractions;
 using CommunicationKernel.Core.Abstractions.Errors;
 using CommunicationKernel.Core.Abstractions.Results;
 
@@ -221,6 +222,8 @@ public static class ModbusAddress {
                 return Fail($"'{original}' 的序号从 1 起算，0 无效");
 
             // 转成区内 0 基偏移交给 PDU 使用
+            if (ordinal - 1 > ushort.MaxValue)
+                return Fail($"地址 {original} 超出区内偏移 0-65535 范围");
             return Ok(unitId, area, (ushort)(ordinal - 1));
         }
 
@@ -228,6 +231,25 @@ public static class ModbusAddress {
         return numeric > ushort.MaxValue
             ? Fail($"地址 {numeric} 超出 0-65535 范围")
             : Ok(unitId, ModbusDataArea.HoldingRegister, (ushort)numeric);
+    }
+
+    /// <summary>编辑器提示与实际读写使用同一次地址解析。</summary>
+    public static ProtocolAddressHint Describe(string? address) {
+        string text = address?.Trim() ?? string.Empty;
+        if (text.Length == 0)
+            return new("标准编号从 1 起算，例如 400001 是第一个保持寄存器，005010 是第 5010 个线圈。");
+
+        var parsed = Parse(text);
+        if (!parsed.Success) return new($"地址被拒绝：{parsed.ErrorMessage}", true);
+
+        ModbusAddressInfo point = parsed.Value;
+        string reading = $"{point.Area.DisplayName()}，区内偏移 {point.RegisterAddress}。";
+        // 无前导零的五位传统编号容易被当作保持寄存器的裸偏移。
+        if (text.Length == 5 && IsAllDigits(text) && text[0] != '0' && point.Area != ModbusDataArea.HoldingRegister) {
+            int offset = int.Parse(text, CultureInfo.InvariantCulture);
+            return new($"{reading}若要保持寄存器偏移 {offset}，标准写法是 {400001 + offset}。", true);
+        }
+        return new(reading);
     }
 
     /// <summary>解析区内偏移，必须是能放进 PDU 16 位地址字段的十进制整数。</summary>

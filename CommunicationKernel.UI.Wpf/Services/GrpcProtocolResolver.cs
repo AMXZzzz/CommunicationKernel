@@ -5,18 +5,17 @@
 // 层级: UI 层 — WPF 服务实现
 // 作用: IProtocolResolver 的 gRPC 实现。协议清单一律来自 Hosting.App，UI 不内置协议知识。
 // 离线策略:
-//       上一次成功获取的服务端清单缓存到本地 JSON，宿主不可达时用它填下拉框。
+//       上一次成功获取的服务端清单缓存到本地 JSON（经 JsonFileStore 原子写），宿主不可达时用它填下拉框。
 //       从未成功获取过时返回空列表，由界面提示用户检查连接。
 // -----------------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services
 {
@@ -34,6 +33,9 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// <summary>gRPC 客户端，协议清单的实时来源。</summary>
         private readonly HostingClient _client;
 
+        /// <summary>应用日志；可为 null（单测）。</summary>
+        private readonly IAppLogger _log;
+
         /// <summary>
         /// 当前协议清单。多线程读写通过 volatile + 整体替换（copy-on-write）保证安全。
         /// </summary>
@@ -49,10 +51,12 @@ namespace CommunicationKernel.UI.Wpf.Services
         public event Action ProtocolsChanged;
 
         /// <param name="client">已初始化的 gRPC 客户端。</param>
-        public GrpcProtocolResolver(HostingClient client)
+        /// <param name="log">应用日志；可省略。</param>
+        public GrpcProtocolResolver(HostingClient client, IAppLogger log = null)
         {
             // gRPC 客户端必填，协议清单一律向 Hosting.App 查询
             _client = client ?? throw new ArgumentNullException(nameof(client));
+            _log    = log;
 
             // 先加载本地缓存，保证设备编辑面板立刻有下拉内容
             LoadCache();
@@ -113,9 +117,11 @@ namespace CommunicationKernel.UI.Wpf.Services
                 // 通知设备编辑面板刷新下拉框
                 ProtocolsChanged?.Invoke();
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // 拉取失败：保留现有清单（可能来自缓存），仅更新状态
+                // 拉取失败：保留现有清单（可能来自缓存），仅更新状态。
+                // 必须留日志：否则界面只显示「离线缓存」，排查时根本不知道是宿主没起还是 gRPC 版本不配。
+                _log?.Warn("Protocol", "拉取协议清单失败，沿用本地缓存: " + ex.Message);
                 if (_cached.Count > 0 && _sourceState != ProtocolSourceState.Live)
                     _sourceState = ProtocolSourceState.Cached;
 
@@ -141,49 +147,35 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// </remarks>
         private void LoadCache()
         {
-            try
+            // 读写都经 JsonFileStore：文件不存在时返回空表，损坏时给出 error 而不抛
+            List<ProtocolDescriptorDto> loaded =
+                JsonFileStore.Load<ProtocolDescriptorDto>(CachePath, JsonOpts, out string error);
+
+            if (error != null)
             {
-                // 从未成功拉取过则没有缓存文件
-                if (!File.Exists(CachePath))
-                    return;
-
-                // 读取并反序列化上次成功的协议清单
-                string json = File.ReadAllText(CachePath, Encoding.UTF8);
-                List<ProtocolDescriptorDto> loaded =
-                    JsonSerializer.Deserialize<List<ProtocolDescriptorDto>>(json, JsonOpts);
-
-                if (loaded is { Count: > 0 })
-                {
-                    // 有有效缓存：先给界面用，状态标为离线缓存
-                    _cached      = loaded;
-                    _sourceState = ProtocolSourceState.Cached;
-                }
+                // 缓存损坏或版本不兼容：忽略，等待服务端实时清单；留一行日志以便知道缓存为何没生效。
+                // 不隔离旧文件：下一次成功拉取会直接覆盖它，缓存没有值得保留的内容
+                _log?.Warn("Protocol", "协议缓存读取失败，已忽略: " + error);
+                return;
             }
-            catch (Exception)
+
+            if (loaded.Count > 0)
             {
-                // 缓存损坏或版本不兼容：忽略，等待服务端实时清单
+                // 有有效缓存：先给界面用，状态标为离线缓存
+                _cached      = loaded;
+                _sourceState = ProtocolSourceState.Cached;
             }
         }
 
         /// <summary>把成功拉取的协议清单写入本地缓存。</summary>
         /// <param name="protocols">协议清单。</param>
-        private static void SaveCache(IReadOnlyList<ProtocolDescriptorDto> protocols)
+        private void SaveCache(IReadOnlyList<ProtocolDescriptorDto> protocols)
         {
-            try
+            // 与设备/产线等配置库同一条落盘路径（临时文件 + 原子替换），不在这里另写一套
+            if (!JsonFileStore.Save(CachePath, protocols, JsonOpts, out string error))
             {
-                // 确保缓存目录存在
-                string dir = Path.GetDirectoryName(CachePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-
-                // 先写临时文件再覆盖，避免写入中断留下半截 JSON
-                string tmp = CachePath + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(protocols, JsonOpts), Encoding.UTF8);
-                File.Move(tmp, CachePath, overwrite: true);
-            }
-            catch (Exception)
-            {
-                // 缓存写入失败不影响本次会话可用性
+                // 缓存写入失败不影响本次会话可用性；但下次离线启动会没有下拉项，所以要留痕
+                _log?.Warn("Protocol", "协议缓存写入失败: " + error);
             }
         }
     }

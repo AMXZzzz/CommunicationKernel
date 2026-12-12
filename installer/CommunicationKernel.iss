@@ -5,7 +5,7 @@
 ; 编译方式见同目录 build-installer.ps1，或：
 ;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\CommunicationKernel.iss
 ;
-; 输入：CommunicationKernel.UI.WebMaster\bin\Release\net8.0-windows\publish\win-x64
+; 输入：CommunicationKernel.UI.WebMaster\bin\Release\net10.0-windows\publish\win-x64
 ;      （必须先 dotnet publish，见 build-installer.ps1）
 ; 输出：installer\output\CommunicationKernel.Web-Setup-<版本>.exe
 ; =============================================================================
@@ -47,7 +47,7 @@
   #error 传了 AppVersion 却没传 AppVersionNum（Setup.exe 的纯数字文件版本）。请用 build-installer.ps1 打包。
 #endif
 #define AppExeName     "CommunicationKernel.UI.WebMaster.exe"
-#define SrcDir         "..\CommunicationKernel.UI.WebMaster\bin\Release\net8.0-windows\publish\win-x64"
+#define SrcDir         "..\CommunicationKernel.UI.WebMaster\bin\Release\net10.0-windows\publish\win-x64"
 
 ; 默认端口。与 appsettings.json 的 Web:ListenPort / Hosting:GrpcPort 保持一致；
 ; 操作员改过端口后防火墙规则需要自行调整，安装包不跟踪运行期改动。
@@ -167,8 +167,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
 
 [Run]
 ; 防火墙：只放行 Web 端口。
-; gRPC（{#GrpcPort}）刻意不放行——它没有任何认证，能连上就能写 PLC，
-; 只应在本机回环使用。WPF 上位机跨机连接请走 VPN / 内网，不要图省事开这个口。
+; 内嵌 gRPC（{#GrpcPort}）只监听专用回环端口。跨机 WPF 连接另行部署、配置了 TLS 和令牌的独立宿主。
 ;
 ; 添加前先删同名规则：netsh 允许重名，每覆盖升级一次就多一条一模一样的。
 ; 更名前的规则叫「CommunicationKernel Web (64000)」，一并删掉，不论这次选没选放行。

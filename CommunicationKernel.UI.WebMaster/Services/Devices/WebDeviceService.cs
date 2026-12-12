@@ -82,7 +82,7 @@ public sealed record DeviceSaveResult(bool Saved, string Error, DeviceOperationR
 }
 
 /// <summary>「一键断开」的结果。</summary>
-/// <param name="Connected">断开前在宿主上的设备台数。</param>
+/// <param name="Connected">本次要求暂停的设备台数，包含离线设备。</param>
 /// <param name="Succeeded">断开成功的台数。</param>
 /// <param name="FirstFailedRouteId">第一台断开失败的路由 ID；全部成功时为空串。</param>
 /// <param name="FirstFailure">第一台失败的结果；全部成功时为 null。</param>
@@ -120,6 +120,8 @@ public interface IWebDeviceService
     /// <param name="routeId">目标路由 ID，必须已存在于本地配置库。</param>
     /// <param name="ct">取消令牌。</param>
     Task<DeviceOperationResult> ConnectAsync(string routeId, CancellationToken ct = default);
+    /// <summary>按需连接。尊重操作员设置的暂停状态。</summary>
+    Task<DeviceOperationResult> EnsureConnectedAsync(string routeId, CancellationToken ct = default) => ConnectAsync(routeId, ct);
 
     /// <summary>
     /// 断开一台设备（从宿主注销路由），本地配置保留，完成后刷新路由清单。
@@ -135,6 +137,9 @@ public interface IWebDeviceService
     /// 设备页据此把它与「还没连上」区分开写；MES 下发前的自动连接据此跳过它。
     /// </remarks>
     bool IsManuallyDisconnected(string routeId);
+
+    /// <summary>尚未注册时的最近一次连接失败；注册成功或暂停后清除。</summary>
+    ConnectionFailure? GetConnectionFailure(string routeId);
 
     /// <summary>
     /// 检查一份配置能不能存。
@@ -163,7 +168,7 @@ public interface IWebDeviceService
     Task<DeviceSaveResult> SaveAsync(WebDeviceRecord record, bool isNew, bool thenConnect, CancellationToken ct = default);
 
     /// <summary>
-    /// 「一键连接」：解除全部手动断开的保持、清空退避，立刻对账一次。
+    /// 「一键连接」：逐台显式恢复并注册所有已配置设备。
     /// </summary>
     Task ConnectAllAsync(CancellationToken ct = default);
 
@@ -238,6 +243,9 @@ public sealed class WebDeviceService : IWebDeviceService
     // ========================================================================
 
     /// <inheritdoc />
+    public ConnectionFailure? GetConnectionFailure(string routeId) => _reconciler.Ledger.GetFailure(routeId);
+
+    /// <inheritdoc />
     public bool IsManuallyDisconnected(string routeId) => _reconciler.Ledger.IsHeld(routeId);
 
     /// <inheritdoc />
@@ -258,6 +266,16 @@ public sealed class WebDeviceService : IWebDeviceService
         return result;
     }
 
+    /// <inheritdoc/>
+    public async Task<DeviceOperationResult> EnsureConnectedAsync(string routeId, CancellationToken ct = default)
+    {
+        if (IsManuallyDisconnected(routeId))
+            return DeviceOperationResult.Failed("RoutePaused", "设备已手动断开");
+        var result = await ConnectCoreAsync(routeId, ct, resumeManually: false).ConfigureAwait(false);
+        await _session.RefreshRoutesAsync(ct).ConfigureAwait(false);
+        return result;
+    }
+
     /// <summary>
     /// 连接一台设备，不刷新路由清单。
     /// </summary>
@@ -265,7 +283,7 @@ public sealed class WebDeviceService : IWebDeviceService
     /// 与公开的 <see cref="ConnectAsync"/> 分开，是为了让「保存后先断后连」
     /// 这类组合操作只在末尾刷新一次，而不是每一步都去拉一遍清单。
     /// </remarks>
-    private async Task<DeviceOperationResult> ConnectCoreAsync(string routeId, CancellationToken ct)
+    private async Task<DeviceOperationResult> ConnectCoreAsync(string routeId, CancellationToken ct, bool resumeManually = true)
     {
         // 连接参数一律取自本地配置库：页面上显示的行可能来自宿主快照，
         // 不含串口、波特率等仅存于本地的字段
@@ -282,9 +300,10 @@ public sealed class WebDeviceService : IWebDeviceService
 
         // 人亲手点了「连接」：撤掉之前「断开」留下的保持，也清掉退避。
         // 这一次连不上的话，后台对账会接着按退避去试——人的意图是「要连它」
-        _reconciler.Ledger.Resume(rec.RouteId);
+        if (resumeManually) _reconciler.Ledger.Resume(rec.RouteId);
 
         RegisterRouteResultDto result = await _session.Client.RegisterRouteAsync(
+            new RouteConnectOptions(rec.Parity, rec.DataBits, rec.StopBits, resumeManually),
             rec.RouteId, rec.ProtocolId, rec.TransportKind,
             rec.Address, rec.Port, rec.Station,
             rec.SerialPort, rec.BaudRate, rec.MinIoIntervalMs, ct).ConfigureAwait(false);
@@ -295,16 +314,25 @@ public sealed class WebDeviceService : IWebDeviceService
             return DeviceOperationResult.Succeeded();
         }
 
-        // RouteBusy = 宿主上已经有这个 RouteId 了：多半是后台对账赶在前面把它连上了。
+        // RouteBusy = 宿主上<b>此刻就有</b>这个 RouteId：多半是后台对账赶在前面把它连上了。
         // 「已经连着」正是点「连接」想要的结果，报失败只会让人去查一个不存在的问题。
         // 端点被<b>另一台</b>设备占着是 RouteConflict，那才是真失败，走下面的分支
         if (string.Equals(result.ErrorCode, "RouteBusy", StringComparison.OrdinalIgnoreCase))
             return DeviceOperationResult.Succeeded();
 
+        // RouteRegistering = 另一次注册正卡在建链上，成功与否还不知道。
+        // 这里<b>不能</b>按成功处理：那一次可能正在连一台连不通的 PLC，
+        // 几秒后失败并把路由还回去，而界面已经报过「已连接」了。
+        // 也不记失败——退避是给「试过且没成」的，这次根本没试成。
+        if (string.Equals(result.ErrorCode, "RouteRegistering", StringComparison.OrdinalIgnoreCase)) {
+            _log.Info("Devices", "连接 " + rec.RouteId + "：另一次注册正在进行，本次未发起");
+            return DeviceOperationResult.Failed(result.ErrorCode, result.ErrorMessage);
+        }
+
         // 连接失败不动本地配置——设备还在列表里，稍后可重试。
         // 记一次失败：后台从 10 秒后接着试。不记的话，上面 Resume 刚把退避清零，
         // 对账下一拍（至多 5 秒后）就紧跟着再撞一次
-        _reconciler.Ledger.NoteFailure(rec.RouteId);
+        _reconciler.Ledger.NoteFailure(rec.RouteId, string.IsNullOrWhiteSpace(result.ErrorMessage) ? result.ErrorCode : result.ErrorMessage);
         _log.Warn("Devices",
             "连接 " + rec.RouteId + " 失败: [" + result.ErrorCode + "] " + result.ErrorMessage);
         return DeviceOperationResult.Failed(result.ErrorCode, result.ErrorMessage);
@@ -322,14 +350,15 @@ public sealed class WebDeviceService : IWebDeviceService
         _reconciler.Ledger.Hold(routeId);
 
         RemoveRouteResultDto result =
-            await _session.Client.RemoveRouteAsync(routeId, ct).ConfigureAwait(false);
+            await _session.Client.PauseRouteAsync(routeId, ct).ConfigureAwait(false);
 
-        // RouteNotFound = 宿主上本来就没有它（例如后台正连到一半、还没注册成）。
-        // 断开要的就是「不在宿主上、也别自己连回去」，保持已经记下，目的达成
-        bool alreadyGone = string.Equals(
-            result.ErrorCode, "RouteNotFound", StringComparison.OrdinalIgnoreCase);
+        if (result.ErrorCode == "LOCAL_PAUSE_ONLY")
+        {
+            _log.Warn("Devices", routeId + "：" + result.ErrorMessage);
+            return new(false, result.ErrorCode, result.ErrorMessage, RegisterFailureKind.Paused);
+        }
 
-        if (result.Success || alreadyGone)
+        if (result.Success)
         {
             _log.Info("Devices", "已断开 " + routeId + "（不再自动重连，点「连接」恢复）");
             return DeviceOperationResult.Succeeded();
@@ -347,14 +376,11 @@ public sealed class WebDeviceService : IWebDeviceService
     /// <inheritdoc />
     public async Task ConnectAllAsync(CancellationToken ct = default)
     {
-        // 「一键连接」连的是全部：手动断开过的一并恢复，退避中的也不再等。
-        // 其余交给对账——它做的正是「逐条补注册缺失路由」；跑完刷新一次清单。
-        // 现场上电顺序不固定，逐台点连接很繁琐，这是批量入口
-        _reconciler.Ledger.ResumeAll();
-
-        // RunNowAsync 而不是后台那种「占不到就让过去」：正赶上后台那一拍在跑时，
-        // 要排在它后面再完整跑一次——那一拍开跑时手动断开的设备还是保持着的，它不会去连
-        await _reconciler.RunNowAsync(ct).ConfigureAwait(false);
+        foreach (var record in _store.GetAll())
+        {
+            ct.ThrowIfCancellationRequested();
+            await ConnectCoreAsync(record.RouteId, ct).ConfigureAwait(false);
+        }
         await _session.RefreshRoutesAsync(ct).ConfigureAwait(false);
     }
 
@@ -376,13 +402,8 @@ public sealed class WebDeviceService : IWebDeviceService
     public async Task<BatchDisconnectResult> DisconnectAllAsync(CancellationToken ct = default)
     {
         // 先取快照：断开过程中路由清单会随刷新而变，边遍历边变会漏掉设备
-        List<string> connected = _session.Routes.Select(r => r.RouteId).ToList();
-
-        // 眼下没连着、正在后台重试的那些也要保持住：一键断开是为了让上位机
-        // 松开全部串口与 socket，不保持的话它们一上电就会被后台连上。
-        // 连着的那些由下面的逐台断开各自保持
-        foreach (WebDeviceRecord rec in _store.GetAll())
-            _reconciler.Ledger.Hold(rec.RouteId);
+        List<string> connected = _session.Routes.Select(r => r.RouteId)
+            .Union(_store.GetAll().Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase).ToList();
 
         if (connected.Count == 0)
             return new BatchDisconnectResult(0, 0, string.Empty, null);
@@ -508,8 +529,10 @@ public sealed class WebDeviceService : IWebDeviceService
         {
             // 先断再连，让新参数生效。断开失败也继续尝试连接——多半是宿主已经没有这条路由了
             _log.Info("Devices", routeId + " 参数已改，重连使新参数生效");
-            await DisconnectCoreAsync(routeId, ct).ConfigureAwait(false);
-            connect = await ConnectCoreAsync(routeId, ct).ConfigureAwait(false);
+            var removed = await _session.Client.RemoveRouteAsync(routeId, ct).ConfigureAwait(false);
+            connect = removed.Success || removed.ErrorCode == "RouteNotFound"
+                ? await ConnectCoreAsync(routeId, ct, resumeManually: thenConnect).ConfigureAwait(false)
+                : DeviceOperationResult.Failed(removed.ErrorCode, removed.ErrorMessage);
         }
         else if (thenConnect && _session.Online)
         {

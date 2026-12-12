@@ -14,7 +14,7 @@ namespace CommunicationKernel.UI.Wpf.Services;
 /// <summary>WPF 本地文件路径。跟 exe 走，换机器拷贝整个目录即可。</summary>
 internal static class WpfPaths
 {
-    /// <summary>exe 所在目录下的 <c>config</c>，例如 <c>…\net8.0-windows\config\</c>。</summary>
+    /// <summary>exe 所在目录下的 <c>config</c>，例如 <c>…\net10.0-windows\config\</c>。</summary>
     public static string Root
     {
         get
@@ -42,6 +42,14 @@ internal static class WpfPaths
 
     /// <summary>本端协议清单离线缓存。</summary>
     public static string ProtocolsCacheFile => Path.Combine(Root, "protocols.cache.json");
+
+    /// <summary>
+    /// 报警记录：已经恢复的报警，供事后追溯。
+    /// </summary>
+    /// <remarks>
+    /// 这份是<b>运行产物</b>，不是配置——删掉只是丢了追溯信息，不影响任何功能。
+    /// </remarks>
+    public static string AlarmLogFile => Path.Combine(Root, "alarm-log.json");
 
     /// <summary>协议插件目录：exe 旁的 <c>plugins</c>。只读取，不在这里创建。</summary>
     public static string PluginsDir => Path.Combine(AppContext.BaseDirectory, "plugins");

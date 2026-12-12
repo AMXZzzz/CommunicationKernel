@@ -42,6 +42,7 @@ service HostingApi {
   // ============================================================================
 
   // 列出宿主已加载的协议插件描述符（与是否已注册路由无关）
+  rpc DescribeAddress (DescribeAddressRequest) returns (DescribeAddressResponse);
   rpc QueryProtocols (QueryProtocolsRequest) returns (QueryProtocolsResponse);
 
   // 列出「宿主所在机器」上的串口（不是上位机本机 COM 口）
@@ -56,6 +57,9 @@ service HostingApi {
 
   // 按 route_id + 数据地址写入原始字节
   rpc Write (WriteRequest) returns (WriteResponse);
+
+  // 在已连接设备上占用原始字节流。第一条消息选择设备，流结束即归还路由。
+  rpc RawChannel (stream RawChannelRequest) returns (stream ReadResponse);
 
   // ============================================================================
   // 状态推流
@@ -121,7 +125,8 @@ message RegisterRouteRequest {
   // 缺少这三项会导致这些设备根本无法通信。
   string parity    = 11;  // None / Even / Odd / Mark / Space
   int32  data_bits = 12;  // 5-8
-  string stop_bits = 13;  // One / OnePointFive / Two
+  string stop_bits = 13;  // 1 / 1.5 / 2 (also accepts One / OnePointFive / Two)
+  bool resume_manually = 14;
 }
 
 message RegisterRouteResponse {
@@ -143,6 +148,16 @@ message QueryRoutesRequest {
   string address = 4;
 }
 
+message DescribeAddressRequest {
+  string protocol_id = 1;
+  string address = 2;
+}
+
+message DescribeAddressResponse {
+  string text = 1;
+  bool warning = 2;
+}
+
 message RouteItem {
   string route_id = 1;
   string protocol_id = 2;
@@ -153,11 +168,24 @@ message RouteItem {
   string station = 7;
   string serial_port = 8;
   int32 baud_rate = 9;
+  string parity = 10;
+  int32 data_bits = 11;
+  string stop_bits = 12;
 }
 
 message QueryRoutesResponse {
   // 当前匹配的路由清单
   repeated RouteItem routes = 1;
+  repeated string paused_route_ids = 2;
+  bool supports_pause = 3;
+}
+
+message RawChannelRequest {
+  oneof operation {
+    string route_id = 1;
+    int32 read_limit = 2;
+    bytes payload = 3;
+  }
 }
 
 message ReadRequest {
@@ -193,12 +221,14 @@ message WriteResponse {
 // RemoveRoute — 删除路由（从 Hosting 中注销并断开 PLC 连接）
 message RemoveRouteRequest {
   string route_id = 1;
+  bool pause_reconnect = 2;
 }
 
 message RemoveRouteResponse {
   bool   success       = 1;
   string error_code    = 2;
   string error_message = 3;
+  bool   pause_persisted = 4; // 仅在宿主已接受并保存手动暂停时为 true。
 }
 
 // QueryProtocols — 查询服务端已加载的协议插件列表

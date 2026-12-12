@@ -79,6 +79,33 @@ public class RegisterFailureClassifyTests {
     }
 
     // =========================================================================
+    // 还没出结果的
+    // =========================================================================
+
+    /// <summary>
+    /// 「另一次注册正在进行」既不是成功也不是配置错，而且必须保住配置。
+    /// </summary>
+    /// <remarks>
+    /// 它曾经混在 RouteBusy 里被各处按成功处理，于是出现过「横幅说已连接、
+    /// 卡片说离线」。拆码之后若再被归进 BadConfiguration，就会从"谎报成功"
+    /// 变成"把操作员填好的设备删掉"——同一个巧合，换一种伤害。
+    /// </remarks>
+    [TestMethod]
+    public void PausedRouteKeepsConfigurationUntilExplicitResume() {
+        Assert.AreEqual(RegisterFailureKind.Paused, RegisterFailure.Classify("RoutePaused"));
+        Assert.IsTrue(RegisterFailure.ShouldKeepConfiguration("RoutePaused"));
+    }
+
+    [TestMethod]
+    public void RegistrationInFlight_IsPending_AndKeepsConfiguration () {
+        string code = KernelErrorCode.RouteRegistering.ToString();
+
+        Assert.AreEqual(RegisterFailureKind.Pending, RegisterFailure.Classify(code));
+        Assert.IsTrue(RegisterFailure.ShouldKeepConfiguration(code),
+            "配置一个字都没错，删掉等于让操作员为一次时间上的巧合重录一遍");
+    }
+
+    // =========================================================================
     // 边界
     // =========================================================================
 

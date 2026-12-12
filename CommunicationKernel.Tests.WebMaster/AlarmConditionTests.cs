@@ -127,6 +127,79 @@ public class AlarmConditionTests
         Assert.IsFalse(AlarmOpInfo.Evaluate(AlarmOp.Greater, "10", "9"));
     }
 
+    /// <summary>
+    /// 含等于的两种：边界值本身必须成立。
+    /// </summary>
+    /// <remarks>
+    /// 「压力 &lt;= 0.45」在 0.45 这个点上要报，这正是加这两项的原因——
+    /// 只有 &lt; 的时候，现场只能写 0.451 之类的数去凑，凑出来的阈值没人说得清。
+    /// </remarks>
+    [TestMethod]
+    public void LessOrEqual_GreaterOrEqual_IncludeTheBoundary()
+    {
+        // 参数顺序是 (op, 操作数, 读值)
+        Assert.IsTrue(AlarmOpInfo.Evaluate(AlarmOp.LessOrEqual, "0.45", "0.45"), "等于也要成立");
+        Assert.IsTrue(AlarmOpInfo.Evaluate(AlarmOp.LessOrEqual, "0.45", "0.32"));
+        Assert.IsFalse(AlarmOpInfo.Evaluate(AlarmOp.LessOrEqual, "0.45", "0.46"));
+
+        Assert.IsTrue(AlarmOpInfo.Evaluate(AlarmOp.GreaterOrEqual, "10", "10"), "等于也要成立");
+        Assert.IsTrue(AlarmOpInfo.Evaluate(AlarmOp.GreaterOrEqual, "10", "11"));
+        Assert.IsFalse(AlarmOpInfo.Evaluate(AlarmOp.GreaterOrEqual, "10", "9"));
+
+        // 严格比较在边界上不成立——两组的差别就在这一行
+        Assert.IsFalse(AlarmOpInfo.Evaluate(AlarmOp.Less, "0.45", "0.45"));
+        Assert.IsFalse(AlarmOpInfo.Evaluate(AlarmOp.Greater, "10", "10"));
+    }
+
+    /// <summary>
+    /// 枚举值不能动：配置文件里存的是数字。
+    /// </summary>
+    /// <remarks>
+    /// 新加的两项必须排在末尾。插到 Less 后面的话，已存的 IsOn / IsOff 会整体后移，
+    /// 现场所有线圈报警静默变成别的比较方式。
+    /// </remarks>
+    [TestMethod]
+    public void EnumValues_AreStable()
+    {
+        // 按名字反查，而不是直接写 (int)AlarmOp.BitSet：
+        // 后者是编译期常量，分析器会判定断言恒真而拒绝编译
+        (string name, int value)[] expected =
+        {
+            ("BitSet", 0), ("BitClear", 1),
+            ("Equal", 2), ("NotEqual", 3),
+            ("Less", 4), ("Greater", 5),
+            ("IsOn", 6), ("IsOff", 7),
+            ("LessOrEqual", 8), ("GreaterOrEqual", 9),
+        };
+
+        foreach ((string name, int value) in expected)
+            Assert.AreEqual(value, (int)Enum.Parse<AlarmOp>(name), name + " 的枚举值变了");
+    }
+
+    /// <summary>
+    /// 读旧配置里的整句条件：长前缀要先匹配。
+    /// </summary>
+    /// <remarks>
+    /// <c>"&lt;="</c> 排在 <c>"&lt;"</c> 后面的话，<c>"&lt;= 5"</c> 会被当成「小于」、
+    /// 操作数变成 <c>"= 5"</c>——解析不出数，那条报警永远判不了，
+    /// 可界面上它看着和一条正常规则一模一样。
+    /// </remarks>
+    [TestMethod]
+    public void LegacyCondition_LongerPrefixWins()
+    {
+        WebAlarmRule le = new() { Condition = "<= 5" };
+        Assert.AreEqual(AlarmOp.LessOrEqual, le.Op);
+        Assert.AreEqual("5", le.Operand);
+
+        WebAlarmRule ge = new() { Condition = ">= 0.45" };
+        Assert.AreEqual(AlarmOp.GreaterOrEqual, ge.Op);
+        Assert.AreEqual("0.45", ge.Operand);
+
+        WebAlarmRule lt = new() { Condition = "< 5" };
+        Assert.AreEqual(AlarmOp.Less, lt.Op);
+        Assert.AreEqual("5", lt.Operand);
+    }
+
     /// <summary>负数照常——温度、补偿量都会是负的。</summary>
     [TestMethod]
     public void Less_Negative()
@@ -223,6 +296,8 @@ public class AlarmConditionTests
     {
         Assert.AreEqual("bit 3 = 1", AlarmOpInfo.Text(AlarmOp.BitSet, "3"));
         Assert.AreEqual("< 0.45", AlarmOpInfo.Text(AlarmOp.Less, "0.45"));
+        Assert.AreEqual("<= 0.45", AlarmOpInfo.Text(AlarmOp.LessOrEqual, "0.45"));
+        Assert.AreEqual(">= 10", AlarmOpInfo.Text(AlarmOp.GreaterOrEqual, "10"));
         Assert.AreEqual("= ON", AlarmOpInfo.Text(AlarmOp.IsOn, ""));
     }
 }

@@ -81,9 +81,9 @@ internal static class WpfAppSettings
     // ============================================================================
 
     /// <summary>
-    /// 把操作员输入的地址规范成 <c>http://主机:端口</c>。
+    /// 规范宿主地址。远程宿主使用显式 HTTPS 地址。
     /// </summary>
-    /// <param name="input">输入，如 <c>192.168.1.10:5000</c> 或 <c>http://localhost:5000/</c>。</param>
+    /// <param name="input">输入，如 <c>https://plc-gateway.example.internal:5000</c> 或 <c>http://localhost:5000/</c>。</param>
     /// <param name="normalized">成功时的规范地址；失败时为空串。</param>
     /// <param name="error">失败时给人看的原因，写明该怎么改；成功时为空串。</param>
     /// <returns>地址可用则为真。</returns>
@@ -114,7 +114,7 @@ internal static class WpfAppSettings
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) || string.IsNullOrEmpty(uri.Host))
         {
-            error = "看不懂这个地址。写成 http://主机:端口，例如 http://192.168.1.10:5000";
+            error = "地址格式看不懂。本机示例 http://localhost:5000，远程示例 https://plc-gateway.example.internal:5000";
             return false;
         }
 

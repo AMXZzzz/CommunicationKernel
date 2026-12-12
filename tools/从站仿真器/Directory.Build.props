@@ -1,0 +1,31 @@
+﻿<Project>
+
+  <!--
+    仿真器与主解决方案隔离。
+
+    这里刻意不导入仓库根目录的 Directory.Build.props。
+    MSBuild 向上查找时遇到第一个就停，因此本文件一出现，根目录那份便不再生效——
+    这正是要的效果：
+
+      根目录开着 Nullable=enable 与 TreatWarningsAsErrors=true。
+      Mewtocol 与 SiemensS7 是从 .NET Framework 4.8.1 迁过来的老代码，
+      这两项套上去会炸出一片与功能无关的警告，并直接变成编译错误。
+      目标框架也各工程自己写（两个带 -windows、Modbus 那个不带）。
+
+    仿真器的定位是「现场没有真 PLC 时的替身」，不参与产品构建，
+    也不必跟着主线的质量门禁走。
+  -->
+
+  <PropertyGroup>
+    <!-- 仿真器不打包、不发布，只在本机跑 -->
+    <IsPackable>false</IsPackable>
+
+    <!--
+      老代码按原样编译：价值在于「能跑起来当假 PLC」，不在于风格达标。
+      注意这是为迁移来的老工程放的宽；新写的 ModbusTcp 工程把它调回 true，
+      免得「仿真器目录」整体成为规范的法外之地。
+    -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

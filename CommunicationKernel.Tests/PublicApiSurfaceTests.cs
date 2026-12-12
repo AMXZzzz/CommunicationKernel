@@ -51,10 +51,15 @@ public class PublicApiSurfaceTests {
         string actual       = RenderPublicSurface(assembly);
         string baselinePath = ResolveBaselinePath(assembly.GetName().Name!);
 
-        // 显式更新模式：重写基线并直接通过，供有意变更 API 时使用
+        // 显式更新模式：重写基线并直接通过，供有意变更 API 时使用。
+        // 写入归一化后的文本，基线里不再留运行时版本号——否则每次升级 .NET
+        // 都会刷出一轮与公开签名无关的 diff
         if (Environment.GetEnvironmentVariable("UPDATE_API_BASELINE") == "1") {
             Directory.CreateDirectory(Path.GetDirectoryName(baselinePath)!);
-            File.WriteAllText(baselinePath, actual);
+            // 补一个行尾换行：Normalize 里的 TrimEnd 会把它削掉，写出去就成了
+            // 「无换行结尾」的文件，每次刷新基线都在最后一行留一条纯噪声 diff。
+            // 比较时两边都会 TrimEnd，加了不影响判定
+            File.WriteAllText(baselinePath, Normalize(actual) + "\n");
             return;
         }
 
@@ -77,7 +82,31 @@ public class PublicApiSurfaceTests {
             DescribeDifference(expected, Normalize(actual)));
     }
 
-    private static string Normalize(string text) => text.Replace("\r\n", "\n").TrimEnd();
+    /// <summary>
+    /// 归一化基线文本：统一换行，并抹掉类型名里嵌的程序集版本。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>换行</b>：基线文件在 Windows 与 Linux 之间往返时会被 git 改写行尾，
+    /// 不归一化会在 CI 上出现纯行尾差异导致的假失败。
+    /// </para>
+    /// <para>
+    /// <b>程序集版本</b>：泛型参数会被渲染成
+    /// <c>IReadOnlyList`1[[System.String, System.Private.CoreLib, Version=8.0.0.0, …]]</c>，
+    /// 其中的版本号跟着运行时走。net8 升 net10 时它变成 10.0.0.0，
+    /// 基线因此报出一条「API 变了」——而公开签名其实一个字都没动。
+    /// 这类假失败会让人习惯性地直接刷新基线，真正的破坏性变更反而混在里面被放过。
+    /// </para>
+    /// </remarks>
+    private static string Normalize(string text) =>
+        StripAssemblyVersions(text.Replace("\r\n", "\n")).TrimEnd();
+
+    /// <summary>抹掉 <c>, Version=…, Culture=…, PublicKeyToken=…</c> 这一串限定信息。</summary>
+    private static string StripAssemblyVersions(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(
+            text,
+            @", Version=\d+\.\d+\.\d+\.\d+, Culture=[\w-]+, PublicKeyToken=\w+",
+            string.Empty);
 
     /// <summary>给出前若干行差异，避免整份 API 面刷屏。</summary>
     private static string DescribeDifference(string expected, string actual) {
@@ -216,6 +245,14 @@ public class PublicApiSurfaceTests {
         => string.Join(", ", parameters.Select(p => $"{TypeName(p.ParameterType)} {p.Name}"));
 
     private static string TypeName(Type type) {
+        // out / ref 参数拿到的是 ByRef 包装类型。它自己不是泛型，不先剥掉的话会直接落到
+        // 下面的 FullName，而 ByRef 泛型的 FullName 把泛型实参写成<b>程序集限定名</b>，
+        // 里面带着运行时版本号（System.Private.CoreLib, Version=8.0.0.0, PublicKeyToken=…）。
+        // 于是同一份公共 API，在 .NET 10 和 .NET 11 上会生成出不同的基线文本：
+        // 本机升级 SDK 后这个测试就红，CI 钉的又是另一个版本，两边永远对不齐。
+        // 剥掉包装再递归，输出只剩类型本身，和运行时版本无关。
+        if (type.IsByRef) return TypeName(type.GetElementType()!) + "&";
+
         if (!type.IsGenericType) return type.FullName ?? type.Name;
 
         string baseName = type.GetGenericTypeDefinition().FullName ?? type.Name;

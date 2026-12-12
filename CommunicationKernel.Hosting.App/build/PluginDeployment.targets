@@ -28,16 +28,17 @@
     从而守住「宿主与界面都不持有任何具体协议知识」这条架构约束。
   -->
   <ItemGroup>
-    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Modbus\CommunicationKernel.Plugins.Protocol.Modbus.csproj" />
-    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Panasonic\CommunicationKernel.Plugins.Protocol.Panasonic.csproj" />
-    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Siemens.S7\CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" />
+    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Modbus\CommunicationKernel.Plugins.Protocol.Modbus.csproj" ProtocolIds="modbus-tcp,modbus-rtu,modbus-ascii" />
+    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Panasonic\CommunicationKernel.Plugins.Protocol.Panasonic.csproj" ProtocolIds="panasonic-mewtocol" />
+    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.FreeProtocol\CommunicationKernel.Plugins.Protocol.FreeProtocol.csproj" ProtocolIds="raw-tcp" />
+    <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Protocol.Siemens.S7\CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" ProtocolIds="siemens-s7-1200,siemens-s7-200smart" />
     <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Transport.Tcp\CommunicationKernel.Plugins.Transport.Tcp.csproj" />
     <PluginProject Include="$(MSBuildThisFileDirectory)..\..\CommunicationKernel.Plugins.Transport.SerialPort\CommunicationKernel.Plugins.Transport.SerialPort.csproj" />
 
     <!--
       GlobalPropertiesToRemove：插件是类库，不带 RuntimeIdentifier。
       宿主以 -r linux-arm64（或 UI 以 -r win-x64）发布时，若把 RID 传播给插件工程，
-      MSBuild 会去 bin/Release/net8.0/<rid>/ 找它们的输出——
+      MSBuild 会去 bin/Release/net10.0/<rid>/ 找它们的输出——
       那个目录根本不存在，发布直接失败（树莓派部署因此完全不可行）。
     -->
     <ProjectReference Include="@(PluginProject)"
@@ -111,7 +112,7 @@
            缺失则只能加载到会抛 PlatformNotSupportedException 的外观程序集 -->
       <_PluginDepsJson Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)%(_PluginAssembly.Filename).deps.json" />
 
-      <!-- RID 专属运行时资产（如 runtimes\win\lib\net8.0\System.IO.Ports.dll），
+      <!-- RID 专属运行时资产（如 runtimes\win\lib\net10.0\System.IO.Ports.dll），
            必须保持目录结构，解析器按 RID 路径查找 -->
       <_PluginRuntimeAsset Include="%(_PluginAssembly.RootDir)%(_PluginAssembly.Directory)runtimes\**\*.*" />
     </ItemGroup>

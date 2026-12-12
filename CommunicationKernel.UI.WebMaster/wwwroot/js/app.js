@@ -113,3 +113,42 @@ window.ck = {
         }
     }, true);
 })();
+
+// 原生 dialog 把页面其余区域设为不可交互；Blazor 移除组件时恢复打开前的焦点。
+customElements.define("ck-modal-frame", class extends HTMLElement {
+    connectedCallback() {
+        queueMicrotask(() => {
+            if (!this.isConnected) return;
+            const dialog = this.querySelector("dialog");
+            if (!dialog || dialog.open) return;
+            this.opener = document.activeElement;
+            this.page = this.closest(".page");
+            dialog.addEventListener("cancel", event => {
+                event.preventDefault();
+                dialog.querySelector("[data-modal-cancel]").click();
+            });
+            dialog.addEventListener("keydown", event => {
+                if (event.key !== "Tab") return;
+                const available = [...dialog.querySelectorAll(
+                    "button, input, textarea, select, a[href], [tabindex]"
+                )].filter(el => !el.matches(":disabled") && el.tabIndex >= 0 && el.getClientRects().length);
+                if (!available.length) return;
+                const first = available[0], last = available[available.length - 1];
+                if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus();
+                }
+            });
+            dialog.showModal();
+            dialog.querySelector("[data-modal-initial]")?.focus();
+        });
+    }
+
+    disconnectedCallback() {
+        const dialog = this.querySelector("dialog");
+        if (dialog?.open) dialog.close();
+        const target = this.opener?.isConnected && this.opener !== document.body
+            ? this.opener : this.page?.querySelector("[data-modal-fallback]");
+        if (target?.isConnected) target.focus({ preventScroll: true });
+    }
+});

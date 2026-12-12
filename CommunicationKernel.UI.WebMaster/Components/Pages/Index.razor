@@ -56,11 +56,13 @@
 
         <button class="btn-sm" type="button" @onclick="CollapseAll">收起离散设备</button>
         <button class="btn-sm" type="button" @onclick="ExpandAll">展开离散设备</button>
-        @* 有未确认报警时才变红：常态下一个红按钮杵在工具栏里，
-           真出事时就没人再看它一眼了 *@
+        @* 有报警成立时就变红，确认过也照样红——红的依据是故障还在，不是没人看。
+           常态下一个红按钮杵在工具栏里，真出事时就没人再看它一眼了 *@
         <button class="btn-sm @(snap.ActiveAlarmCount > 0 ? "alarm-open" : null)" type="button"
                 @onclick="() => _drawer = true">
-            @(snap.ActiveAlarmCount > 0 ? "! 活动报警 " + snap.ActiveAlarmCount : "报警记录 " + snap.Alarms.Count)
+            @* 没有活动报警时显示记录条数：按钮叫「报警记录」，就得真的有记录可看。
+               以前这里给的是 snap.Alarms.Count——而那时它必然是 0 *@
+            @(snap.ActiveAlarmCount > 0 ? "! 活动报警 " + snap.ActiveAlarmCount : "报警记录 " + snap.History.Count)
         </button>
 
         @* 数据指示：点 + 字，只按数据本身说话（见 MesFeed）。
@@ -133,7 +135,8 @@
         </div>
 
         @foreach (MesLine line in snap.Lines) {
-            int lineAlarms = snap.Alarms.Count(a => a.LineName == line.Name && !a.Acked);
+            @* 不过滤已确认：确认只是「有人看到了」，故障还在时徽标就得一直挂着 *@
+            int lineAlarms = snap.Alarms.Count(a => a.LineName == line.Name);
 
             @* 这条线保持着什么。整线徽标、整线三个按钮、每张工站卡片上的三个小按钮
                都读它——取一次传下去，免得同一帧里各处看到不同时刻的保持状态 *@
@@ -233,11 +236,16 @@
                     }
 
                     @if (lineAlarms > 0) {
-                        MesAlarm top = snap.Alarms.First(a => a.LineName == line.Name && !a.Acked);
-                        <button class="alarm-chip" type="button" @onclick="() => _drawer = true">
+                        @* 取最严重的那条来代表整条线：有「严重」就显示严重那条。
+                           按顺序取第一条的话，一条预警排在前面就会把严重故障的红色盖掉 *@
+                        MesAlarm top =
+                            snap.Alarms.FirstOrDefault(a => a.LineName == line.Name && a.Severity == MesSeverity.Critical)
+                            ?? snap.Alarms.First(a => a.LineName == line.Name);
+                        <button class="alarm-chip @(top.Severity == MesSeverity.Warning ? "warn" : null)"
+                                type="button" @onclick="() => _drawer = true">
                             <span class="ic">!</span>
                             <span class="body">
-                                <span class="t">@top.Title</span>
+                                <span class="t">@top.Title @top.Observation</span>
                                 <span class="s">@lineAlarms 条活动报警 · 点击处理</span>
                             </span>
                         </button>
@@ -249,7 +257,8 @@
                     <span>目标<b>@line.Kpi.TargetText</b></span>
                     <span>良率<b>@line.Kpi.YieldText</b></span>
                     <span>节拍<b>@line.Kpi.CycleText</b></span>
-                    <span>停机<b>@line.Kpi.DowntimeText</b></span>
+                    <span>确认停机<b>@line.Kpi.DowntimeText</b></span>
+                    <span>未观测<b>@line.Kpi.UnobservedText</b></span>
                 </div>
 
                 <div class="flow-t">工艺流 · @line.Stations.Count 站</div>
@@ -257,7 +266,8 @@
                     @foreach (MesStation st in line.Stations) {
                         <div class="st @MesDisplay.Css(st.State)" @key="st.Id">
                             @if (st.AlarmCount > 0) {
-                                <span class="alm" title="@st.AlarmCount 条未确认报警">@st.AlarmCount</span>
+                                <span class="alm @(st.AlarmCritical ? null : "warn")"
+                                      title="@st.AlarmCount 条报警仍然成立（@(st.AlarmCritical ? "含严重" : "均为预警")）">@st.AlarmCount</span>
                             }
                             <span class="led"></span>
                             <div class="nm">@st.Name</div>
@@ -344,7 +354,7 @@
 
         <div class="mes-hint">
             工站状态取自「产线配置」里绑定的状态点位，读值由变量页的轮询刷新——
-            <b>点位没开轮询就读不到值</b>，该站会显示成离线。
+            <b>点位没开轮询就读不到值</b>，该站会显示“状态未知”。
             离散设备只显示变量值，不参与报警与整线控制；读取失败，或连着几个扫描周期都没读上来时，
             灯变灰、数值变灰并标「陈旧」。
         </div>
@@ -365,6 +375,9 @@
                         共 @snap.Alarms.Count 条 ·
                         严重 @snap.Alarms.Count(a => a.Severity == MesSeverity.Critical) ·
                         预警 @snap.Alarms.Count(a => a.Severity == MesSeverity.Warning)
+                        @if (snap.History.Count > 0) {
+                            <text> · 历史记录 @snap.History.Count</text>
+                        }
                     </div>
                 </div>
                 <button class="x" type="button" @onclick="() => _drawer = false" aria-label="关闭">✕</button>
@@ -372,7 +385,13 @@
 
             <div class="dr-list">
                 @if (snap.Alarms.Count == 0) {
-                    <div class="empty-state"><div class="empty-hint">当前没有报警。</div></div>
+                    <div class="empty-state">
+                        <div class="empty-hint">
+                            @(snap.History.Count > 0
+                                ? "当前没有活动报警。"
+                                : "当前没有报警。")
+                        </div>
+                    </div>
                 }
                 @foreach (MesAlarm a in snap.Alarms) {
                     <div class="al @(a.Severity == MesSeverity.Warning ? "warn" : null) @(a.Acked ? "acked" : null)" @key="a.Id">
@@ -382,7 +401,7 @@
                                 <span class="ack-tag">已确认</span>
                             }
                         </div>
-                        <div class="s">@a.LineName · @a.StationName · @a.RaisedAt · 持续 @a.DurationText</div>
+                        <div class="s">@a.LineName · @a.StationName · @a.RaisedAt · 持续 @a.DurationText @a.Observation</div>
                         <div class="ops">
                             <button class="btn danger-fill" type="button" disabled="@a.Acked"
                                     @onclick="() => Ack(a.Id)">@(a.Acked ? "已确认" : "确认")</button>
@@ -390,24 +409,50 @@
                         </div>
                     </div>
                 }
+
+                @* 报警记录：已经恢复的那些。报警一好就什么都不剩的话，
+                   事后想查「刚才那条是什么、响了多久」已经无从查起。
+                   只在内存里，进程重启就没了——标题上说明白，免得当成台账用 *@
+                @if (snap.History.Count > 0) {
+                    <div class="al-sec">
+                        报警记录 · @snap.History.Count 条
+                        <span class="note">最多留 200 条</span>
+                    </div>
+                    @foreach (MesAlarmLog h in snap.History) {
+                        <div class="al done @(h.Severity == MesSeverity.Warning ? "warn" : null)">
+                            <div class="t">
+                                <i></i>@h.Title
+                                @if (h.Code.Length > 0) {
+                                    <span class="ack-tag">@h.Code</span>
+                                }
+                            </div>
+                            <div class="s">
+                                @h.LineName · @h.StationName ·
+                                @h.RaisedText → @h.ClearedText · 持续 @h.DurationText · @h.Reason
+                            </div>
+                        </div>
+                    }
+                }
             </div>
 
             <div class="dr-ft">
                 @* 复位的前提是全部确认：还没人看过就允许复位，等于把报警按掉，
                    下一班接手时什么记录都没有 *@
                 <span class="cnt">
-                    @(snap.ActiveAlarmCount > 0
+                    @(snap.UnackedCount > 0
                         ? "需全部确认后方可整线复位"
                         : "已全部确认")
                 </span>
-                <button class="btn ghost" type="button" disabled="@(snap.ActiveAlarmCount == 0)"
+                <button class="btn ghost" type="button" disabled="@(snap.UnackedCount == 0)"
                         @onclick="AckAll">全部确认</button>
                 @* 抽屉是跨产线的，所以这个按钮只在报警全都出自同一条线时才放行。
                    多条线同时有报警时不猜——各自到那条线的头部去复位。 *@
                 @{
                     MesLine? only = SingleAlarmLine(snap);
                     MesControlCheck reset = only?.Controls.Reset ?? new MesControlCheck(false, "没有活动报警。");
-                    bool canReset = only is not null && reset.Allowed && snap.ActiveAlarmCount == 0;
+                    @* 门禁看「还有没有人没确认」，不能看「还有没有报警」：
+                       复位正是用来消掉报警的，用报警数去挡它等于永远按不下去 *@
+                    bool canReset = only is not null && reset.Allowed && snap.UnackedCount == 0;
                 }
                 <button class="btn primary" type="button" disabled="@(_busy || !canReset)"
                         title="@DrawerResetHint(snap, only, reset)"
@@ -429,7 +474,7 @@
                     </div>
                     <h3>@detail.Title</h3>
                     <div class="when">
-                        发生时间 <b>@detail.RaisedAt</b> · 持续 <b>@detail.DurationText</b> · 代码 <b>@detail.Code</b>
+                        发生时间 <b>@detail.RaisedAt</b> · 持续 <b>@detail.DurationText</b> · 代码 <b>@detail.Code</b> @detail.Observation
                     </div>
                     <button class="x" type="button" @onclick="() => _detailId = string.Empty" aria-label="关闭">✕</button>
                 </div>
@@ -514,18 +559,17 @@
 
     @* ================= 添加 / 编辑离散设备 ================= *@
     @if (_soloOpen) {
-        <div class="add-form-overlay center" @onclick="CloseSolo">
-            <div class="add-form solo-dlg" @onclick:stopPropagation>
+        <ModalFrame Label="@(_soloEditing.Length > 0 ? "编辑离散设备" : "添加离散设备")" ContentClass="add-form solo-dlg" OnCancel="CloseSolo" Centered="true">
                 <div class="form-hd">
                     <h3>@(_soloEditing.Length > 0 ? "编辑离散设备" : "添加离散设备")</h3>
                     <span class="d">@SoloLineName()</span>
-                    <button class="close-btn" type="button" @onclick="CloseSolo">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="CloseSolo">×</button>
                 </div>
 
                 <div class="solo-bd">
                     <div class="f">
                         <span class="lb"><b>设备</b><span class="req">*</span><span class="opt">名称 / 协议 / 连接继承设备管理</span></span>
-                        <select class="mono" value="@_soloRouteId" disabled="@(_soloEditing.Length > 0)"
+                        <select class="mono" value="@_soloRouteId" aria-label="设备" data-modal-initial="@(_soloEditing.Length == 0 ? string.Empty : null)" disabled="@(_soloEditing.Length > 0)"
                                 @onchange="e => SoloDeviceChanged(e.Value?.ToString())">
                             <option value="">— 选择设备 —</option>
                             @foreach (WebDeviceRecord d in SoloCandidates()) {
@@ -544,7 +588,8 @@
                             int slot = i;
                             <div class="f">
                                 <span class="lb"><b>字段 @(slot + 1)</b></span>
-                                <select class="mono" value="@_soloFields[slot]"
+                                <select class="mono" value="@_soloFields[slot]" aria-label="@($"字段 {slot + 1}")"
+                                        data-modal-initial="@(slot == 0 && _soloEditing.Length > 0 ? string.Empty : null)"
                                         @onchange="e => _soloFields[slot] = e.Value?.ToString() ?? string.Empty">
                                     <option value="">— 不显示 —</option>
                                     @foreach (WebVariable v in SoloVars()) {
@@ -595,19 +640,17 @@
                     <button class="btn primary" type="button" disabled="@(_soloRouteId.Length == 0)"
                             @onclick="SaveSolo">@(_soloEditing.Length > 0 ? "保存" : "添加")</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 参数下发确认 ================= *@
     @* 只在线上<b>有设备正在运行</b>时才出现。停着的线改设定不弹窗——
        每次都问会把人训练成闭眼点确定，等真该拦的那一次也照点不误。 *@
     @if (_askParam is not null) {
-        <div class="add-form-overlay center" @onclick="() => _askParam = null">
-            <div class="add-form cmd-dlg" @onclick:stopPropagation>
+        <ModalFrame Label="确认下发参数" ContentClass="add-form cmd-dlg" OnCancel="@(() => _askParam = null)" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3 class="warn">确认下发参数</h3>
-                    <button class="close-btn" type="button" @onclick="() => _askParam = null">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="() => _askParam = null">×</button>
                 </div>
 
                 <div class="form-bd cmd-bd">
@@ -631,25 +674,23 @@
                 </div>
 
                 <div class="form-actions cmd-ft">
-                    <button class="btn ghost" type="button" @onclick="() => _askParam = null">取消</button>
+                    <button class="btn ghost" type="button" data-modal-initial @onclick="() => _askParam = null">取消</button>
                     <button class="btn primary" type="button" disabled="@_busy"
                             @onclick="ConfirmParam">@(_busy ? "下发中…" : "确认下发")</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @* ================= 下发确认 ================= *@
     @* 只有「启动」和「复位」走这一步——这两个会让设备动起来。
        「停止」不走：往安全方向去的动作，多一道门就是多一秒。 *@
     @if (_ask is not null) {
-        <div class="add-form-overlay center" @onclick="() => _ask = null">
-            <div class="add-form cmd-dlg" @onclick:stopPropagation>
+        <ModalFrame Label="@(_ask.Command == MesCommand.Start ? "确认启动" : "确认复位")" ContentClass="add-form cmd-dlg" OnCancel="@(() => _ask = null)" Centered="true" DismissOnBackdrop="true">
                 <div class="form-hd">
                     <h3 class="@(_ask.Command == MesCommand.Start ? "go" : "warn")">
                         @(_ask.Command == MesCommand.Start ? "确认启动" : "确认复位")
                     </h3>
-                    <button class="close-btn" type="button" @onclick="() => _ask = null">×</button>
+                    <button class="close-btn" type="button" aria-label="关闭" @onclick="() => _ask = null">×</button>
                 </div>
 
                 <div class="cmd-bd">
@@ -699,13 +740,12 @@
                 </div>
 
                 <div class="form-actions cmd-ft">
-                    <button class="btn ghost" type="button" @onclick="() => _ask = null">取消</button>
+                    <button class="btn ghost" type="button" data-modal-initial @onclick="() => _ask = null">取消</button>
                     <button class="btn @(_ask.Command == MesCommand.Start ? "primary" : "danger-fill")"
                             type="button" disabled="@_busy"
                             @onclick="Confirm">@(_busy ? "下发中…" : "确认" + MesControlService.Label(_ask.Command))</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 </div>
 
@@ -1095,7 +1135,7 @@
     private static string CmdText(MesLine line, MesHold? hold)
     {
         if (AnyAlarm(line)) return "报警";
-        if (hold is null) return MesDisplay.Code(line.State);
+        if (hold is null || line.State is MesState.Unknown or MesState.Offline) return MesDisplay.Code(line.State);
         if (hold.StartHeld > 0 && hold.StopHeld > 0) return "启停并存";
         if (hold.StartHeld > 0) return hold.Pending.Count > 0 ? "启动中" : "已启动";
         if (hold.StopHeld > 0) return hold.Pending.Count > 0 ? "停止中" : "已停止";
@@ -1115,7 +1155,7 @@
     private static string CmdCss(MesLine line, MesHold? hold)
     {
         if (AnyAlarm(line)) return "alarm";
-        if (hold is null) return MesDisplay.Css(line.State);
+        if (hold is null || line.State is MesState.Unknown or MesState.Offline) return MesDisplay.Css(line.State);
         if (hold.StartHeld > 0 && hold.StopHeld > 0) return "mixed";
         if (hold.StartHeld > 0) return hold.Pending.Count > 0 ? "going" : "run";
         if (hold.StopHeld > 0) return hold.Pending.Count > 0 ? "halting" : "stop";
@@ -1143,6 +1183,7 @@
                 + "。报警的工站已退出启动保持——清除报警后要重新按一次「启动」。";
         }
 
+        if (line.State is MesState.Unknown or MesState.Offline) return "正在等待新鲜的状态读数。";
         if (hold is null)
         {
             return "这条线现在没有保持中的指令，徽标显示的是状态点位读回来的状态。"
@@ -1151,7 +1192,7 @@
 
         return "保持中：" + HoldWhat(hold) + "；已保持 " + hold.Elapsed + "，已重发 " + hold.Round + " 轮。"
             + (hold.Pending.Count > 0
-                ? "还没到位：" + string.Join("、", hold.Pending) + "，仍在持续下发。"
+                ? "还没到位：" + string.Join("、", hold.Pending) + "。"
                 : "全部工站已到位，掉出去会自动重新下发。");
     }
 
@@ -1555,7 +1596,7 @@
     {
         if (snap.Alarms.Count == 0) return "当前没有报警，无需复位。";
         if (only is null) return "多条产线同时有报警。到各自的产线头部分别复位。";
-        if (snap.ActiveAlarmCount > 0) return "还有未确认的报警。先「全部确认」再复位。";
+        if (snap.UnackedCount > 0) return "还有未确认的报警。先「全部确认」再复位。";
 
         return reset.Reason;
     }

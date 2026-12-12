@@ -109,15 +109,18 @@ public class TemplateExchangeTests
     {
         (TemplateStore store, _) = NewStore();
 
+        // 这里原先用的是 Hex——那时桌面版确实没有这一项。
+        // 后来补齐了 Hex 与 StringFp，两端类型集合已经一致，
+        // 所以改用一个两端都不存在的名字，锁的仍是「整份拒绝并点名槽位」这条行为。
         const string web = """
             { "Schema": "ck.device-template.v1", "Templates": [
               { "Id": "w1", "Name": "扫码枪", "Slots": [
-                { "Name": "条码",   "DataType": "Hex",  "Access": 1 },
-                { "Name": "就绪",   "DataType": "Bool", "Access": 1 } ] } ] }
+                { "Name": "条码",   "DataType": "Decimal", "Access": 1 },
+                { "Name": "就绪",   "DataType": "Bool",    "Access": 1 } ] } ] }
             """;
 
         Assert.AreEqual(0, store.ImportJson(web, replace: true, out string error));
-        StringAssert.Contains(error, "Hex");
+        StringAssert.Contains(error, "Decimal");
         StringAssert.Contains(error, "条码");
         Assert.IsEmpty(store.GetAll(), "不能悄悄只导入其余槽位");
     }

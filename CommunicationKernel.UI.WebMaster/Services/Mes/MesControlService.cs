@@ -624,7 +624,7 @@ public sealed class MesControlService : IMesControlService
         if (!quiet) _log.Info(Cat, label + " 前自动连接：" + t.Name);
 
         DeviceOperationResult r = await _link
-            .ConnectAsync(t.RouteId)
+            .EnsureConnectedAsync(t.RouteId)
             .ConfigureAwait(false);
 
         if (!r.Success)
@@ -749,28 +749,7 @@ public sealed class MesControlService : IMesControlService
     /// <summary>
     /// 按给定的值写一条变量。
     /// </summary>
-    /// <remarks>
-    /// 传的是<b>副本</b>而不是变量表里那个对象：<c>WebVariableStore.GetAll</c> 交出的是
-    /// 内部实例，直接改它的 <c>WriteText</c> 会把操作员正在变量页输入框里打的字冲掉，
-    /// 而且两次并发下发会互相覆盖对方的值。
-    /// <para>
-    /// 小数位照旧参与换算——这条变量的 Decimals 是变量自己的属性，
-    /// 在这里绕过它，同一条点位手动写和按钮写就会得出两个不同的结果。
-    /// </para>
-    /// </remarks>
-    private Task<HostingOperationResult> WriteAsync(WebVariable v, string value) =>
-        _io.WriteAsync(new WebVariable
-        {
-            Id = v.Id,
-            Name = v.Name,
-            RouteId = v.RouteId,
-            Address = v.Address,
-            DataType = v.DataType,
-            Length = v.Length,
-            Decimals = v.Decimals,
-            Access = v.Access,
-            WriteText = value,
-        });
+    private Task<HostingOperationResult> WriteAsync(WebVariable v, string value) => _io.WriteAsync(v, value);
 
     // =========================================================================
     // 小工具
@@ -1103,11 +1082,11 @@ public sealed class MesControlService : IMesControlService
                 // 让它继续空转只会在横幅上留一条什么也不做的「保持中」
                 if (h.Desired.IsEmpty) { ending = "已无保持中的工站"; break; }
 
-                if (due.Count == 0)
+                if (names.Count == 0)
                 {
                     NoteSettled(h);
                 }
-                else if (h.Round > 0)
+                else if (due.Count > 0 && h.Round > 0)
                 {
                     // 第 0 圈不下发：ExecuteAsync 刚刚已经发过一遍，这里只负责
                     // 把「谁还没到位」算出来摆到界面上。紧接着再发一遍等于连点，
@@ -1205,6 +1184,11 @@ public sealed class MesControlService : IMesControlService
             if (!Holdable(st, kv.Value)) continue;
 
             // 已经到位。到位<b>不</b>撤销保持：下一次掉出去还要把它拉回来
+            if (s.State is MesState.Unknown or MesState.Offline)
+            {
+                pending.Add(s.Name + "→等待状态读回");
+                continue;
+            }
             if (Satisfied(kv.Value, s.State)) continue;
 
             // 报警的工站<b>退出</b>启动保持，不是这一轮先跳过、等报警清了再接着发。

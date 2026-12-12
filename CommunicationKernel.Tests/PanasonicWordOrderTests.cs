@@ -52,7 +52,7 @@ public class PanasonicWordOrderTests
     [TestMethod]
     public void Plugin_HandsWordsOverInAddressOrder()
     {
-        OperationResult<byte[]> r = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2);
+        OperationResult<byte[]> r = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2, expectedStation: 1);
 
         Assert.IsTrue(r.Success, r.ErrorMessage);
         CollectionAssert.AreEqual(
@@ -71,7 +71,7 @@ public class PanasonicWordOrderTests
     [TestMethod]
     public void SiteFrame_DecodesTo88888_WithPluginDeclaredOrder()
     {
-        byte[] data = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2).Value!;
+        byte[] data = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2, expectedStation: 1).Value!;
 
         string declared = new MewtocolProtocolDriverFactory().Metadata.DefaultByteOrder;
         ByteOrder order = ValueCodec.ParseOrder(declared);
@@ -88,7 +88,7 @@ public class PanasonicWordOrderTests
     [TestMethod]
     public void SiteFrame_WithAbcd_ReproducesTheWrongNumberSeenOnSite()
     {
-        byte[] data = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2).Value!;
+        byte[] data = MewtocolFrame.ParseReadDataResponse(SiteFrame(), wordCount: 2, expectedStation: 1).Value!;
 
         Assert.AreEqual("1530396673", ValueCodec.Decode(data, "Int32", ByteOrder.ABCD));
     }

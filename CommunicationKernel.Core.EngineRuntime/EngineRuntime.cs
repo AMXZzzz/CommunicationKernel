@@ -38,7 +38,7 @@ namespace CommunicationKernel.Core.EngineRuntime;
 /// 4) 读写互斥与串口帧间隔由 RouteEntry.ExecuteExclusiveAsync 承担；此处负责重连与状态发布。
 /// -----------------------------------------------------------------------------
 /// </summary>
-public sealed class EngineRuntime : IAsyncDisposable {
+public sealed partial class EngineRuntime : IAsyncDisposable {
     // RouteId → 运行时登记项：持有 RouteEntry、端点、传输标识，读写都经此定位物理连接
     private readonly ConcurrentDictionary<string, RouteRuntimeRegistration> _registrationsByRouteId = new(StringComparer.OrdinalIgnoreCase);
 
@@ -67,6 +67,8 @@ public sealed class EngineRuntime : IAsyncDisposable {
 
     /// <summary>保护「状态比较 + 写入」的原子性，见 <see cref="PublishStatus"/>。</summary>
     private readonly object _statusPublishLock = new();
+    private readonly Queue<RouteStatusSnapshot> _pendingStatusEvents = new();
+    private bool _dispatchingStatusEvents;
 
     /// <summary>当路由状态变化时触发，用于 gRPC 实时推流。</summary>
     public event Action<RouteStatusSnapshot>? RouteStatusChanged;
@@ -193,10 +195,16 @@ public sealed class EngineRuntime : IAsyncDisposable {
     private async Task InspectRouteLinkAsync(
         RouteRuntimeRegistration registration, int intervalMs, CancellationToken ct)
     {
+        if (registration.RouteEntry.RawChannelInUse) return;
         ITransportClient transport = registration.RouteEntry.TransportClient;
 
         if (!transport.IsConnectionAlive)
         {
+            if (!registration.RouteEntry.ProtocolDriver.Metadata.AllowAutomaticReconnect)
+            {
+                ApplyVerdict(registration, KernelErrorCode.TransportUnavailable, "连接已断开");
+                return;
+            }
             await RecoverDeadLinkAsync(registration, ct).ConfigureAwait(false);
             return;
         }
@@ -225,13 +233,14 @@ public sealed class EngineRuntime : IAsyncDisposable {
         }
 
         bool reconnected = await registration.RouteEntry.ExecuteExclusiveAsync(
-            inner => TryReconnectAsync(registration, inner),
+            inner => !IsCurrent(registration) || registration.RouteEntry.RawChannelInUse || registration.RouteEntry.TransportClient.IsConnectionAlive
+                ? Task.FromResult(true) : TryReconnectAsync(registration, inner),
             ct).ConfigureAwait(false);
 
         if (!reconnected || !registration.RouteEntry.TransportClient.IsConnectionAlive)
         {
             PublishStatus(
-                registration.RouteId,
+                registration,
                 online: false,
                 KernelErrorCode.TransportIoError,
                 "链路巡检发现连接已断开");
@@ -247,19 +256,20 @@ public sealed class EngineRuntime : IAsyncDisposable {
             IProtocolDriver driver = registration.RouteEntry.ProtocolDriver;
             ITransportClient transport = registration.RouteEntry.TransportClient;
 
+            if (!IsCurrent(registration) || registration.RouteEntry.RawChannelInUse) return true;
             OperationResult probe = await driver.ProbeAsync(transport, inner).ConfigureAwait(false);
             if (probe.Success)
             {
-                PublishStatus(registration.RouteId, online: true, KernelErrorCode.None, string.Empty);
+                PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
                 return true;
             }
 
-            if (!ShouldAttemptReconnect(probe.ErrorCode))
+            if (!driver.Metadata.AllowAutomaticReconnect || !ShouldAttemptReconnect(probe.ErrorCode))
             {
                 // 探活失败不等于掉线：对方回了一句「不认识这个地址」，
                 // 恰恰证明链路是通的。判成离线的话，探活地址在这台 PLC 上
                 // 不存在就会让一台通讯完全正常的设备永远显示成掉线
-                ApplyVerdict(registration.RouteId, probe.ErrorCode, probe.ErrorMessage);
+                ApplyVerdict(registration, probe.ErrorCode, probe.ErrorMessage);
                 return false;
             }
 
@@ -274,12 +284,12 @@ public sealed class EngineRuntime : IAsyncDisposable {
             OperationResult again = await driver.ProbeAsync(transport, inner).ConfigureAwait(false);
             if (again.Success)
             {
-                PublishStatus(registration.RouteId, online: true, KernelErrorCode.None, string.Empty);
+                PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
                 return true;
             }
 
             PublishStatus(
-                registration.RouteId,
+                registration,
                 online: false,
                 again.ErrorCode,
                 again.ErrorMessage);
@@ -357,10 +367,26 @@ public sealed class EngineRuntime : IAsyncDisposable {
         // 去掉首尾空白，避免 "PLC1" 与 "PLC1 " 被当成两条不同路由
         string resolvedRouteId = command.RouteId.Trim();
 
-        // 分支1：原子占位 RouteId。TryAdd 失败即表示已注册或另一请求正在注册中。
+        // 分支1：原子占位 RouteId。TryAdd 失败有两种情况，给调用方的结论完全相反，
+        // 因此必须分开报——占位本身区分不了，登记表能：
+        //
+        //   已在登记表 → 这条路由此刻真的在宿主上，调用方按成功处理（RouteBusy）
+        //   不在登记表 → 另一次注册正卡在建链上，成功与否还不知道（RouteRegistering）
+        //
+        // 两者曾共用 RouteBusy。而 RouteBusy 各处都按成功处理，于是「后台正在试一台
+        // 连不通的 PLC」这一瞬间，人点「连接」会得到「已连接」，那次尝试随后失败，
+        // 设备从未上过宿主——界面上横幅说已连接、卡片说离线。
         if (!_routeIdReservations.TryAdd(resolvedRouteId, 0)) {
-            _logger.LogWarning("RegisterRoute rejected: route_id '{RouteId}' already registered or in progress.", resolvedRouteId);
-            return OperationResult<string>.Fail($"route_id already registered: {resolvedRouteId}", KernelErrorCode.RouteBusy);
+            // 先查登记表再判定：占位是注册<b>开始</b>时拿的，登记表是注册<b>成功</b>时写的
+            if (_registrationsByRouteId.ContainsKey(resolvedRouteId)) {
+                _logger.LogWarning("RegisterRoute rejected: route_id '{RouteId}' already registered.", resolvedRouteId);
+                return OperationResult<string>.Fail(
+                    $"route_id already registered: {resolvedRouteId}", KernelErrorCode.RouteBusy);
+            }
+
+            _logger.LogWarning("RegisterRoute rejected: route_id '{RouteId}' has another registration in progress.", resolvedRouteId);
+            return OperationResult<string>.Fail(
+                $"route_id registration already in progress: {resolvedRouteId}", KernelErrorCode.RouteRegistering);
         }
 
         // 占位是否最终转为正式登记；未转正时必须在 finally 中释放，否则该 RouteId 被永久占死。
@@ -426,7 +452,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
             reservationCommitted = true;
 
             // 首次登记视为上线，推给 WatchRouteStatus 订阅方（UI 设备列表立即变绿）
-            PublishStatus(resolvedRouteId, online: true, KernelErrorCode.None, string.Empty);
+            PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
             _logger.LogInformation("RegisterRoute succeeded: '{RouteId}' ({RouteKey}).", resolvedRouteId, assembled.RouteKey);
             return OperationResult<string>.Ok(resolvedRouteId);
         } finally {
@@ -449,10 +475,6 @@ public sealed class EngineRuntime : IAsyncDisposable {
         if (!_registrationsByRouteId.TryRemove(routeId, out RouteRuntimeRegistration? reg))
             return OperationResult.Fail($"route not found: {routeId}", KernelErrorCode.RouteNotFound);
 
-        // 归还 RouteKey 占位，使同一物理设备可被重新登记
-        _routeIdByKey.TryRemove(reg.RouteKey, out _);
-        // 释放 RouteId 占位，使同名路由可被重新注册（更新设备参数即依赖此路径）。
-        _routeIdReservations.TryRemove(routeId, out _);
 
         // 编排器「先摘表、再 Dispose」：避免并发读写拿到已关闭的 socket/串口
         bool disposed = await _orchestrator.TryRemoveAndDisposeAsync(reg.RouteKey, cancellationToken)
@@ -465,6 +487,8 @@ public sealed class EngineRuntime : IAsyncDisposable {
 
         // 广播终态：先摘除快照再发事件，避免 PublishStatus 把快照又写回去。
         PublishFinalOffline(routeId);
+        _routeIdByKey.TryRemove(reg.RouteKey, out _);
+        _routeIdReservations.TryRemove(routeId, out _);
 
         return OperationResult.Ok;
     }
@@ -599,12 +623,12 @@ public sealed class EngineRuntime : IAsyncDisposable {
         };
 
         // 与 PublishStatus 共用同一把锁，避免并发 I/O 把幽灵快照写回去
+        bool dispatch;
         lock (_statusPublishLock) {
             _routeStatuses.TryRemove(routeId, out _);
+            dispatch = EnqueueStatusLocked(snapshot);
         }
-
-        // 扇出给 gRPC 流；订阅方异常在 RaiseStatusChanged 内隔离
-        RaiseStatusChanged(snapshot);
+        if (dispatch) DispatchStatusEvents();
     }
 
     /// <summary>
@@ -635,6 +659,9 @@ public sealed class EngineRuntime : IAsyncDisposable {
     // 读写执行
     // ============================================================================
 
+    private bool IsCurrent(RouteRuntimeRegistration registration) =>
+        _registrationsByRouteId.TryGetValue(registration.RouteId, out var current) && ReferenceEquals(current, registration);
+
     /// <summary>通过 route_id 执行读取。</summary>
     public async Task<OperationResult<byte[]>> ReadByRouteIdAsync(
         string routeId, string dataAddress, int length, CancellationToken cancellationToken) {
@@ -649,7 +676,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
 
         // 先经读合并（同键并发共享一次 I/O），再由路由门控串行化物理访问
         return await _orchestrator.ExecuteReadAsync(
-            new ReadRequestKey(registration.RouteKey, dataAddress, length),
+            new ReadRequestKey(registration.RouteKey, dataAddress, length) { Registration = registration.RouteEntry },
             token => ExecuteWithRoutePolicyAsync(
                 registration,
                 ct => registration.RouteEntry.ProtocolDriver.ReadAsync(
@@ -683,7 +710,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
     /// </summary>
     /// <remarks>
     /// 门控由 <see cref="RouteEntry.ExecuteExclusiveAsync{TResult}"/> 承担，覆盖读写两条路径：
-    /// 一条路由对应一个物理连接，而 NetworkStream / SerialPort 都不支持并发读。
+    /// 同一物理连接上的路由共用门控，NetworkStream 和 SerialPort 的读写均串行执行。
     /// 最小 I/O 间隔（串口帧间静默）也一并由门控内部补足。
     /// </remarks>
     private Task<OperationResult<byte[]>> ExecuteWithRoutePolicyAsync(
@@ -692,7 +719,11 @@ public sealed class EngineRuntime : IAsyncDisposable {
         CancellationToken cancellationToken)
         // 进入 RouteEntry 独占门控：读与写共用同一把锁，并补足串口帧间静默
         => registration.RouteEntry.ExecuteExclusiveAsync(
-            ct => RunReadWithPolicyAsync(registration, ioAction, ct),
+            ct => !IsCurrent(registration)
+                ? Task.FromResult(OperationResult<byte[]>.Fail("route not found", KernelErrorCode.RouteNotFound))
+                : registration.RouteEntry.RawChannelInUse
+                ? Task.FromResult(OperationResult<byte[]>.Fail(RawChannelBusy, KernelErrorCode.RouteBusy))
+                : RunReadWithPolicyAsync(registration, ioAction, ct),
             cancellationToken);
 
     /// <summary>
@@ -713,18 +744,18 @@ public sealed class EngineRuntime : IAsyncDisposable {
             OperationResult<byte[]> result = await ioAction(cancellationToken).ConfigureAwait(false);
             if (result.Success) {
                 // 读成功视为链路健康，把在线状态推给订阅 UI
-                PublishStatus(registration.RouteId, online: true, KernelErrorCode.None, string.Empty);
+                PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
                 return result;
             }
 
             // IO / 不可用 / 超时：链路可能已断，尝试重连后再读一次
-            if (ShouldAttemptReconnect(result.ErrorCode)) {
+            if (registration.RouteEntry.ProtocolDriver.Metadata.AllowAutomaticReconnect && ShouldAttemptReconnect(result.ErrorCode)) {
                 _logger.LogWarning("Route '{RouteId}': IO error {Code}, attempting reconnect.", registration.RouteId, result.ErrorCode);
                 bool reconnected = await TryReconnectAsync(registration, cancellationToken).ConfigureAwait(false);
                 if (reconnected) {
                     // 重连成功：在同一独占期内立刻重试，避免把窗口让给其他读写
                     OperationResult<byte[]> retry = await ioAction(cancellationToken).ConfigureAwait(false);
-                    PublishStatus(registration.RouteId, retry.Success, retry.ErrorCode, retry.Success ? string.Empty : retry.ErrorMessage);
+                    PublishStatus(registration, retry.Success, retry.ErrorCode, retry.Success ? string.Empty : retry.ErrorMessage);
                     if (!retry.Success)
                         _logger.LogError("Route '{RouteId}': retry after reconnect also failed: {Error}", registration.RouteId, retry.ErrorMessage);
                     return retry;
@@ -735,13 +766,13 @@ public sealed class EngineRuntime : IAsyncDisposable {
             // <b>不是一律标离线</b>：PLC 回了 NACK 说明链路好得很，只是这一帧被拒了；
             // 参数非法则根本没发出去。把这两种判成掉线，会让一次写错地址
             // 变成「整台设备不见了」，轮询跟着停掉，人去查一条没毛病的网线
-            ApplyVerdict(registration.RouteId, result.ErrorCode, result.ErrorMessage);
+            ApplyVerdict(registration, result.ErrorCode, result.ErrorMessage);
             _logger.LogWarning("Route '{RouteId}': IO failed: {Code} {Error}", registration.RouteId, result.ErrorCode, result.ErrorMessage);
             return result;
         } catch (Exception ex) {
             // 协议驱动抛出未包装异常：视为传输故障，标离线，避免异常冲出内核
             _logger.LogError(ex, "Route '{RouteId}': unhandled exception in IO action.", registration.RouteId);
-            PublishStatus(registration.RouteId, online: false, KernelErrorCode.TransportIoError, ex.Message);
+            PublishStatus(registration, online: false, KernelErrorCode.TransportIoError, ex.Message);
             return OperationResult<byte[]>.Fail(ex.Message, KernelErrorCode.TransportIoError);
         }
     }
@@ -753,17 +784,14 @@ public sealed class EngineRuntime : IAsyncDisposable {
         CancellationToken cancellationToken)
         // 写路径同样进入独占门控，与读互斥，防止请求字节在同一流上交织
         => registration.RouteEntry.ExecuteExclusiveAsync(
-            ct => RunWriteWithPolicyAsync(registration, ioAction, ct),
+            ct => !IsCurrent(registration)
+                ? Task.FromResult(OperationResult.Fail("route not found", KernelErrorCode.RouteNotFound))
+                : registration.RouteEntry.RawChannelInUse
+                ? Task.FromResult(OperationResult.Fail(RawChannelBusy, KernelErrorCode.RouteBusy))
+                : RunWriteWithPolicyAsync(registration, ioAction, ct),
             cancellationToken);
 
-    /// <summary>
-    /// 在运行策略下执行一次写：失败且属于链路类错误时重连并重试一次。
-    /// </summary>
-    /// <remarks>
-    /// 与读路径同构，但重试的含义不同：写是<b>有副作用</b>的操作。
-    /// 这里能安全重试，是因为只有在传输层错误（连接断开、超时）时才重试——
-    /// 那意味着请求多半没送达。协议层返回的业务失败一律不重试。
-    /// </remarks>
+    /// <summary>写请求只执行一次。失去响应时返回结果未知，重连供后续事务使用。</summary>
     private async Task<OperationResult> RunWriteWithPolicyAsync(
         RouteRuntimeRegistration registration,
         Func<CancellationToken, Task<OperationResult>> ioAction,
@@ -774,32 +802,25 @@ public sealed class EngineRuntime : IAsyncDisposable {
             OperationResult result = await ioAction(cancellationToken).ConfigureAwait(false);
             if (result.Success) {
                 // 写成功视为链路健康
-                PublishStatus(registration.RouteId, online: true, KernelErrorCode.None, string.Empty);
+                PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
                 return result;
             }
 
-            // IO / 不可用 / 超时：先重连再写，避免把一次掉线当成业务失败
+            // 写已交给传输层，丢失确认时 PLC 可能已经执行。重连只恢复后续通信。
             if (ShouldAttemptReconnect(result.ErrorCode)) {
-                _logger.LogWarning("Route '{RouteId}': write IO error {Code}, attempting reconnect.", registration.RouteId, result.ErrorCode);
-                bool reconnected = await TryReconnectAsync(registration, cancellationToken).ConfigureAwait(false);
-                if (reconnected) {
-                    // 重连成功后在同一独占期内立刻重试本次写入
-                    OperationResult retry = await ioAction(cancellationToken).ConfigureAwait(false);
-                    PublishStatus(registration.RouteId, retry.Success, retry.ErrorCode, retry.Success ? string.Empty : retry.ErrorMessage);
-                    if (!retry.Success)
-                        _logger.LogError("Route '{RouteId}': write retry after reconnect failed: {Error}", registration.RouteId, retry.ErrorMessage);
-                    return retry;
-                }
+                ApplyVerdict(registration, result.ErrorCode, result.ErrorMessage);
+                if (registration.RouteEntry.ProtocolDriver.Metadata.AllowAutomaticReconnect && !cancellationToken.IsCancellationRequested)
+                    await TryReconnectAsync(registration, cancellationToken).ConfigureAwait(false);
+                return OperationResult.Fail($"写入结果未知：{result.ErrorMessage}", result.ErrorCode);
             }
 
-            // 不可重连或重连失败。判定见 ApplyVerdict——写失败不等于设备掉线
-            ApplyVerdict(registration.RouteId, result.ErrorCode, result.ErrorMessage);
+            ApplyVerdict(registration, result.ErrorCode, result.ErrorMessage);
             _logger.LogWarning("Route '{RouteId}': write failed: {Code} {Error}", registration.RouteId, result.ErrorCode, result.ErrorMessage);
             return result;
         } catch (Exception ex) {
             // 未包装异常视为传输故障，避免冲出内核把 gRPC 调用打成 UNKNOWN
             _logger.LogError(ex, "Route '{RouteId}': unhandled exception in write IO action.", registration.RouteId);
-            PublishStatus(registration.RouteId, online: false, KernelErrorCode.TransportIoError, ex.Message);
+            PublishStatus(registration, online: false, KernelErrorCode.TransportIoError, ex.Message);
             return OperationResult.Fail(ex.Message, KernelErrorCode.TransportIoError);
         }
     }
@@ -828,11 +849,11 @@ public sealed class EngineRuntime : IAsyncDisposable {
     /// 「属报文问题，不是传输中断」。
     /// </para>
     /// </remarks>
-    private void ApplyVerdict(string routeId, KernelErrorCode errorCode, string errorMessage) {
+    private void ApplyVerdict(RouteRuntimeRegistration registration, KernelErrorCode errorCode, string errorMessage) {
         switch (LinkHealth.Judge(errorCode)) {
             case LinkVerdict.Alive:
                 // 在线，但把错误码一并带上——界面要看得出「通着，可是这一帧被拒了」
-                PublishStatus(routeId, online: true, errorCode, errorMessage);
+                PublishStatus(registration, online: true, errorCode, errorMessage);
                 break;
 
             case LinkVerdict.Untouched:
@@ -840,7 +861,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
                 break;
 
             default:
-                PublishStatus(routeId, online: false, errorCode, errorMessage);
+                PublishStatus(registration, online: false, errorCode, errorMessage);
                 break;
         }
     }
@@ -856,6 +877,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
     /// 重连要连的是原来那台设备。
     /// </remarks>
     private async Task<bool> TryReconnectAsync(RouteRuntimeRegistration registration, CancellationToken cancellationToken) {
+        if (!IsCurrent(registration) || cancellationToken.IsCancellationRequested) return false;
         try {
             // 先断开旧连接：半开 socket / 被占用的串口句柄必须释放，否则 Connect 会失败
             await registration.RouteEntry.TransportClient.DisconnectAsync(cancellationToken).ConfigureAwait(false);
@@ -865,20 +887,21 @@ public sealed class EngineRuntime : IAsyncDisposable {
                 .ConfigureAwait(false);
 
             if (reconnect.Success) {
+                registration.RouteEntry.ConnectionReopened();
                 _logger.LogInformation("Route '{RouteId}': reconnected successfully.", registration.RouteId);
                 // 重连成功立即标上线，UI 不必等到下一次读写才变绿
-                PublishStatus(registration.RouteId, online: true, KernelErrorCode.None, string.Empty);
-                return true;
+                PublishStatus(registration, online: true, KernelErrorCode.None, string.Empty);
+                return IsCurrent(registration);
             }
 
             _logger.LogWarning("Route '{RouteId}': reconnect failed: {Error}", registration.RouteId, reconnect.ErrorMessage);
             // 重连失败：把传输层错误码原样推给订阅方
-            PublishStatus(registration.RouteId, online: false, reconnect.ErrorCode, reconnect.ErrorMessage);
+            PublishStatus(registration, online: false, reconnect.ErrorCode, reconnect.ErrorMessage);
             return false;
         } catch (Exception ex) {
             // Disconnect/Connect 抛异常：视为传输故障，不让异常冲出独占门控
             _logger.LogError(ex, "Route '{RouteId}': reconnect threw exception.", registration.RouteId);
-            PublishStatus(registration.RouteId, online: false, KernelErrorCode.TransportIoError, ex.Message);
+            PublishStatus(registration, online: false, KernelErrorCode.TransportIoError, ex.Message);
             return false;
         }
     }
@@ -892,13 +915,15 @@ public sealed class EngineRuntime : IAsyncDisposable {
     /// 淹没 UI 线程且分配大量无意义快照对象。
     /// 时间戳语义因此是「状态变为当前值的时刻」，而非「最近一次 I/O 时刻」。
     /// </remarks>
-    private void PublishStatus(string routeId, bool online, KernelErrorCode errorCode, string errorMessage) {
+    private void PublishStatus(RouteRuntimeRegistration registration, bool online, KernelErrorCode errorCode, string errorMessage) {
+        string routeId = registration.RouteId;
         // 归一 null，便于与快照中的空字符串做序数比较
         string message = errorMessage ?? string.Empty;
-        RouteStatusSnapshot? published = null;
+        bool dispatch;
 
         // 比较+写入需原子完成，否则并发 I/O 可能都判定为"未变化"而丢失事件。
         lock (_statusPublishLock) {
+            if (!IsCurrent(registration)) return;
             if (_routeStatuses.TryGetValue(routeId, out RouteStatusSnapshot? prev)
                 && prev.Online == online
                 && prev.ErrorCode == errorCode
@@ -908,7 +933,7 @@ public sealed class EngineRuntime : IAsyncDisposable {
             }
 
             // 状态确有变化：写入新快照，时间戳取「变为当前值」的此刻
-            published = new RouteStatusSnapshot {
+            var published = new RouteStatusSnapshot {
                 RouteId      = routeId,
                 Online       = online,
                 ErrorCode    = errorCode,
@@ -916,13 +941,34 @@ public sealed class EngineRuntime : IAsyncDisposable {
                 TimestampUtc = DateTimeOffset.UtcNow
             };
             _routeStatuses[routeId] = published;
+            dispatch = EnqueueStatusLocked(published);
         }
-
-        // 锁外扇出，避免订阅方（gRPC 流写入）把状态锁拖死
-        RaiseStatusChanged(published);
+        if (dispatch) DispatchStatusEvents();
     }
 
     // ── Inner types ───────────────────────────────────────────────────────────
+
+    // 按快照提交顺序广播，避免旧 I/O 的事件晚于注销或同名新路由的上线事件。
+    private bool EnqueueStatusLocked(RouteStatusSnapshot snapshot) {
+        _pendingStatusEvents.Enqueue(snapshot);
+        if (_dispatchingStatusEvents) return false;
+        _dispatchingStatusEvents = true;
+        return true;
+    }
+
+    private void DispatchStatusEvents() {
+        while (true) {
+            RouteStatusSnapshot snapshot;
+            lock (_statusPublishLock) {
+                if (_pendingStatusEvents.Count == 0) {
+                    _dispatchingStatusEvents = false;
+                    return;
+                }
+                snapshot = _pendingStatusEvents.Dequeue();
+            }
+            RaiseStatusChanged(snapshot);
+        }
+    }
 
     // RegisterRouteCommand / RouteRuntimeInfo / RouteStatusSnapshot
     // 已提为顶层类型，见 Engine/Models/。

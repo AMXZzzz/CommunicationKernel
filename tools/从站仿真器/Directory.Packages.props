@@ -1,0 +1,18 @@
+﻿<Project>
+
+  <!--
+    关掉中央包版本管理。
+
+    根目录的 Directory.Packages.props 开着 ManagePackageVersionsCentrally，
+    那套机制要求所有 PackageReference 不带版本号、版本统一在中央文件里声明，
+    而这几个仿真器是老式工程：有的用 packages.config，有的干脆只引用
+    框架自带的 System.Windows.Forms —— 两种都与中央管理不兼容。
+
+    同样靠「就近覆盖」生效：本文件存在时，根目录那份不再作用于本目录树。
+  -->
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+</Project>

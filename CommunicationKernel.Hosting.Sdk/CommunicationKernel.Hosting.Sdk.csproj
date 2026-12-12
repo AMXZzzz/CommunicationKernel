@@ -10,7 +10,7 @@
          缺 RegisterRoute、RemoveRoute、QueryProtocols，DTO 也各定义一遍。
          proto 已经收敛到单一来源，客户端封装没有理由再分裂两份。
 
-       目标框架 net8.0（非 -windows）：
+       目标框架 net10.0（非 -windows）：
          Blazor、控制台、树莓派上的上位机都要能引用它。
 
        边界——只放<b>通讯客户端</b>：
@@ -23,7 +23,7 @@
        ======================================================================== -->
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>CommunicationKernel.Hosting.Sdk</AssemblyName>
     <RootNamespace>CommunicationKernel.Hosting.Sdk</RootNamespace>
     <IsPackable>true</IsPackable>

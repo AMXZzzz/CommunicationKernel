@@ -48,8 +48,26 @@ public sealed class VariablePageViewModel : ViewModelBase {
     /// <summary>应用日志记录器，可为 null（此时不记录日志）。</summary>
     private readonly IAppLogger       _log;
 
+    /// <summary>
+    /// 轮询服务，用于「读」按钮的单次读取。可为 null（测试里不注入）。
+    /// </summary>
+    /// <remarks>
+    /// 单次读走轮询服务而不是变量存储：解码（字节序、小数位换算）与回填必须
+    /// 与轮询共用同一份实现，另写一份会让手动读和轮询读给出不同的值。
+    /// </remarks>
+    private readonly VariablePollingService _poller;
+
     /// <summary><see cref="SelectedDeviceId"/> 的后备字段。</summary>
     private string _selectedDeviceId;
+    private readonly Dictionary<string, VariableWriteState> _writes = new();
+
+    internal VariableWriteState WriteStateFor(string id)
+    {
+        if (!_writes.TryGetValue(id, out var state))
+            _writes.Add(id, state = new VariableWriteState());
+        return state;
+    }
+
 
     // ============================================================================
     // 公开属性
@@ -87,11 +105,13 @@ public sealed class VariablePageViewModel : ViewModelBase {
     public VariablePageViewModel(
         IVariableService variables,
         DeviceListModel  devices,
-        IAppLogger       logger = null) {
-        // 变量服务与设备列表必填；日志器可空
+        IAppLogger       logger = null,
+        VariablePollingService poller = null) {
+        // 变量服务与设备列表必填；日志器与轮询服务可空
         _variables = variables ?? throw new ArgumentNullException(nameof(variables));
         _devices   = devices   ?? throw new ArgumentNullException(nameof(devices));
         _log       = logger;
+        _poller    = poller;
     }
 
     // ============================================================================
@@ -116,6 +136,22 @@ public sealed class VariablePageViewModel : ViewModelBase {
         // 提示用户先选择设备
         RaiseInfo("提示", "请先选择左侧设备");
         return false;
+    }
+
+    /// <summary>
+    /// 当前选中设备的协议标识（对应 RouteDto.ProtocolId）；未选中或查不到时返回空串。
+    /// </summary>
+    /// <remarks>
+    /// 只供编辑弹层决定地址栏下面说什么用。地址本身一律原样下发，UI 不解析协议格式。
+    /// </remarks>
+    public string GetSelectedDeviceProtocol() {
+        if (string.IsNullOrEmpty(SelectedDeviceId))
+            return "";
+
+        DeviceInfo d = _devices.Devices
+            .FirstOrDefault(x => x != null && x.Id == SelectedDeviceId);
+
+        return d?.Protocol ?? "";
     }
 
     /// <summary>
@@ -195,17 +231,18 @@ public sealed class VariablePageViewModel : ViewModelBase {
     }
 
     /// <summary>删除指定 Id 的变量。</summary>
-    public void DeleteVariable(string id) {
-        // 空 Id 无法定位
-        if (string.IsNullOrEmpty(id)) return;
-
+    public bool DeleteVariable(string id) {
+        var variable = _variables.Variables.FirstOrDefault(v => v.Id == id);
+        if (variable == null || variable.FromTemplate) return false;
         try {
-            // 从本地列表移除并停止对应轮询任务
             _variables.Remove(id);
+            _writes.Remove(id);
             RequestRefresh?.Invoke();
+            return true;
         } catch (Exception ex) {
             _log?.Warn("Variable", "删除失败: " + ex.Message);
             RaiseInfo("删除失败", ex.Message);
+            return false;
         }
     }
 
@@ -229,60 +266,61 @@ public sealed class VariablePageViewModel : ViewModelBase {
     }
 
     /// <summary>
-    /// 解析写入文本并调用协议写。
-    /// 解析/通讯失败通过 <see cref="RequestShowInfo"/> 通知页面。
+    /// 读取某个变量一次。
     /// </summary>
     /// <param name="variableId">目标变量 Id。</param>
-    /// <param name="writeText">用户输入的写入文本。</param>
+    /// <remarks>
+    /// 结果不弹框：成败都会经轮询服务的 ValueUpdated 回填到那一行的
+    /// 「当前值」与「刷新」两列——读失败时该格转红并带上错误文本。
+    /// 为一次读取弹一个模态框，在逐条点读时会变成连续的打断。
+    /// </remarks>
+    public Task<bool> ReadVariableAsync(string variableId) =>
+        _poller?.ReadOnceAsync(variableId, CancellationToken.None) ?? Task.FromResult(false);
+
     public async Task WriteVariableAsync(string variableId, string writeText) {
-        // 空 Id 无法定位变量
         if (string.IsNullOrWhiteSpace(variableId)) return;
+        var state = WriteStateFor(variableId);
+        if (!state.TryBegin()) return;
 
-        // 查找目标变量
-        VariableItem variable = _variables.Variables
-            .FirstOrDefault(v => v != null && v.Id == variableId);
-
-        if (variable == null) {
-            RaiseInfo("写入失败", "变量不存在");
-            return;
-        }
-
-        // 按 DataType 把界面字符串解析为强类型值。
-        //
-        // 例外：配了小数位的整数点位，填的是工程量（50.4），按原始类型（Int16）解析必然失败。
-        // 这时把文本原样交给变量表，由它按小数位换算成设备里的整数（504）再编码，
-        // 格式不对的提示也由那边给出——换算只在那一处做，MES 下发走的也是它
-        object value;
-        if (VariableScale.ConvertsOnWrite(variable.DataType, variable.Decimals)) {
-            value = writeText ?? string.Empty;
-        } else if (!ValueParser.TryParse(variable.DataType, writeText, out value, out string parseError)) {
-            RaiseInfo("写入失败", parseError ?? "格式不正确");
-            return;
-        }
-
-        HostingOperationResult result;
+        string kind = "error", message = "写入失败";
         try {
-            // 经 gRPC WriteAsync 下发到 PLC
-            result = await _variables.WriteAsync(variableId, value, CancellationToken.None)
-                .ConfigureAwait(true);
+            var variable = _variables.Variables.FirstOrDefault(v => v.Id == variableId);
+            if (variable == null || !variable.CanWrite) {
+                message = variable == null ? "变量已删除" : "只读变量无法写入";
+                return;
+            }
+
+            object value = writeText ?? "";
+            if (!VariableScale.ConvertsOnWrite(variable.DataType, variable.Decimals)
+                && !ValueParser.TryParse(variable.DataType, writeText, out value, out string parseError)) {
+                message = "写入失败 · " + (parseError ?? "格式不正确");
+                return;
+            }
+
+            var result = await _variables.WriteAsync(variableId, value, CancellationToken.None);
+            if (result.Success) {
+                kind = "ok";
+                message = "已写入 · " + writeText;
+                if (state.Draft == writeText) state.Draft = "";
+            } else {
+                // 未收到完整回执时设备可能已经执行过，保留草稿供人核对。
+                bool hostReportedUnknown = result.ErrorMessage?.Contains("结果未知") == true;
+                bool unknown = hostReportedUnknown || (result.ErrorCode ?? "").ToUpperInvariant() is
+                    "TIMEOUT" or "RPC_ERROR" or "TRANSPORTIOERROR" or "TRANSPORTUNAVAILABLE" or "CANCELLED" or "UNKNOWN";
+                kind = unknown ? "unknown" : "error";
+                string error = VariablePollingService.IoError(result.ErrorCode, result.ErrorMessage);
+                if (hostReportedUnknown) message = result.ErrorMessage;
+                else if (error == VariablePollingService.RawChannelInUse) message = error;
+                else message = (unknown ? "结果未知，请核对设备" : "写入失败") + " · " + error;
+            }
         } catch (Exception ex) {
-            RaiseInfo("写入失败", ex.Message);
-            return;
+            kind = "unknown";
+            message = "结果未知，请核对设备 · " + ex.Message;
+        } finally {
+            state.Complete(kind, message);
         }
-
-        // 写入失败时展示错误码和描述
-        if (!result.Success)
-            RaiseInfo(string.Format("写入失败 ({0})", result.ErrorCode), result.ErrorMessage);
-
-        // 无论成功与否均刷新变量表（显示最新 LastValue / LastError）
-        RequestRefresh?.Invoke();
     }
 
-    // ============================================================================
-    // 私有辅助
-    // ============================================================================
-
-    /// <summary>触发 RequestShowInfo 事件，通知页面弹出 Info 对话框。</summary>
     private void RaiseInfo(string title, string message) =>
         RequestShowInfo?.Invoke(title, message ?? "");
 }

@@ -56,6 +56,17 @@ public enum AlarmOp
 
     /// <summary>线圈断开（OFF）。</summary>
     IsOff,
+
+    /// <summary>整个值小于等于。</summary>
+    /// <remarks>
+    /// <b>追加在末尾，不要插到 Less 后面。</b>配置文件里存的是枚举的数值，
+    /// 往中间插一项会让已存的 IsOn / IsOff 整体后移一位——
+    /// 现场所有线圈报警会变成别的比较方式，而且不报任何错。
+    /// </remarks>
+    LessOrEqual,
+
+    /// <summary>整个值大于等于。</summary>
+    GreaterOrEqual,
 }
 
 /// <summary>比较方式的适用范围、显示名与判定。</summary>
@@ -70,7 +81,8 @@ public static class AlarmOpInfo
     {
         AlarmOp.IsOn, AlarmOp.IsOff,
         AlarmOp.BitSet, AlarmOp.BitClear,
-        AlarmOp.Equal, AlarmOp.NotEqual, AlarmOp.Less, AlarmOp.Greater,
+        AlarmOp.Equal, AlarmOp.NotEqual,
+        AlarmOp.Less, AlarmOp.LessOrEqual, AlarmOp.Greater, AlarmOp.GreaterOrEqual,
     };
 
     /// <summary>线圈可用的比较方式。</summary>
@@ -80,7 +92,8 @@ public static class AlarmOpInfo
     private static readonly AlarmOp[] IntegerOps =
     {
         AlarmOp.BitSet, AlarmOp.BitClear,
-        AlarmOp.Equal, AlarmOp.NotEqual, AlarmOp.Less, AlarmOp.Greater,
+        AlarmOp.Equal, AlarmOp.NotEqual,
+        AlarmOp.Less, AlarmOp.LessOrEqual, AlarmOp.Greater, AlarmOp.GreaterOrEqual,
     };
 
     /// <summary>浮点可用的比较方式：只有值。</summary>
@@ -90,7 +103,8 @@ public static class AlarmOpInfo
     /// </remarks>
     private static readonly AlarmOp[] FloatOps =
     {
-        AlarmOp.Equal, AlarmOp.NotEqual, AlarmOp.Less, AlarmOp.Greater,
+        AlarmOp.Equal, AlarmOp.NotEqual,
+        AlarmOp.Less, AlarmOp.LessOrEqual, AlarmOp.Greater, AlarmOp.GreaterOrEqual,
     };
 
     /// <summary>文本 / 原始字节可用的比较方式：只有相等与否。</summary>
@@ -104,7 +118,7 @@ public static class AlarmOpInfo
     {
         "Bool" => BoolOps,
         "Float" or "Double" => FloatOps,
-        "String" or "Hex" => TextOps,
+        "String" or "StringFp" or "Hex" => TextOps,
         _ => IntegerOps,
     };
 
@@ -126,7 +140,9 @@ public static class AlarmOpInfo
         AlarmOp.Equal => "值 ==",
         AlarmOp.NotEqual => "值 !=",
         AlarmOp.Less => "值 <",
+        AlarmOp.LessOrEqual => "值 <=",
         AlarmOp.Greater => "值 >",
+        AlarmOp.GreaterOrEqual => "值 >=",
         _ => "第 N 位 = 1",
     };
 
@@ -157,7 +173,9 @@ public static class AlarmOpInfo
             AlarmOp.Equal => "== " + v,
             AlarmOp.NotEqual => "!= " + v,
             AlarmOp.Less => "< " + v,
+            AlarmOp.LessOrEqual => "<= " + v,
             AlarmOp.Greater => "> " + v,
+            AlarmOp.GreaterOrEqual => ">= " + v,
             _ => v,
         };
     }
@@ -223,14 +241,24 @@ public static class AlarmOpInfo
             }
 
             case AlarmOp.Less:
+            case AlarmOp.LessOrEqual:
             case AlarmOp.Greater:
+            case AlarmOp.GreaterOrEqual:
             {
                 if (!decimal.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal left))
                     return null;
                 if (!decimal.TryParse(operand?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal right))
                     return null;
 
-                return op == AlarmOp.Less ? left < right : left > right;
+                // 用 decimal 而不是 double：边界相等才靠得住。
+                // 「压力 <= 0.45」在 double 下，0.45 本身可能判不成立
+                return op switch
+                {
+                    AlarmOp.Less => left < right,
+                    AlarmOp.LessOrEqual => left <= right,
+                    AlarmOp.Greater => left > right,
+                    _ => left >= right,
+                };
             }
 
             default:

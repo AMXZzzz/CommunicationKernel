@@ -1,0 +1,22 @@
+<Solution>
+
+  <!--
+    仿真器解决方案 —— 与主解决方案 CommunicationKernel.slnx 分开。
+
+    为什么单独一个：
+      · 其中两个是从 .NET Framework 迁来的工程，根目录的 Directory.Build.props
+        会把 net10.0（非 -windows）、Nullable、警告即错误套上来，老代码编不过；
+        隔离在 从站仿真器/Directory.Build.props 里。
+      · 仿真器不参与产品构建，主方案的 CI 没必要每次都把它们编一遍。
+
+    用途：现场没有真 PLC 时当替身。调试协议、验证界面连接状态、
+    跑真机验证脚本都靠它们，详见 从站仿真器/README.md。
+
+    主站侧的参考实现在 主站仿真器/，那是第三方工程，不在本解决方案内。
+  -->
+
+  <Project Path="从站仿真器/CommunicationKernel.Simulators.Mewtocol/CommunicationKernel.Simulators.Mewtocol.csproj" />
+  <Project Path="从站仿真器/CommunicationKernel.Simulators.SiemensS7/CommunicationKernel.Simulators.SiemensS7.csproj" />
+  <Project Path="从站仿真器/CommunicationKernel.Simulators.ModbusTcp/CommunicationKernel.Simulators.ModbusTcp.csproj" />
+
+</Solution>

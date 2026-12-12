@@ -21,7 +21,7 @@
 先开的那个带起引擎，后开的不再起一份，直接连过去共用。
 
 - 引擎归先开的那个：它退出后，后开的那个显示「未就绪」，重启它即可自己带起引擎。
-- 桌面版先开时引擎只绑本机回环，别的机器连不上这台机器的 gRPC `:5000`；需要给别的机器用时先开 Web 版。
+- Web 和桌面版各自内嵌的 gRPC 都仅监听本机回环专用端口。其他机器可用浏览器访问 Web 界面，远程 WPF / SDK 可连接独立部署的 Hosting.App。
 - 两边的 gRPC 端口都要是默认的 5000（改过的话要改成一样），后开的才连得上。
 
 Linux / 树莓派部署见 [部署-Linux与树莓派.md](部署-Linux与树莓派.md)，那边走的是发布目录 + systemd，不用安装包。
@@ -150,8 +150,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 | 放行防火墙端口 64000 | 勾选 | 手机/局域网访问 Web 界面需要。只放行 Web 口 |
 | 开机自动启动 | **不勾** | 写 `HKLM\...\Run`，任何账户登录都会起 |
 
-**gRPC 的 5000 端口刻意不放行。** 它没有任何认证，能连上就能写 PLC，只应在本机回环使用。
-WPF 上位机跨机连接请走 VPN 或内网直连，不要图省事开这个口。
+**安装器只为 Web 界面添加入站规则。** WebMaster 内嵌 gRPC 只在回环专用端口提供服务。跨机 WPF / SDK 需要独立宿主，在 Kestrel 配置 HTTPS、客户端信任的服务端证书及宿主环境变量 `Hosting__RemoteAccessToken`。客户端设置目标 HTTPS 地址、相同源的 `CK_GRPC_SERVER` 和匹配的 `CK_GRPC_TOKEN`。[网关配置示例](部署-Linux与树莓派.md#第-2-步配置远程-https-和控制令牌)
 
 开始菜单里除了主程序，还有一个「打开 Web 界面」的快捷方式，直接指向 `http://localhost:64000/`。
 
@@ -205,7 +204,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 | | 桌面版 | 为什么 |
 |---|---|---|
 | 装到 `C:\CommunicationKernel-Desktop` | 与 Web 版分开 | 两边各有一个 `config\`，文件名相同而格式不同（例如变量表字段不一样），放在一起会互相覆盖 |
-| **不加任何防火墙规则** | 向导里连这个选项都没有 | 内嵌引擎只监听回环 `127.0.0.1` / `::1`。那个 gRPC 口没有认证，能连上就能写 PLC |
+| **不加任何防火墙规则** | 向导里连这个选项都没有 | 内嵌引擎只在回环 `127.0.0.1` / `::1` 提供 gRPC，桌面版连远程宿主使用出站 HTTPS |
 | 文件夹式发布，不是单文件 | 四百多个文件 | 插件要从 exe 旁的 `plugins\` 加载；WPF + 内嵌 ASP.NET Core 做单文件还得处理原生库自解压，文件夹最稳 |
 | 需要管理员 | `PrivilegesRequired=admin` | 要在 `C:\` 根下建目录、并给 `config\` 放开写权限 |
 
@@ -234,7 +233,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 
 1. **标题栏右上角**显示 `Host 已连接 localhost:5000` —— 内嵌引擎起来了。
 2. **底部状态栏右下角**的版本号与安装包文件名里的一致（形如 `Host V20260924_001940-grpc-v3`）。
-3. **设备管理页**的协议下拉非空 —— 插件从 `plugins\` 加载成功（5 个插件 = 3 协议 + 2 传输）。
+3. **设备管理页**的协议下拉非空 —— 插件从 `plugins\` 加载成功（6 个插件程序集 = 4 个协议程序集 + 2 个传输程序集，共 7 种协议）。
 4. **安装目录下出现 `config\`** 并且能存东西 —— 随便改一项设置保存，看文件有没有写进去。
 
 第 1 项不过，先看 5000 端口是不是被别的程序占了（见[排障](#排障)）。
@@ -279,7 +278,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 | `appsettings.json` 里**不能有** `"Kestrel"` | 带出来的是 `Hosting.App` 那份，里面的 Kestrel 端点会让内嵌引擎双击启动时自己跟自己抢端口 |
 | **不能**混进 `CommunicationKernel.Hosting.App.exe` | 它是框架依赖的 apphost，还会和本程序抢宿主互斥量 |
 | `coreclr.dll`、`hostfxr.dll`、`PresentationFramework.dll`、`Kestrel.Core.dll` 都在 | 自包含没生效。装到没有 .NET 的机器上双击「什么都不发生」（WinExe 无控制台） |
-| `plugins\` 里正好 5 个插件 DLL | 插件缺失时程序不报错，只是一个协议都用不了 |
+| `plugins\` 中具备交付清单的全部 6 个插件 DLL | 插件缺失时程序不报错，只是一个协议都用不了 |
 | 根目录有 `System.IO.Ports.dll` | 宿主没带串口库时，插件自带的那份会撞程序集身份，「串口号」下拉永远为空，只有配串口设备时才发现 |
 | 安装包文件确实生成了 | Inno 编译中途失败也可能返回 0 |
 
@@ -294,7 +293,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -App Wpf
 | | 自包含（默认） | 框架依赖 |
 |---|---|---|
 | 安装包体积 | ~55 MB（Web）/ ~56 MB（桌面版） | ~3 MB |
-| 目标机器要求 | **无** | 需装 .NET 8 **桌面运行时** + **ASP.NET Core 运行时**（两个都要） |
+| 目标机器要求 | **无** | 需装 .NET 10 **桌面运行时** + **ASP.NET Core 运行时**（两个都要） |
 | 适用 | 现场工控机（常年不联网、未必有管理员） | 内网统一装过运行时的环境 |
 
 现场机器多半不联网，让安装包自带运行时最省事，55 MB 换掉一整类「装完打不开」的问题很划算。
@@ -487,7 +486,7 @@ WebMaster 自包含发布时会引用 `Hosting.App`（一个框架依赖的 exe 
 | `Unknown value "x64compatible"` | Inno Setup 版本低于 6.3，升级即可 |
 | `Unknown filename or [Languages] error` | 装 Inno Setup 时没勾简体中文语言包 |
 | 打出的包只有 2–3 MB | 自包含没生效。脚本已有体积校验会拦下，若手工调 ISCC 则不会 |
-| 装完双击没反应 | 框架依赖包装到了没有 .NET 8 的机器上。本程序是 WinExe，无控制台不报错 |
+| 装完双击没反应 | 框架依赖包装到了没有 .NET 10 的机器上。本程序是 WinExe，无控制台不报错 |
 | 界面能开但没样式 | `wwwroot` 没打进去。脚本的校验会拦，手工打包才可能出现 |
 | 协议列表是空的 | `plugins` 没打进去，或共享契约泄漏进了 plugins 目录 |
 | 升级时提示需要重启计算机 | 旧实例没停掉。正常路径下 `PrepareToInstall` 会先 taskkill |

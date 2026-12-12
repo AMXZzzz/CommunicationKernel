@@ -332,7 +332,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                             Access = slot.Access,
                             Decimals = slot.Decimals,
                             TemplateId = templateId,
-                            ScanRateMs = 1000,
+                            ScanRateMs = 200,
                         });
 
                         changed++;
@@ -624,7 +624,7 @@ namespace CommunicationKernel.UI.Wpf.Services
         internal static byte[] EncodeForWrite(VariableItem variable, object value, ByteOrder order)
         {
             if (!VariableScale.ConvertsOnWrite(variable.DataType, variable.Decimals))
-                return SerializeValue(variable.DataType, value, order);
+                return SerializeValue(variable.DataType, variable.Length, value, order);
 
             string text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
             if (!VariableScale.TryToRaw(text, variable.DataType, variable.Decimals, out string raw, out string error))
@@ -632,7 +632,7 @@ namespace CommunicationKernel.UI.Wpf.Services
 
             try
             {
-                return SerializeValue(variable.DataType, raw, order);
+                return SerializeValue(variable.DataType, variable.Length, raw, order);
             }
             catch (InvalidOperationException ex)
             {
@@ -657,12 +657,20 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// 不同品牌的变频器/PLC 可能是 ABCD 也可能是 CDAB。
         /// 编错时写进 PLC 的数字与界面上填的完全不同，且不报任何错。
         /// </param>
-        private static byte[] SerializeValue(VariableDataType dataType, object value, ByteOrder order)
+        private static byte[] SerializeValue(
+            VariableDataType dataType, int declaredLength, object value, ByteOrder order)
         {
+            string codecType = ValueParser.ToCodecType(dataType);
+
+            // 定长类型传 0：它们的字节数由类型本身决定，传了反而会按变量上那个
+            // 长度再截断补零一次。变长的三种（String / StringFp / Hex）必须传——
+            // 松下 STRING 还要靠它写出正确的「最大字节数」长度头。
+            int length = ValueCodec.IsVariableLength(codecType) ? declaredLength : 0;
+
             if (!ValueCodec.TryEncodeValue(
                     value,
-                    ValueParser.ToCodecType(dataType),
-                    length: 0,
+                    codecType,
+                    length,
                     out byte[] bytes,
                     out string error,
                     order))

@@ -18,6 +18,7 @@
     <!-- Modbus 三个变体（TCP / RTU / ASCII）与其协议语义已合并为单一程序集 -->
     <ProjectReference Include="..\CommunicationKernel.Plugins.Protocol.Modbus\CommunicationKernel.Plugins.Protocol.Modbus.csproj" />
     <ProjectReference Include="..\CommunicationKernel.Plugins.Protocol.Panasonic\CommunicationKernel.Plugins.Protocol.Panasonic.csproj" />
+    <ProjectReference Include="..\CommunicationKernel.Plugins.Protocol.FreeProtocol\CommunicationKernel.Plugins.Protocol.FreeProtocol.csproj" />
     <ProjectReference Include="..\CommunicationKernel.Plugins.Protocol.Siemens.S7\CommunicationKernel.Plugins.Protocol.Siemens.S7.csproj" />
     <!-- 传输插件：分帧行为用回环 TcpListener 做真实链路测试，
          不引用则测不到「切断 / 粘连 / 超长」这几类只在真实流上才出现的情况 -->

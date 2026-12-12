@@ -132,6 +132,31 @@ public class MesDataSourceTests
     // 工站状态
     // =========================================================================
 
+    [TestMethod]
+    public void 重连后必须取得新状态采样才确认停机()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore lines = new(null, file);
+            OneStation(lines, "state");
+            FakeVariables vars = new();
+            VariableItem v = Fresh("state", "0");
+            vars.Seed(v);
+            FakeDevices devs = new();
+            devs.Seed("r1", "工站", true);
+            var src = new MesDataSource(lines, vars, devs);
+            Assert.AreEqual(MesState.Stop, src.Snapshot().Lines.Single().State);
+            devs.Snapshot().Single().Device.IsConnected = false;
+            Assert.AreEqual(MesState.Offline, src.Snapshot().Lines.Single().State);
+            devs.Snapshot().Single().Device.IsConnected = true;
+            Assert.AreEqual(MesState.Unknown, src.Snapshot().Lines.Single().State);
+            v.LastReadAt = v.LastGoodAt = DateTime.Now.AddMilliseconds(1);
+            Assert.AreEqual(MesState.Stop, src.Snapshot().Lines.Single().State);
+        }
+        finally { System.IO.File.Delete(file); }
+    }
+
     /// <summary>连不上就是离线，此时状态点位上的值是过期的，不能拿去判 RUN。</summary>
     [TestMethod]
     public void OfflineRoute_IsOffline()
@@ -156,7 +181,7 @@ public class MesDataSourceTests
     }
 
     /// <summary>
-    /// 连得上但说不清在不在跑，一律待机，<b>不是</b>离线。
+    /// 连得上但状态不确定时，显示状态未知。
     /// </summary>
     /// <remarks>
     /// 显示成离线的话，设备卡写着在线、工站写着离线，两个指标在说同一台设备，
@@ -164,7 +189,7 @@ public class MesDataSourceTests
     /// 原因不吞掉，写在状态下面那行。
     /// </remarks>
     [TestMethod]
-    public void OnlineButUnknownState_IsStopWithAReason()
+    public void OnlineButUnknownState_ShowsTheReason()
     {
         string file = TempFile();
         try
@@ -178,7 +203,7 @@ public class MesDataSourceTests
 
             MesStation st = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Stations[0];
 
-            Assert.AreEqual(MesState.Stop, st.State);
+            Assert.AreEqual(MesState.Unknown, st.State);
             Assert.IsTrue(st.Online, "连得上却被算成不在线");
             Assert.AreEqual("未绑定状态点位", st.SubText);
         }
@@ -206,14 +231,14 @@ public class MesDataSourceTests
     }
 
     /// <summary>
-    /// 读到一个映射里没有的值：给待机，并把那个值写出来。
+    /// 未映射的状态值显示为未知，并给出原值。
     /// </summary>
     /// <remarks>
     /// 不写出来的话，「映射填错」和「设备真停着」长得一模一样。
     /// 也不能给 RUN——那才是真正危险的猜测。
     /// </remarks>
     [TestMethod]
-    public void UnmappedValue_IsStopAndSaysTheValue()
+    public void UnmappedValue_IsUnknownAndShowsTheValue()
     {
         string file = TempFile();
         try
@@ -228,7 +253,7 @@ public class MesDataSourceTests
 
             MesStation st = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Stations[0];
 
-            Assert.AreEqual(MesState.Stop, st.State);
+            Assert.AreEqual(MesState.Unknown, st.State);
             StringAssert.Contains(st.SubText, "77");
         }
         finally { System.IO.File.Delete(file); }
@@ -253,7 +278,7 @@ public class MesDataSourceTests
 
             MesStation st = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Stations[0];
 
-            Assert.AreEqual(MesState.Stop, st.State, "没开轮询却按读到的值判成运行");
+            Assert.AreEqual(MesState.Unknown, st.State, "没开轮询却按读到的值判成运行");
             Assert.AreEqual("状态点位未开轮询", st.SubText);
         }
         finally { System.IO.File.Delete(file); }
@@ -310,7 +335,7 @@ public class MesDataSourceTests
 
             MesStation st = new MesDataSource(lines, vars, devs).Snapshot().Lines[0].Stations[0];
 
-            Assert.AreEqual(MesState.Stop, st.State);
+            Assert.AreEqual(MesState.Unknown, st.State);
             Assert.AreEqual("状态已陈旧", st.SubText);
         }
         finally { System.IO.File.Delete(file); }
@@ -534,6 +559,232 @@ public class MesDataSourceTests
             // 又发生一次：这是新的一次，不该带着上回的确认
             v.LastValue = "1";
             Assert.IsFalse(src.Snapshot().Alarms.Single().Acked, "新一次报警继承了上回的确认");
+        }
+        finally { System.IO.File.Delete(file); }
+    }
+
+    /// <summary>
+    /// 报警恢复后要留下一条记录。
+    /// </summary>
+    /// <remarks>
+    /// 现场报的问题：报警一排除，列表就空了，事后想查「刚才那条是什么、响了多久」
+    /// 已经无从查起。活动列表该空照样空，但记录要留着。
+    /// </remarks>
+    [TestMethod]
+    public void 报警恢复后_留下一条记录()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore lines = new(null, file);
+            FakeVariables vars = new();
+            FakeDevices devs = new();
+
+            VariableItem v = Fresh("v-alarm", "1");
+            vars.Seed(v);
+            devs.Seed("r1", "测试PLC", true);
+
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
+            line.Stations.Add(new StationInfo { RouteId = "r1" });
+            line.Stations[0].Alarms.Add(new AlarmRule
+            {
+                VariableId = "v-alarm",
+                Op = AlarmOp.Equal,
+                Operand = "1",
+                Title = "安全门打开",
+                Code = "E-012",
+                Critical = true,
+            });
+            edit.Save();
+
+            MesDataSource src = new(lines, vars, devs);
+
+            // 正报着：活动里有、记录里还没有
+            Assert.HasCount(1, src.Snapshot().Alarms);
+            Assert.IsEmpty(src.Snapshot().History, "还在报的不该进记录");
+
+            // 故障排除
+            v.LastValue = "0";
+            MesSnapshot after = src.Snapshot();
+
+            Assert.IsEmpty(after.Alarms, "条件不成立了报警还在");
+            Assert.HasCount(1, after.History, "报警恢复后没留下记录");
+
+            MesAlarmLog log = after.History[0];
+            Assert.AreEqual("安全门打开", log.Title);
+            Assert.AreEqual("E-012", log.Code);
+            Assert.AreEqual(MesSeverity.Critical, log.Severity);
+            Assert.AreEqual("条件不再成立", log.Reason);
+            Assert.IsGreaterThanOrEqualTo(log.RaisedAt, log.ClearedAt, "恢复时刻早于报出时刻");
+
+            // 再读一次快照不能把记录重复写一遍：清掉的那一帧才写，之后它已经不在 _active 里
+            Assert.HasCount(1, src.Snapshot().History, "每刷新一次就多出一条记录");
+
+            // 又发生一次再恢复：记录累加，新的在前
+            v.LastValue = "1";
+            src.Snapshot();
+            v.LastValue = "0";
+            Assert.HasCount(2, src.Snapshot().History, "第二次恢复没进记录");
+        }
+        finally { System.IO.File.Delete(file); }
+    }
+
+    /// <summary>
+    /// 报警记录要落盘：重启之后还查得到。
+    /// </summary>
+    /// <remarks>
+    /// 只在内存里的话，真正要查它的时候（往往已经是下一班、上位机早重启过）
+    /// 什么都没有。顺带锁住时刻存的是真日期而不是一句 <c>HH:mm:ss</c>——
+    /// 跨天之后光有时分秒说明不了是哪天的。
+    /// </remarks>
+    [TestMethod]
+    public void 报警记录_落盘后重新载入还在()
+    {
+        string file = TempFile();
+        string logFile = TempFile();
+        try
+        {
+            LineConfigStore lines = new(null, file);
+            FakeVariables vars = new();
+            FakeDevices devs = new();
+
+            VariableItem v = Fresh("v-alarm", "1");
+            vars.Seed(v);
+            devs.Seed("r1", "测试PLC", true);
+
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
+            line.Stations.Add(new StationInfo { RouteId = "r1" });
+            line.Stations[0].Alarms.Add(new AlarmRule
+            {
+                VariableId = "v-alarm",
+                Op = AlarmOp.Equal,
+                Operand = "1",
+                Title = "安全门打开",
+                Code = "E-012",
+            });
+            edit.Save();
+
+            MesDataSource src = new(lines, vars, devs, logFile);
+            src.Snapshot();
+
+            // 故障排除 → 进记录。写盘有 2 秒限流，首次必定落盘（上次写盘时刻是 MinValue）
+            v.LastValue = "0";
+            MesSnapshot after = src.Snapshot();
+            Assert.HasCount(1, after.History);
+
+            DateTime raised = after.History[0].RaisedAt;
+
+            // 换一个数据源，等同于重启
+            MesDataSource restarted = new(lines, vars, devs, logFile);
+            MesSnapshot reloaded = restarted.Snapshot();
+
+            Assert.HasCount(1, reloaded.History, "重启之后报警记录没了");
+            Assert.AreEqual("安全门打开", reloaded.History[0].Title);
+            Assert.AreEqual("E-012", reloaded.History[0].Code);
+            Assert.AreEqual(raised, reloaded.History[0].RaisedAt, "时刻没按真日期存");
+        }
+        finally
+        {
+            System.IO.File.Delete(file);
+            System.IO.File.Delete(logFile);
+        }
+    }
+
+    /// <summary>
+    /// 不给落盘位置时只留在内存里。
+    /// </summary>
+    /// <remarks>
+    /// 默认必须是「不落盘」：测试会直接 new 出好几个数据源，
+    /// 默认写真实路径的话，每跑一次用例都往用户的 config 目录里塞记录，
+    /// 用例之间也会互相污染。
+    /// </remarks>
+    [TestMethod]
+    public void 不给落盘位置时_不写任何文件()
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore lines = new(null, file);
+            FakeVariables vars = new();
+            FakeDevices devs = new();
+
+            VariableItem v = Fresh("v-alarm", "1");
+            vars.Seed(v);
+            devs.Seed("r1", "测试PLC", true);
+
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
+            line.Stations.Add(new StationInfo { RouteId = "r1" });
+            line.Stations[0].Alarms.Add(new AlarmRule
+            {
+                VariableId = "v-alarm", Op = AlarmOp.Equal, Operand = "1", Title = "安全门打开",
+            });
+            edit.Save();
+
+            MesDataSource src = new(lines, vars, devs);
+            src.Snapshot();
+            v.LastValue = "0";
+
+            // 内存里有，但换一个数据源就什么都没有——说明确实没落盘
+            Assert.HasCount(1, src.Snapshot().History);
+            Assert.IsEmpty(new MesDataSource(lines, vars, devs).Snapshot().History);
+        }
+        finally { System.IO.File.Delete(file); }
+    }
+
+    [TestMethod]
+    [DataRow("offline")]
+    [DataRow("stale")]
+    [DataRow("invalid")]
+    public void 活动报警失去观测后保留_仅新鲜正常值解除(string cause)
+    {
+        string file = TempFile();
+        try
+        {
+            LineConfigStore lines = new(null, file);
+            FakeVariables vars = new();
+            FakeDevices devs = new();
+
+            VariableItem v = Fresh("v-alarm", "1");
+            vars.Seed(v);
+            devs.Seed("r1", "测试PLC", true);
+
+            LineEditSession edit = lines.BeginEdit();
+            LineInfo line = edit.AddLine("SMT");
+            line.Stations.Add(new StationInfo { RouteId = "r1" });
+            line.Stations[0].Alarms.Add(new AlarmRule
+            {
+                VariableId = "v-alarm",
+                Op = AlarmOp.Equal,
+                Operand = "1",
+                Title = "安全门打开",
+            });
+            edit.Save();
+
+            MesDataSource src = new(lines, vars, devs);
+            MesAlarm original = src.Snapshot().Alarms.Single();
+            src.Acknowledge(original.Id);
+            if (cause == "offline") devs.Snapshot().Single().Device.IsConnected = false;
+            else if (cause == "stale") v.LastReadAt = DateTime.Now.AddMinutes(-1);
+            else v.LastValue = "--";
+
+            MesSnapshot lost = src.Snapshot();
+            MesAlarm held = lost.Alarms.Single();
+            Assert.AreEqual(original.RaisedAt, held.RaisedAt);
+            Assert.IsTrue(held.Acked);
+            StringAssert.Contains(held.Observation, "恢复待确认");
+            Assert.IsEmpty(lost.History);
+
+            devs.Snapshot().Single().Device.IsConnected = true;
+            v.LastReadAt = DateTime.Now;
+            v.LastValue = "0";
+            StringAssert.Contains(src.Snapshot().Alarms.Single().Observation, "等待新采样");
+            v.LastGoodAt = DateTime.Now.AddMilliseconds(1);
+            MesSnapshot restored = src.Snapshot();
+            Assert.IsEmpty(restored.Alarms);
+            Assert.AreEqual("条件不再成立", restored.History.Single().Reason);
         }
         finally { System.IO.File.Delete(file); }
     }

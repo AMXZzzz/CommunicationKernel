@@ -25,7 +25,7 @@ namespace CommunicationKernel.UI.WebMaster.Services;
 /// <summary>本进程启动时实际采用的端口与引擎来源。启动后不再变化。</summary>
 /// <param name="ListenPort">Web 界面监听的端口。</param>
 /// <param name="GrpcPort">
-/// gRPC 端口。自带引擎时由本进程监听（绑全网卡，供 WPF 上位机连接）；
+/// gRPC 专用回环端口。自带引擎时由本进程监听，供本机客户端连接；
 /// 共用时是先开的那个程序的引擎端口，本进程只连不听。
 /// </param>
 /// <param name="EngineShared">true = 本机已有引擎在跑，本进程没有起自己的，共用它。</param>

@@ -28,6 +28,7 @@ using System.Linq;
 
 using CommunicationKernel.UI.Wpf.Domain.Interfaces;
 using CommunicationKernel.UI.Wpf.Domain.Models;
+using CommunicationKernel.UI.Wpf.Services.Logging;
 
 namespace CommunicationKernel.UI.Wpf.Services.Mes
 {
@@ -58,6 +59,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// <summary>设备列表，用于取显示名、连接信息与在线状态。</summary>
         private readonly IDeviceService _devices;
 
+        /// <summary>中断时最后的成功采样时刻，供重连后核对是否收到新的状态。</summary>
+        private readonly Dictionary<string, DateTime> _waitForStateSample = new(StringComparer.Ordinal);
         /// <summary>保护 <see cref="_active"/> 与 <see cref="_track"/>。</summary>
         private readonly object _lock = new object();
 
@@ -72,6 +75,46 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// </remarks>
         private readonly Dictionary<string, ActiveAlarm> _active =
             new Dictionary<string, ActiveAlarm>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 报警记录：已经恢复的报警，新的在前。
+        /// </summary>
+        /// <remarks>
+        /// 落盘到 <c>alarm-log.json</c>，重启后还在——报警恢复后才是真正要查它的时候，
+        /// 而那往往已经是下一班了。
+        /// </remarks>
+        private readonly List<MesAlarmLog> _history = new List<MesAlarmLog>();
+
+        /// <summary>报警记录落盘的位置；为空表示只在内存里（测试用）。</summary>
+        private readonly string _historyPath;
+
+        /// <summary>日志。只在载入/保存报警记录出问题时用——那是静默失败最伤人的地方。</summary>
+        private readonly IAppLogger _log;
+
+        /// <summary>上次真正写盘的时刻，用于限流。</summary>
+        private DateTime _historySavedAt = DateTime.MinValue;
+
+        /// <summary>有没有攒着还没写盘的改动。</summary>
+        private bool _historyDirty;
+
+        /// <summary>
+        /// 两次写盘至少隔这么久。
+        /// </summary>
+        /// <remarks>
+        /// 一条卡在阈值上下抖动的规则，每个轮询周期都会「成立→不成立」一轮，
+        /// 不限流的话一秒能把这份文件重写五遍。
+        /// 攒下的改动由下一次快照补写，最多丢两秒——丢的是追溯信息，不是生产数据。
+        /// </remarks>
+        private static readonly TimeSpan HistorySaveGap = TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// 记录保留多少条。
+        /// </summary>
+        /// <remarks>
+        /// 不设上限的话，一条一直在抖的规则（读值卡在阈值上下）能在一个班里塞进几万条。
+        /// 200 条够覆盖一个班的常见故障，再往前翻意义也不大。
+        /// </remarks>
+        private const int HistoryCap = 200;
 
         /// <summary>各产线的停机计时状态，按产线 Id 索引。</summary>
         /// <remarks>与 <see cref="_active"/> 同样是跨快照的状态：每帧现算的话，停机时长每次刷新都会归零。</remarks>
@@ -102,11 +145,52 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// <param name="lines">产线编排。</param>
         /// <param name="vars">变量表。</param>
         /// <param name="devices">设备列表。</param>
-        public MesDataSource(LineConfigStore lines, IVariableService vars, IDeviceService devices)
+        /// <param name="lines">产线编排。</param>
+        /// <param name="vars">变量表。</param>
+        /// <param name="devices">设备配置。</param>
+        /// <param name="historyPath">
+        /// 报警记录落盘位置。<b>默认不落盘</b>——测试会直接 new 出好几个数据源，
+        /// 默认写真实路径的话，每跑一次用例都会往用户的 config 目录里塞记录，
+        /// 用例之间也会互相污染。真正的落盘位置由 App 启动时传进来。
+        /// </param>
+        /// <param name="log">日志，载入报警记录失败时要说一声。</param>
+        public MesDataSource(
+            LineConfigStore lines, IVariableService vars, IDeviceService devices,
+            string historyPath = null, IAppLogger log = null)
         {
             _lines = lines;
             _vars = vars;
             _devices = devices;
+            _historyPath = historyPath ?? string.Empty;
+            _log = log;
+
+            LoadHistory();
+        }
+
+        /// <summary>载入上次留下的报警记录。</summary>
+        /// <remarks>
+        /// 读坏了就把原文件挪去存档再以空表启动：否则空表的下一次保存会把它整个盖掉，
+        /// 连人工抢救的机会都没有。
+        /// </remarks>
+        private void LoadHistory()
+        {
+            if (_historyPath.Length == 0) return;
+
+            List<MesAlarmLog> saved = JsonFileStore.Load<MesAlarmLog>(_historyPath, out string error);
+
+            if (error != null)
+            {
+                string kept = ConfigQuarantine.MoveAside(_historyPath);
+                _log?.Error("Mes", "载入报警记录失败，将以空记录启动: " + error + kept);
+                return;
+            }
+
+            lock (_lock)
+            {
+                _history.Clear();
+                // 存盘时已经是新的在前；多截一道，防着手改过的文件
+                _history.AddRange(saved.Take(HistoryCap));
+            }
         }
 
         /// <summary>一条正在成立的报警的状态。</summary>
@@ -117,6 +201,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
 
             /// <summary>是否已确认。确认只表示「人看到并接手了」，不清除报警。</summary>
             public bool Acked { get; set; }
+            public VariableItem Trigger { get; set; }
+            public DateTime? WaitThrough { get; set; }
         }
 
         // ============================================================================
@@ -161,6 +247,8 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 Feed = FeedOf(used),
                 // 取读成功的时刻；空集合上 Max 得 null，正是「一次都没读到过」
                 LastDataAt = used.Where(v => v.IsPollingEnabled).Select(v => v.LastGoodAt).Max(),
+                // 拷一份出去：记录会被下一帧继续写，页面拿着原列表遍历会撞上并发修改
+                History = HistorySnapshot(),
             };
         }
 
@@ -198,6 +286,70 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
 
             double limit = Math.Max(StaleFloorSeconds, v.ScanRateMs / 1000.0 * StaleScanCycles);
             return (DateTime.Now - v.LastGoodAt.Value).TotalSeconds <= limit;
+        }
+
+        /// <summary>取报警记录的一份拷贝，顺带把攒着的改动写盘。</summary>
+        private List<MesAlarmLog> HistorySnapshot()
+        {
+            List<MesAlarmLog> copy;
+            bool flush = false;
+
+            lock (_lock)
+            {
+                copy = new List<MesAlarmLog>(_history);
+
+                if (_historyDirty && _historyPath.Length > 0
+                    && DateTime.Now - _historySavedAt >= HistorySaveGap)
+                {
+                    _historyDirty = false;
+                    _historySavedAt = DateTime.Now;
+                    flush = true;
+                }
+            }
+
+            // 写盘放在锁外：JsonFileStore 要落临时文件再原子替换，
+            // 持着锁做磁盘 I/O 会把刷新线程一起卡住
+            if (flush && !JsonFileStore.Save(_historyPath, copy, out string error))
+                _log?.Error("Mes", "保存报警记录失败: " + error);
+
+            return copy;
+        }
+
+        /// <summary>
+        /// 往报警记录里写一条。调用方必须已持有 <c>_lock</c>。
+        /// </summary>
+        /// <param name="r">规则。</param>
+        /// <param name="ending">正在结束的那条活动报警。</param>
+        /// <param name="lineName">产线名。</param>
+        /// <param name="stationName">工站名。</param>
+        /// <param name="reason">怎么结束的。</param>
+        private void Log(
+            AlarmRule r, ActiveAlarm ending, string lineName, string stationName, string reason)
+        {
+            DateTime now = DateTime.Now;
+
+            _history.Insert(0, new MesAlarmLog
+            {
+                Id = r.Id,
+                Title = r.Title.Length > 0
+                    ? r.Title
+                    : stationName + " " + AlarmOpInfo.Text(r.Op, r.Operand),
+                Severity = r.Critical ? MesSeverity.Critical : MesSeverity.Warning,
+                LineName = lineName,
+                StationName = stationName,
+                RaisedAt = ending.RaisedAt,
+                ClearedAt = now,
+                DurationText = Duration(now - ending.RaisedAt),
+                Code = r.Code,
+                Reason = reason,
+            });
+
+            // 从尾部删：新的在前，超出的那些是最旧的
+            if (_history.Count > HistoryCap)
+                _history.RemoveRange(HistoryCap, _history.Count - HistoryCap);
+
+            // 真正写盘由 HistorySnapshot 限流后做，这里只标脏
+            _historyDirty = true;
         }
 
         /// <inheritdoc />
@@ -239,7 +391,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             DeviceInfo ctl = DeviceOf(line.ControllerRouteId, devices);
 
             // 产线级报警挂在控制器上
-            CollectAlarms(line.Alarms, vars, line.Id, lineName, -1,
+            CollectAlarms(line.Alarms, vars, devices, line.Id, lineName, -1,
                 ctl != null ? ctl.Name : "整线", ctl, alarms);
 
             List<MesStation> stations = new List<MesStation>(line.Stations.Count);
@@ -250,21 +402,29 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 string stName = dev != null ? dev.Name : st.RouteId;
 
                 int before = alarms.Count;
-                CollectAlarms(st.Alarms, vars, line.Id, lineName, i, stName, dev, alarms,
+                CollectAlarms(st.Alarms, vars, devices, line.Id, lineName, i, stName, dev, alarms,
                     st.RelatedVariableIds);
                 int mine = alarms.Count - before;
 
+                // 这一站里有没有「严重」。角标据此选红还是橙——
+                // 两种级别一个颜色，配了级别等于白配
+                bool critical = false;
+                for (int k = before; k < alarms.Count; k++)
+                    if (alarms[k].Severity == MesSeverity.Critical) { critical = true; break; }
+
+                var stationState = StationState(st, line, vars, devices);
                 stations.Add(new MesStation
                 {
                     Id = line.Id + ":" + i,
                     Index = i,
                     Name = stName,
                     Model = dev == null ? "设备已删除" : dev.Protocol,
-                    State = StationState(st, line, vars, devices),
+                    State = stationState,
                     Online = IsOnline(st.RouteId, devices),
-                    SubText = SubText(st, line, vars, devices),
+                    SubText = SubText(st, line, vars, devices, stationState),
                     Controls = Controls(st.Start, st.Stop, st.Reset, st.RouteId, vars, devices),
                     AlarmCount = mine,
+                    AlarmCritical = critical,
                 });
             }
 
@@ -317,78 +477,57 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             };
         }
 
-        /// <summary>
-        /// 工站状态。
-        /// </summary>
-        /// <remarks>
-        /// <b>OFFLINE 只表示一件事：这台设备连不上。</b>
-        /// <para>
-        /// 别的「读不出状态」一律给 STOP（待机）。设备卡上写着在线、工站却显示
-        /// OFFLINE，是两个指标在说同一台设备的两件事，而操作员只会读成「它掉线了」，
-        /// 然后去查一条根本没毛病的网线。连得上就不是离线；连得上但说不清在不在跑，
-        /// 那就是待机——这是三档里最保守的一档，既不谎称运行，也不谎称掉线。
-        /// </para>
-        /// <para>
-        /// 「说不清」的几种原因不会被吞掉，它们会写在卡片状态下面那行（见 <see cref="SubText"/>）。
-        /// </para>
-        /// </remarks>
+        /// <summary>工站离线时显示通信中断。在线时仅用新鲜且有映射的状态读数判定状态。</summary>
         private MesState StationState(
             StationInfo st, LineInfo line,
             Dictionary<string, VariableItem> vars, Dictionary<string, DeviceInfo> devices)
         {
-            // 连不上。此刻状态点位上的值是上一次读到的，拿它判 RUN 就是在用过期数据下结论
-            if (!IsOnline(st.RouteId, devices)) return MesState.Offline;
-
-            // 以下都是「连得上，但状态说不清」——一律待机
-            if (!st.State.Bound) return MesState.Stop;
-
-            VariableItem v = Lookup(st.State.VariableId, vars);
-            if (v == null || IsError(v) || IsStale(v)) return MesState.Stop;
-
-            StateMap map = st.StateMap ?? line.StateMap;
-            return Translate(v.LastValue, map);
+            return ReadState(Lookup(st.State.VariableId, vars), IsOnline(st.RouteId, devices),
+                st.StateMap ?? line.StateMap);
         }
 
-        /// <summary>
-        /// 整线状态。
-        /// </summary>
-        /// <remarks>
-        /// 优先用整线控制器上那个状态点位——那是 PLC 自己的判断，最权威。
-        /// 没绑的话由工站推导：有一个报警就是报警，全部离线就是离线，
-        /// 有人在跑就算运行，否则停止。推导出来的结论不如点位准，
-        /// 但比什么都不显示强。
-        /// </remarks>
+        /// <summary>优先使用整线状态点位。未绑定时按工站汇总，所有工站都停止才推定停机。</summary>
         private MesState LineState(
             LineInfo line, List<MesStation> stations,
             Dictionary<string, VariableItem> vars, Dictionary<string, DeviceInfo> devices)
         {
-            if (line.State.Bound && IsOnline(line.ControllerRouteId, devices))
-            {
-                VariableItem v = Lookup(line.State.VariableId, vars);
-                if (v != null && !IsError(v) && !IsStale(v))
-                    return Translate(v.LastValue, line.StateMap);
-            }
+            if (line.State.Bound)
+                return ReadState(Lookup(line.State.VariableId, vars), IsOnline(line.ControllerRouteId, devices), line.StateMap);
 
             if (stations.Count == 0) return MesState.Offline;
             if (stations.Any(s => s.State == MesState.Alarm)) return MesState.Alarm;
             if (stations.All(s => s.State == MesState.Offline)) return MesState.Offline;
             if (stations.Any(s => s.State == MesState.Run)) return MesState.Run;
 
-            return MesState.Stop;
+            return stations.All(s => s.State == MesState.Stop) ? MesState.Stop : MesState.Unknown;
         }
 
-        /// <summary>按状态映射把读值翻成 RUN / STOP / ALARM。</summary>
-        /// <remarks>
-        /// 三条都对不上时给待机而不是 OFFLINE——设备明明连得上，说它掉线是错的；
-        /// 也不给 RUN，那才是真正危险的猜测。具体是哪个值对不上，写在副值那行。
-        /// </remarks>
+        /// <summary>通信中断后等待该状态点新的成功采样，再恢复状态判断和自动保持。</summary>
+        private MesState ReadState(VariableItem v, bool online, StateMap map)
+        {
+            if (v is null) return online ? MesState.Unknown : MesState.Offline;
+            lock (_lock)
+            {
+                if (!online || IsStale(v) || !IsFreshGood(v))
+                {
+                    if (v.LastGoodAt is { } last) _waitForStateSample[v.Id] = last;
+                    return online ? MesState.Unknown : MesState.Offline;
+                }
+                if (_waitForStateSample.TryGetValue(v.Id, out var previous) && v.LastGoodAt <= previous)
+                    return MesState.Unknown;
+                _waitForStateSample.Remove(v.Id);
+                return Translate(v.LastValue, map);
+            }
+        }
+
+        /// <summary>将配置值映射为运行、停止或报警，其他值保留为未知。</summary>
         private static MesState Translate(string value, StateMap map)
         {
             if (Same(value, map.Alarm)) return MesState.Alarm;
             if (Same(value, map.Run)) return MesState.Run;
             if (Same(value, map.Stop)) return MesState.Stop;
 
-            return MesState.Stop;
+            return MesState.Unknown;
         }
 
         /// <summary>状态值比对，复用报警那套数值/文本双路比较。</summary>
@@ -399,16 +538,16 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// 卡片状态下方那行。
         /// </summary>
         /// <remarks>
-        /// 状态格只有四档，装不下「为什么说不清」。那句话放在这里：
-        /// 工站显示成待机时，这一行要回答「是本来就没配，还是读不上来，
-        /// 还是读到了一个没见过的值」——否则一屏待机全长一个样，无从查起。
+        /// 状态格无法说明「为什么说不清」。那句话放在这里：
+        /// 工站状态未知时，这一行要回答「是本来就没配，还是读不上来，
+        /// 还是读到了一个没见过的值」——否则无法区分原因，无从查起。
         /// <para>
         /// 设备连得上、状态也读得好时，这一行才让位给操作员配的那个副值。
         /// </para>
         /// </remarks>
         private string SubText(
             StationInfo st, LineInfo line,
-            Dictionary<string, VariableItem> vars, Dictionary<string, DeviceInfo> devices)
+            Dictionary<string, VariableItem> vars, Dictionary<string, DeviceInfo> devices, MesState state)
         {
             // 连不上时状态格已经写着 OFFLINE，这一行不必重复
             if (!IsOnline(st.RouteId, devices)) return SubValue(st, vars);
@@ -421,14 +560,14 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             if (IsStale(sv)) return sv.IsPollingEnabled ? "状态已陈旧" : "状态点位未开轮询";
 
             StateMap map = st.StateMap ?? line.StateMap;
-            if (Translate(sv.LastValue, map) == MesState.Stop && !Same(sv.LastValue, map.Stop))
+            if (Translate(sv.LastValue, map) == MesState.Unknown)
             {
                 // 读到了，但三条映射都对不上。把那个值写出来——
                 // 不写的话，映射填错和设备真停着长得一模一样
                 return "状态值 " + sv.LastValue + " 不在映射中";
             }
 
-            return SubValue(st, vars);
+            return state == MesState.Unknown ? "等待新状态采样" : SubValue(st, vars);
         }
 
         /// <summary>操作员配的那个副值。</summary>
@@ -547,31 +686,19 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         // ============================================================================
 
         /// <summary>取四项 KPI 与停机时长。</summary>
-        private static MesKpi BuildKpi(LineInfo line, Dictionary<string, VariableItem> vars, string downtime) =>
+        private static MesKpi BuildKpi(LineInfo line, Dictionary<string, VariableItem> vars, (string Stopped, string Unobserved) duration) =>
             new MesKpi
             {
                 OutputText = Kpi(line.Output, vars),
                 TargetText = Kpi(line.Target, vars),
                 YieldText = Kpi(line.Yield, vars),
                 CycleText = Kpi(line.Cycle, vars),
-                DowntimeText = downtime,
+                DowntimeText = duration.Stopped,
+                UnobservedText = duration.Unobserved,
             };
 
-        /// <summary>
-        /// 这条线距上次确认在运行有多久。
-        /// </summary>
-        /// <remarks>
-        /// 说的是<b>「上一次看见它 RUN 是多久以前」</b>，不是 OEE 意义上的班次停机累计——
-        /// 后者要有班次边界，而这份配置里没有班次这个概念。写成累计值会让人拿它去算稼动率，
-        /// 那个数会是错的。
-        /// <para>
-        /// 只从<b>观察到的</b> RUN → 非 RUN 变迁开始计时，因此必须先见过它 RUN。
-        /// 代价是重启之后要等它跑过一次才有数——这是有意的：停机时长宁可缺着，
-        /// 也不能是个编出来的数。
-        /// </para>
-        /// OFFLINE 同样计入——读不到就是没确认在跑。
-        /// </remarks>
-        private string Downtime(string lineId, MesState state)
+        /// <summary>本次运行中断内按有效状态与缺失数据分别计时。</summary>
+        private (string Stopped, string Unobserved) Downtime(string lineId, MesState state)
         {
             lock (_lock)
             {
@@ -582,7 +709,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                     _track[lineId] = t;
                 }
 
-                return t.Tick(state == MesState.Run, DateTime.Now);
+                return t.Tick(state, DateTime.Now);
             }
         }
 
@@ -649,17 +776,11 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         // 报警
         // ============================================================================
 
-        /// <summary>
-        /// 逐条判定规则，把成立的那些追加进 <paramref name="into"/>。
-        /// </summary>
-        /// <remarks>
-        /// 判不了的（读不到值、位号填错、类型对不上）<b>不算成立</b>：
-        /// 宁可漏报也不误报。一条凭空冒出来的报警会让人去查一台好设备，
-        /// 而真出事时状态点位本身也会跟着变。
-        /// </remarks>
+        /// <summary>新鲜读数触发或解除报警。失去有效观测时，保留活动报警和确认状态。</summary>
         private void CollectAlarms(
             List<AlarmRule> rules,
             Dictionary<string, VariableItem> vars,
+            Dictionary<string, DeviceInfo> devices,
             string lineId,
             string lineName,
             int stationIndex,
@@ -671,28 +792,45 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
             foreach (AlarmRule r in rules)
             {
                 VariableItem v = Lookup(r.VariableId, vars);
-                if (v == null) continue;
-
-                bool? hit = AlarmOpInfo.Evaluate(r.Op, r.Operand, v.LastValue);
-                if (hit != true)
-                {
-                    // 不成立就把状态清掉：下次再成立算新的一次，不继承上回的确认
-                    lock (_lock) _active.Remove(r.Id);
-                    continue;
-                }
+                bool online = !string.IsNullOrEmpty(v?.DeviceId) ? IsOnline(v.DeviceId, devices) : dev?.IsConnected == true;
+                string observation = v is null ? "点位缺失，恢复待确认"
+                    : !online ? "通信中断，恢复待确认"
+                    : IsError(v) || IsStale(v) || !IsFreshGood(v) ? "采集无效，恢复待确认" : "";
+                bool? hit = observation.Length == 0
+                    ? AlarmOpInfo.Evaluate(r.Op, r.Operand, v.LastValue) : null;
+                if (hit is null && observation.Length == 0) observation = "值不可判定，恢复待确认";
 
                 ActiveAlarm state;
                 lock (_lock)
                 {
-                    ActiveAlarm existing;
-                    if (!_active.TryGetValue(r.Id, out existing))
+                    _active.TryGetValue(r.Id, out var existing);
+                    if (existing is null)
                     {
-                        existing = new ActiveAlarm { RaisedAt = DateTime.Now };
-                        _active[r.Id] = existing;
+                        if (hit != true) continue;
+                        state = new ActiveAlarm { RaisedAt = DateTime.Now, Trigger = v };
+                        _active[r.Id] = state;
                     }
-                    state = existing;
+                    else
+                    {
+                        state = existing;
+                        if (hit is null)
+                            state.WaitThrough = v?.LastGoodAt ?? state.Trigger.LastGoodAt ?? DateTime.MinValue;
+                        else if (v!.LastGoodAt <= state.WaitThrough)
+                            observation = "等待新采样，恢复待确认";
+                        else if (hit == false)
+                        {
+                            _active.Remove(r.Id);
+                            Log(r, state, lineName, stationName, "条件不再成立");
+                            continue;
+                        }
+                        else
+                        {
+                            state.Trigger = v!;
+                            state.WaitThrough = null;
+                        }
+                    }
                 }
-
+                v ??= state.Trigger;
                 TimeSpan dur = DateTime.Now - state.RaisedAt;
 
                 into.Add(new MesAlarm
@@ -713,7 +851,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                         ? r.Advice
                         : "配置里没有填写描述。到「产线配置」补上，现场排查时会用得上。",
                     Facts = Facts(r, v, lineName, stationName, dev, dur),
-                    Related = Related(relatedIds, vars, v),
+                    Related = Related(relatedIds, vars, v, observation.Length == 0),
                     Advice = AdviceSteps(r.Advice),
                     Timeline = new List<MesTimelineItem>
                     {
@@ -723,6 +861,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                             Text = "条件成立 · " + v.Name + " " + AlarmOpInfo.Text(r.Op, r.Operand),
                         },
                     },
+                    Observation = observation,
                     Acked = state.Acked,
                 });
             }
@@ -749,7 +888,7 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
         /// 打开详情第一眼要看的就是「到底是哪个值不对」。
         /// </remarks>
         private static List<MesRelatedValue> Related(
-            List<string> ids, Dictionary<string, VariableItem> vars, VariableItem trigger)
+            List<string> ids, Dictionary<string, VariableItem> vars, VariableItem trigger, bool observed)
         {
             List<MesRelatedValue> rows = new List<MesRelatedValue>
             {
@@ -757,9 +896,9 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 {
                     Name = trigger.Name,
                     Address = trigger.Address,
-                    Value = trigger.LastValue ?? "",
-                    Unit = trigger.Unit,
-                    Abnormal = true,
+                    Value = observed ? trigger.LastValue ?? "" : Dash,
+                    Unit = observed ? trigger.Unit : "",
+                    Abnormal = observed,
                 },
             };
 

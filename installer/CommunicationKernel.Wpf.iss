@@ -5,7 +5,7 @@
 ; 编译方式见同目录 build-installer.ps1（-App Wpf），或：
 ;   ISCC.exe installer\CommunicationKernel.Wpf.iss
 ;
-; 输入：CommunicationKernel.UI.Wpf\bin\Release\net8.0-windows\publish\win-x64
+; 输入：CommunicationKernel.UI.Wpf\bin\Release\net10.0-windows\publish\win-x64
 ;      （必须先 dotnet publish，见 build-installer.ps1）
 ; 输出：installer\output\CommunicationKernel-Desktop-Setup-<版本>.exe
 ;
@@ -31,7 +31,7 @@
   #error 传了 AppVersion 却没传 AppVersionNum（Setup.exe 的纯数字文件版本）。请用 build-installer.ps1 打包。
 #endif
 #define AppExeName     "CommunicationKernel.UI.Wpf.exe"
-#define SrcDir         "..\CommunicationKernel.UI.Wpf\bin\Release\net8.0-windows\publish\win-x64"
+#define SrcDir         "..\CommunicationKernel.UI.Wpf\bin\Release\net10.0-windows\publish\win-x64"
 
 [Setup]
 ; 与 Web 版不同的 AppId：两者是独立安装、独立卸载的两个程序
@@ -113,8 +113,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
     Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-; 不加防火墙规则：内嵌引擎只监听本机回环 127.0.0.1 / ::1，局域网连不进来，
-; 也不该连进来——这个 gRPC 口没有认证，能连上就能写 PLC
+; 内嵌引擎只监听本机回环 127.0.0.1 / ::1。跨机连接独立宿主走出站 HTTPS。
 Filename: "{app}\{#AppExeName}"; Description: "立即启动 {#AppName}"; \
     WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 

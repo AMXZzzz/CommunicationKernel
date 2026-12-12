@@ -23,37 +23,27 @@
    而本页订阅了 Session.Changed，路由一上下线就重绘。 *@
 @{
     IReadOnlyList<DeviceView> rows = Rows;
-    int online = rows.Count(r => Session.IsRouteOnline(r.RouteId));
-    int pending = rows.Count(r => !r.OnHost);
-    int faulted = rows.Count(r => r.OnHost && !Session.IsRouteOnline(r.RouteId));
+    var cards = rows.Select(row => (Row: row, Status: ConnectionOf(row))).ToList();
+    var counts = cards.GroupBy(card => card.Status.Label).ToList();
 }
 
 <div class="page page-dev">
     <div class="toolbar">
         <h2 class="page-title">设备管理</h2>
-        @* 汇总条替代原来的「N / M 在线」：一个比值说不清剩下那些是什么情况。
-           「未连接」是还没点过连接的正常中间态，「异常」是连上过又掉了的真故障，
-           两者的处置完全不同——前者点连接，后者去查线路和 PLC。
-           计数为 0 的那一项直接不渲染，平时这条只有一两个数字，不会变成噪声。 *@
         <div class="sum">
             <span>设备 <b>@rows.Count</b></span>
-            @if (online > 0) { <span class="ok">在线 <b>@online</b></span> }
-            @if (faulted > 0) {
-                <span class="err" title="宿主上有这条路由，但当前不通。多半是线路、电源或 PLC 侧的问题。">异常 <b>@faulted</b></span>
-            }
-            @if (pending > 0) {
-                <span class="warn" title="配置已保存，但还没在宿主上建立连接。点卡片上的「连接」即可。">未连接 <b>@pending</b></span>
+            @foreach (var group in counts)
+            {
+                <span class="@group.First().Status.Css">@group.Key <b>@group.Count()</b></span>
             }
         </div>
         <span class="spacer"></span>
+        <a class="btn ghost" href="/variables">变量配置</a>
         <button class="btn ghost" type="button" @onclick="RefreshAsync" disabled="@_busy">刷新</button>
-        <button class="btn ghost" type="button" @onclick="ConnectAllAsync" disabled="@(_busy || !Session.Online)">一键连接</button>
-        @* 与「一键连接」成对。禁用条件多一个「有没有已连接的设备」，
-           否则一台都没连时按钮仍可点，点完只弹一句"没有设备"，是无效操作。 *@
+        <button class="btn ghost" type="button" @onclick="ConnectAllAsync" disabled="@(_busy || !Session.Online || rows.Count == 0)">一键连接</button>
         <button class="btn ghost" type="button" @onclick="DisconnectAllAsync"
-                disabled="@(_busy || !Session.Online || pending == rows.Count)"
+                disabled="@(_busy || !Session.Online || rows.All(r => !r.OnHost && Devices.IsManuallyDisconnected(r.RouteId)))"
                 title="断开全部设备并停止自动重连，本地配置全部保留">一键断开</button>
-        @* 添加设备不需要 Host 在线：它只写本地配置，不建连接 *@
         <button class="btn primary" type="button" @onclick="OpenAdd" disabled="@_busy">＋ 添加设备</button>
         @* 始终渲染只切可见性：条件渲染会让工具栏总宽度在「处理中…」出现的瞬间变化，
            flex 重新分配后左侧那排按钮会闪一下再回位 *@
@@ -63,23 +53,29 @@
     <div class="page-body">
         @if (!string.IsNullOrEmpty(_banner))
         {
-            <div class="status-msg @_bannerClass">@_banner</div>
+            <div class="status-msg @_bannerClass" role="status">
+                @_banner
+                @if (_banner == BatchBanner)
+                {
+                    <span>@string.Join(" · ", counts.Select(group => $"{group.Key} {group.Count()} 台"))</span>
+                }
+            </div>
         }
 
         @if (rows.Count == 0)
         {
             <div class="empty-state">
                 <div class="empty-title">还没有路由</div>
-                <div class="empty-hint">添加设备只写本地配置，不需要 Host 在线，也不会立刻建连接。<br />配好后到现场可达时再点「连接」。</div>
+                <div class="empty-hint">添加设备后，宿主在线时会按保存的参数自动连接。</div>
                 <button class="btn primary" type="button" @onclick="OpenAdd" disabled="@_busy">添加设备</button>
             </div>
         }
         else
         {
             <div class="device-grid">
-                @foreach (DeviceView row in rows)
+                @foreach (var (row, state) in cards)
                 {
-                    bool isOn = Session.IsRouteOnline(row.RouteId);
+                    bool isOn = state.Label == "在线";
                     <div class="mes-card @(isOn ? "is-on" : "is-off")">
                         <div class="mes-hd">
                             <span class="proto-bar @UiHelpers.ProtocolBarClass(row.ProtocolId)"></span>
@@ -88,7 +84,7 @@
                                 <div class="card-proto">@row.ProtocolId</div>
                             </div>
                             @* LED 与文字徽标并存：LED 供扫视整屏找异常，文字供确认 *@
-                            <span class="card-status @(isOn ? "online" : "offline")">@(isOn ? "在线" : "离线")</span>
+                            <span class="card-status @(isOn ? "online" : null)">@state.Label</span>
                             <span class="card-led @(isOn ? "online" : "offline")"></span>
                         </div>
                         <div class="mes-body">
@@ -99,33 +95,11 @@
                                 <span>字节序</span>
                                 <span class="mono" title="@ByteOrderHint(row.ByteOrder)">@row.ByteOrder</span>
                             </div>
-                            @* 「已配置未连接」是正常中间态，不是故障：本页添加设备只写本地配置，
-                               建立物理连接是下面那个「连接」按钮的事。因此用琥珀色而非红色，
-                               文案直接说该做什么——原来写的是「本地待对账」，
-                               那是记账术语，现场看不懂也不知道要干嘛。 *@
-                            @* 手动断开的单独说：它和「还没连上」看着一样是灰的，
-                               但后台不会去连它。不说清楚，人会以为自动重连坏了。 *@
-                            @if (!row.OnHost && Devices.IsManuallyDisconnected(row.RouteId))
+                            @if (state.Detail.Length > 0)
                             {
-                                <div class="kv warn">
-                                    <span>宿主</span>
-                                    <span title="你点过「断开」：本次运行期间后台不会再自动连它。点下方「连接」或工具栏「一键连接」恢复；程序重启后照常自动连接。">
-                                        已断开 · 不自动重连
-                                    </span>
-                                </div>
-                            }
-                            else if (!row.OnHost)
-                            {
-                                <div class="kv warn">
-                                    <span>宿主</span>
-                                    <span title="配置已保存在本机，但宿主上还没有这条路由，所以读写都不会发生。点下方「连接」即可建立；宿主重启导致路由丢失时，本机也会自动把它重新注册回去。">
-                                        未连接 · 点下方「连接」
-                                    </span>
-                                </div>
+                                <div class="kv"><span>连接详情</span><span>@state.Detail</span></div>
                             }
                         </div>
-                        @* 连接是显式动作，不在「添加设备」时顺带发生——
-                           PLC 未上电时也要能把设备先配好摆在这里 *@
                         <div class="card-ft">
                             @if (row.OnHost)
                             {
@@ -163,8 +137,7 @@
 
     @if (_showForm)
     {
-        <div class="add-form-overlay center" @onclick="CloseForm">
-            <div class="add-form" @onclick:stopPropagation>
+        <ModalFrame Label="@(IsEditing ? "编辑设备" : "添加设备")" Centered="true" OnCancel="CloseForm">
                 <div class="form-hd">
                     <h3>@(IsEditing ? "编辑设备" : "添加设备")</h3>
                     <button class="close-btn" type="button" @onclick="CloseForm">×</button>
@@ -181,7 +154,7 @@
                     @* 设备名称成了必填：路由 ID 现在是随机的，名字空着时
                        整个界面就只能拿一串十六进制来称呼这台设备。 *@
                     <label>设备名称 *</label>
-                    <input @bind="_name" placeholder="例如 贴片机-1" />
+                    <input @bind="_name" data-modal-initial aria-label="设备名称" placeholder="例如 贴片机-1" />
 
                     @* 路由 ID 一律自动分配、只读。
 
@@ -217,22 +190,67 @@
                     @if (IsSerial)
                     {
                         <label>串口（宿主机器）</label>
-                        @if (_ports.Count > 0)
+                        @* 下拉与输入框二选一。两个一起渲染过，于是同一个串口
+                           在表单上出现两遍，看着像下拉展开了却点不动 *@
+                        @if (_ports.Count > 0 && !_manualPort)
                         {
-                            <select @bind="_serialPort">
+                            <select value="@_serialPort" @onchange="OnSerialPortChanged">
                                 @foreach (SerialPortDto port in _ports)
                                 {
                                     <option value="@port.PortName">@port.Display</option>
                                 }
+                                @* 配置里存着、但宿主上这会儿没枚举到的口（适配器还没插、
+                                   或者这份配置是从别的机器带过来的）。不列出来的话，
+                                   浏览器会显示第一项，而存着的值其实是另一个口 *@
+                                @if (!string.IsNullOrWhiteSpace(_serialPort)
+                                     && !_ports.Any(p => string.Equals(p.PortName, _serialPort, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    <option value="@_serialPort">@_serialPort（宿主上没检测到）</option>
+                                }
+                                <option value="@ManualPortSentinel">手动填写…</option>
                             </select>
                         }
-                        <input @bind="_serialPort" placeholder="/dev/ttyUSB0 或 COM3" />
+                        else
+                        {
+                            <input @bind="_serialPort" placeholder="/dev/ttyUSB0 或 COM3" />
+                            @if (_ports.Count > 0)
+                            {
+                                <p class="hint-line">
+                                    <a href="#" @onclick="BackToPortList" @onclick:preventDefault="true">回到检测到的串口列表</a>
+                                </p>
+                            }
+                            else
+                            {
+                                <p class="hint-line">宿主机器上没枚举到串口。适配器插好后重开这个表单，或直接填设备名。</p>
+                            }
+                        }
                         <label>波特率</label>
                         <select @bind="_baudRate">
                             @foreach (int b in BaudRates)
                             {
                                 <option value="@b">@b</option>
                             }
+                        </select>
+                        <label>校验位</label>
+                        <select @bind="_parity">
+                            <option value="None">None</option>
+                            <option value="Even">Even</option>
+                            <option value="Odd">Odd</option>
+                            <option value="Mark">Mark</option>
+                            <option value="Space">Space</option>
+                        </select>
+                        <label>数据位</label>
+                        <select @bind="_dataBits">
+                            <option value="5">5</option>
+                            <option value="6">6</option>
+                            <option value="7">7</option>
+                            <option value="8">8</option>
+                        </select>
+                        <label>停止位</label>
+                        <select @bind="_stopBits">
+                            <option value="1">1</option>
+                            <option value="1.5">1.5</option>
+                            <option value="2">2</option>
                         </select>
                         <label>最小 I/O 间隔 (ms)</label>
                         <input type="number" @bind="_minIo" min="0" />
@@ -278,28 +296,27 @@
                         选协议时会自动带上该协议的默认值。
                     </p>
 
-                    <p class="setting-hint form-note">
-                        保存只写本地配置，<b>不会建立连接</b>。设备会以离线卡片出现，
-                        到现场可达时再点卡片上的「连接」，或用工具栏的「一键连接」。
-                    </p>
+                    <p class="setting-hint form-note">@SaveHint</p>
+                    @if (_formError.Length != 0)
+                    {
+                        <p class="status-error" role="alert">@_formError</p>
+                    }
 
                     <div class="form-actions">
                         <button class="btn ghost" type="button" @onclick="CloseForm">取消</button>
-                        <button class="btn primary" type="button" @onclick="SaveDeviceAsync" disabled="@_busy">保存</button>
+                        <button class="btn primary" type="button" @onclick="SaveDeviceAsync" disabled="@_busy">@SaveLabel</button>
                         @if (!IsEditing && Session.Online)
                         {
-                            <button class="btn ghost" type="button" @onclick="SaveAndConnectAsync" disabled="@_busy">保存并连接</button>
+                            <button class="btn ghost" type="button" @onclick="SaveAndConnectAsync" disabled="@_busy">保存并立即连接</button>
                         }
                     </div>
                 }
-            </div>
-        </div>
+        </ModalFrame>
     }
 
     @if (_pendingRemove is not null)
     {
-        <div class="add-form-overlay center" @onclick="() => _pendingRemove = null">
-            <div class="add-form confirm-box" @onclick:stopPropagation>
+        <ModalFrame Label="删除设备" ContentClass="add-form confirm-box" Centered="true" OnCancel="() => _pendingRemove = null">
                 <div class="form-hd">
                     <h3>删除设备</h3>
                     <button class="close-btn" type="button" @onclick="() => _pendingRemove = null">×</button>
@@ -337,11 +354,10 @@
 
                 <p class="setting-hint">只是想让它下线的话，用卡片上的「断开」——配置会保留。</p>
                 <div class="form-actions">
-                    <button class="btn ghost" type="button" @onclick="() => _pendingRemove = null">取消</button>
+                    <button class="btn ghost" type="button" data-modal-initial @onclick="() => _pendingRemove = null">取消</button>
                     <button class="btn danger" type="button" @onclick="ConfirmRemoveAsync" disabled="@_busy">确认删除</button>
                 </div>
-            </div>
-        </div>
+        </ModalFrame>
     }
 </div>
 
@@ -365,6 +381,8 @@
     private bool _busy;
     /// <summary>是否展开新增/编辑表单浮层。</summary>
     private bool _showForm;
+    private string _formError = string.Empty;
+    private const string BatchBanner = "一键连接后的当前状态：";
     /// <summary>顶部横幅文案；为空表示不显示横幅。</summary>
     private string _banner = string.Empty;
     /// <summary>横幅样式类：status-ok / status-warn / status-error / status-info。</summary>
@@ -418,8 +436,48 @@
     /// <summary>表单：串口设备名，取值来自 <see cref="_ports"/> 或手工输入。</summary>
     private string _serialPort = string.Empty;
 
+    /// <summary>串口一栏切到手工输入；下拉与输入框只显示其中一个。</summary>
+    private bool _manualPort;
+
+    /// <summary>
+    /// 下拉里「手动填写…」那一项的值。
+    /// </summary>
+    /// <remarks>
+    /// 不能用空串：空串和「还没选」分不开。取一个不可能成为串口名的字面量。
+    /// </remarks>
+    private const string ManualPortSentinel = "__manual__";
+
+    /// <summary>串口下拉选中项改变；选到「手动填写…」就切成输入框。</summary>
+    private void OnSerialPortChanged(ChangeEventArgs e)
+    {
+        string picked = e.Value?.ToString() ?? string.Empty;
+        if (string.Equals(picked, ManualPortSentinel, StringComparison.Ordinal))
+        {
+            // 清空而不是留着上一个口：留着的话输入框里是个看起来已经选好的值，
+            // 人多半会直接保存，等于没切成手动
+            _manualPort = true;
+            _serialPort = string.Empty;
+            return;
+        }
+
+        _serialPort = picked;
+    }
+
+    /// <summary>从手工输入切回下拉。</summary>
+    private void BackToPortList()
+    {
+        _manualPort = false;
+
+        // 手工填的值若不在枚举结果里，下拉会把它单列一项，不会丢
+        if (string.IsNullOrWhiteSpace(_serialPort) && _ports.Count > 0)
+            _serialPort = _ports[0].PortName;
+    }
+
     /// <summary>表单：波特率。9600 是工业串口最保险的默认值。</summary>
     private int _baudRate = 9600;
+    private string _parity = "None";
+    private int _dataBits = 8;
+    private string _stopBits = "1";
 
     /// <summary>表单：最小 I/O 间隔（毫秒），串口共享总线时的帧间静默。</summary>
     private int _minIo = 15;
@@ -528,23 +586,38 @@
         finally { _busy = false; }
     }
 
-    /// <summary>
-    /// 把所有「本地已配置、宿主侧还没有」的设备一次性推上去（含手动断开过的）。
-    /// </summary>
+    /// <summary>卡片和批量连接汇总共用一次分类。</summary>
+    private (string Label, string Css, string Detail) ConnectionOf(DeviceView row)
+    {
+        if (Devices.IsManuallyDisconnected(row.RouteId))
+            return ("已暂停", "warn", "点「连接」恢复自动重连");
+        if (!Session.Online)
+            return ("宿主离线", "warn", "等待宿主恢复");
+        if (!row.OnHost)
+        {
+            var failure = Devices.GetConnectionFailure(row.RouteId);
+            return failure is null ? ("待连接", "warn", "等待后台自动连接")
+                : ("连接失败", "err", $"{failure.At.ToLocalTime():MM-dd HH:mm:ss} {failure.Reason} · 下次重试 {failure.NextAt.ToLocalTime():HH:mm:ss} 起");
+        }
+
+        // 已注册的路由还可能在建链或重连。只有状态流确认在线才亮绿灯。
+        var status = Session.GetStatus(row.RouteId);
+        if (status is null) return ("待确认", "warn", "已注册，等待宿主报告链路状态");
+        if (status.Online) return ("在线", "ok", "");
+        if (status.ErrorCode == "DISCONNECTED") return ("待确认", "warn", "宿主状态流已中断");
+        string reason = string.IsNullOrWhiteSpace(status.ErrorMessage) ? status.ErrorCode : status.ErrorMessage;
+        return ("重连中", "warn", $"{status.Timestamp.ToLocalTime():MM-dd HH:mm:ss} {reason}");
+    }
+
+    /// <summary>恢复连接后持续显示当前设备状态。</summary>
     private async Task ConnectAllAsync()
     {
         _busy = true;
         try
         {
-            int before = Rows.Count(r => r.OnHost);
             await Devices.ConnectAllAsync().ConfigureAwait(true);
-            int after = Rows.Count(r => r.OnHost);
-            int total = Rows.Count;
-
-            _banner = "一键连接完成：" + after + " / " + total + " 台已连接"
-                    + (after > before ? "（本次新增 " + (after - before) + " 台）" : "");
-            // 没有全部连上不算失败——现场本就允许部分设备还没上电
-            _bannerClass = after == total ? "status-ok" : "status-warn";
+            _banner = BatchBanner;
+            _bannerClass = "status-info";
         }
         finally { _busy = false; }
     }
@@ -561,26 +634,39 @@
         _busy = true;
         try
         {
-            ShowConnectResult(displayName, await Devices.ConnectAsync(routeId).ConfigureAwait(true));
+            ShowConnectResult(routeId, displayName, await Devices.ConnectAsync(routeId).ConfigureAwait(true));
         }
         finally { _busy = false; }
     }
 
     /// <summary>把一次连接的结果翻译成横幅。单台连接与「保存并连接」共用。</summary>
+    /// <param name="routeId">用宿主状态确认物理连接。</param>
     /// <param name="displayName">仅用于横幅文案的显示名。</param>
     /// <param name="result">服务返回的连接结果。</param>
-    private void ShowConnectResult(string displayName, DeviceOperationResult result)
+    private void ShowConnectResult(string routeId, string displayName, DeviceOperationResult result)
     {
         if (result.Success)
         {
-            _banner = displayName + " 已连接";
-            _bannerClass = "status-ok";
+            bool online = Session.Online && Session.IsRouteOnline(routeId);
+            _banner = displayName + (online ? " 已在线" : " 已注册，当前连接状态见设备卡片");
+            _bannerClass = online ? "status-ok" : "status-info";
             return;
         }
 
         // 系统给的错误文本常以句号收尾（例如套接字的「……无法连接。」），
         // 后面还要接一句，不去掉就成了「。。」
         string message = result.ErrorMessage.TrimEnd('。', '.', ' ');
+
+        // 还没出结果：另一次注册正在建链。既不能报成功也不该报失败——
+        // 说成失败，人会去查一个可能并不存在的问题；说成成功，就是上一版那个
+        // 「横幅说已连接、卡片说离线」。如实说"正在连接中"，让人看卡片状态
+        if (result.FailureKind == RegisterFailureKind.Pending)
+        {
+            _banner = displayName + " 正在连接中：后台已经在试这台设备了，本次没有重复发起。"
+                    + "结果看卡片上的状态，连不上会在那里写明原因。";
+            _bannerClass = "status-warn";
+            return;
+        }
 
         // 端点撞车单独说人话：原文是一串 RouteKey，操作员要知道的只是
         // 「和另一台设备指向了同一台 PLC」，以及该去改哪里
@@ -614,7 +700,7 @@
 
             if (result.Connected == 0)
             {
-                _banner = "当前没有已连接的设备";
+                _banner = "当前没有设备";
                 _bannerClass = "status-warn";
                 return;
             }
@@ -629,7 +715,7 @@
                 firstError = "。首个失败 " + name + "：[" + failure.ErrorCode + "] " + failure.ErrorMessage;
             }
 
-            _banner = "一键断开完成：" + result.Succeeded + " / " + result.Connected + " 台已断开（配置保留）" + firstError;
+            _banner = "宿主已确认暂停 " + result.Succeeded + " / " + result.Connected + " 台设备" + firstError;
             _bannerClass = result.Succeeded == result.Connected ? "status-ok" : "status-error";
         }
         finally { _busy = false; }
@@ -649,8 +735,9 @@
             }
             else
             {
-                _banner = "断开失败: [" + result.ErrorCode + "] " + result.ErrorMessage;
-                _bannerClass = "status-error";
+                bool localOnly = result.ErrorCode == "LOCAL_PAUSE_ONLY";
+                _banner = localOnly ? result.ErrorMessage : "断开失败: [" + result.ErrorCode + "] " + result.ErrorMessage;
+                _bannerClass = localOnly ? "status-warn" : "status-error";
             }
         }
         finally { _busy = false; }
@@ -742,6 +829,9 @@
         _station        = rec.Station;
         _serialPort     = rec.SerialPort;
         _baudRate       = rec.BaudRate > 0 ? rec.BaudRate : 9600;
+        _parity = SerialFraming.NormalizeParity(rec.Parity);
+        _dataBits = rec.DataBits;
+        _stopBits = SerialFraming.NormalizeStopBits(rec.StopBits);
         _minIo          = rec.MinIoIntervalMs;
         _byteOrder      = rec.ByteOrder;
         _showForm       = true;
@@ -779,6 +869,7 @@
     /// </remarks>
     private void ResetForm()
     {
+        _formError = string.Empty;
         _name = string.Empty;
         _routeId = string.Empty;
         _protocolId = string.Empty;
@@ -787,7 +878,11 @@
         _port = 502;
         _station = "1";
         _serialPort = string.Empty;
+        _manualPort = false;
         _baudRate = 9600;
+        _parity = "None";
+        _dataBits = 8;
+        _stopBits = "1";
         _minIo = 15;
         _byteOrder = "ABCD";
         _editingRouteId = string.Empty;
@@ -851,25 +946,17 @@
     /// <summary>
     /// 关闭表单浮层。
     /// </summary>
-    /// <remarks>
-    /// 刻意<b>不</b>调 ResetForm：操作员可能是误点了遮罩，
-    /// 重新打开时字段还在就能接着填，清空会让刚录入的一整屏参数白费。
-    /// </remarks>
     private void CloseForm() => _showForm = false;
 
-    // ========================================================================
-    // 保存：只写本地配置，不建连接
-    // ========================================================================
+    private bool SaveReconnects => IsEditing && Session.Online && Session.Routes.Any(
+        r => string.Equals(r.RouteId, _editingRouteId, StringComparison.OrdinalIgnoreCase));
+    private bool SaveKeepsPaused => IsEditing && Devices.IsManuallyDisconnected(_editingRouteId);
+    private string SaveLabel => SaveKeepsPaused ? "保存并保持暂停" : SaveReconnects ? "保存并重连" : "保存，后台自动连接";
+    private string SaveHint => SaveKeepsPaused ? "保存后继续暂停自动连接。"
+        : SaveReconnects ? "保存会短暂断开该设备，随后用新配置重新连接。"
+        : "配置可离线保存。宿主在线后，后台将按保存的参数自动连接。";
 
-    /// <summary>
-    /// 保存设备配置。<b>不会建立连接。</b>
-    /// </summary>
-    /// <remarks>
-    /// 配置与连接分离，是因为现场的时间顺序就是分离的：
-    /// 设备清单在 PLC 上电前就要录好，网关、网线、供电往往还没到位。
-    /// 把注册塞进保存里，等于「PLC 不通电就没法建设备」。
-    /// 连接由卡片上的「连接」或工具栏「一键连接」显式触发。
-    /// </remarks>
+    /// <summary>保存配置，已注册的设备随后按新参数重连。</summary>
     private async Task SaveDeviceAsync() => await SaveAsync(thenConnect: false).ConfigureAwait(true);
 
     /// <summary>保存后立即连接，供 PLC 已经在线时少点一次。</summary>
@@ -901,6 +988,9 @@
             Station = NeedsStation ? _station.Trim() : string.Empty,
             SerialPort = IsSerial ? _serialPort.Trim() : string.Empty,
             BaudRate = IsSerial ? _baudRate : 0,
+            Parity = _parity,
+            DataBits = _dataBits,
+            StopBits = _stopBits,
             MinIoIntervalMs = IsSerial ? Math.Max(0, _minIo) : 0,
             ByteOrder = _byteOrder,
         };
@@ -909,8 +999,7 @@
         string error = Devices.ValidateForSave(record, isNew);
         if (error.Length > 0)
         {
-            _banner = error;
-            _bannerClass = "status-error";
+            _formError = error;
             return;
         }
 
@@ -930,11 +1019,12 @@
 
             if (result.Connect is { } connect)
             {
-                ShowConnectResult(record.Name, connect);
+                ShowConnectResult(record.RouteId, "已保存 " + record.Name + "，设备", connect);
                 return;
             }
 
-            _banner = "已保存 " + record.Name + "（未连接）。点卡片上的「连接」或工具栏「一键连接」建立连接。";
+            _banner = "已保存 " + record.Name + (Devices.IsManuallyDisconnected(record.RouteId)
+                ? "，自动重连仍已暂停。" : "，宿主在线时将自动连接。");
             _bannerClass = "status-info";
         }
         finally { _busy = false; }

@@ -4,8 +4,6 @@
 // 作用: 进程内环形日志缓冲，供通讯日志页订阅；禁止每打开一次页面就挂一个 ILoggerProvider。
 // -----------------------------------------------------------------------------
 
-using System.Collections.Concurrent;
-
 namespace CommunicationKernel.UI.WebMaster.Services;
 
 /// <summary>一条面向操作员的日志。</summary>
@@ -83,17 +81,9 @@ public sealed class AppLogStore
     /// </remarks>
     public const int Capacity = 2000;
 
-    /// <summary>条目队列，先进先出。</summary>
-    private readonly ConcurrentQueue<AppLogEntry> _entries = new();
-
-    /// <summary>
-    /// 当前条目数。
-    /// </summary>
-    /// <remarks>
-    /// 单独维护而不用 <c>_entries.Count</c>：<see cref="ConcurrentQueue{T}"/> 的 Count
-    /// 需要遍历整个队列，在每条日志都要检查容量的热路径上代价过高。
-    /// </remarks>
-    private int _count;
+    // 快照、限长和清空共享一把锁；确认清空时后台仍可能写日志。
+    private readonly object _gate = new();
+    private readonly Queue<AppLogEntry> _entries = new();
 
     /// <summary>序号发号器。见 <see cref="AppLogEntry.Seq"/>。</summary>
     private long _seq;
@@ -108,7 +98,10 @@ public sealed class AppLogStore
     /// 返回数组副本而非队列本身：调用方是 Blazor 渲染，
     /// 渲染期间若底层集合被后台线程修改会抛异常。
     /// </remarks>
-    public IReadOnlyList<AppLogEntry> Snapshot() => _entries.ToArray();
+    public IReadOnlyList<AppLogEntry> Snapshot()
+    {
+        lock (_gate) return _entries.ToArray();
+    }
 
     /// <summary>
     /// 追加一条日志，必要时丢弃最旧条目以维持容量上限。
@@ -116,30 +109,20 @@ public sealed class AppLogStore
     /// <param name="level">日志级别。</param>
     /// <param name="category">来源分类，null 归一为空字符串。</param>
     /// <param name="message">正文，null 归一为空字符串。</param>
-    /// <remarks>
-    /// 裁剪用 <c>while</c> 而非 <c>if</c>：多个线程可能同时入队，
-    /// 单次检查会让队列在高并发下持续超出上限。
-    /// <c>TryDequeue</c> 失败即退出循环——那说明别的线程已经裁剪过了。
-    /// </remarks>
     public void Append(LogLevel level, string category, string message)
     {
-        var entry = new AppLogEntry
+        lock (_gate)
         {
-            Seq = Interlocked.Increment(ref _seq),
-            Timestamp = DateTime.Now,
-            Level = level,
-            // Protobuf 与部分调用方可能传 null，统一归一避免下游到处判空
-            Category = category ?? string.Empty,
-            Message = message ?? string.Empty,
-        };
-
-        _entries.Enqueue(entry);
-
-        // 先增后裁：计数与队列之间存在短暂不一致，但只影响裁剪时机，不影响正确性
-        int n = Interlocked.Increment(ref _count);
-        while (n > Capacity && _entries.TryDequeue(out _))
-            n = Interlocked.Decrement(ref _count);
-
+            if (_entries.Count == Capacity) _entries.Dequeue();
+            _entries.Enqueue(new AppLogEntry
+            {
+                Seq = ++_seq,
+                Timestamp = DateTime.Now,
+                Level = level,
+                Category = category ?? string.Empty,
+                Message = message ?? string.Empty,
+            });
+        }
         Changed?.Invoke();
     }
 
@@ -155,15 +138,9 @@ public sealed class AppLogStore
     /// <summary>
     /// 清空缓冲。
     /// </summary>
-    /// <remarks>
-    /// 逐条出队而非新建队列：<c>_entries</c> 是 readonly，
-    /// 且并发写入方持有的是同一个引用，替换引用会让在途的写入落进被丢弃的队列。
-    /// </remarks>
     public void Clear()
     {
-        while (_entries.TryDequeue(out _)) { }
-
-        Interlocked.Exchange(ref _count, 0);
+        lock (_gate) _entries.Clear();
         Changed?.Invoke();
     }
 }

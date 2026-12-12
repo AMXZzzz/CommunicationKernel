@@ -7,9 +7,13 @@
 // -----------------------------------------------------------------------------
 
 using System;
+using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using CommunicationKernel.Hosting.Sdk;
 using CommunicationKernel.UI.Wpf.Domain.Enums;
 using CommunicationKernel.UI.Wpf.Domain.Models;
 using CommunicationKernel.UI.Wpf.Services;
@@ -45,6 +49,21 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         private int _decimals;
 
         /// <summary>
+        /// 读取字节数，只对变长类型有意义；0 表示用该类型的默认值。
+        /// </summary>
+        private int _length;
+
+        /// <summary>正在按类型回填长度框，期间忽略 TextChanged，避免自己改自己。</summary>
+        private bool _refreshingLength;
+
+        /// <summary>
+        /// 查询当前协议插件对地址的解释。
+        /// </summary>
+        internal IAddressHintService AddressHints { get; set; }
+        private int _hintVersion;
+        private string _protocolId = string.Empty;
+
+        /// <summary>
         /// 正在编辑的变量是模板生成的。
         /// </summary>
         /// <remarks>
@@ -76,6 +95,31 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         // 打开 / 构建
         // ============================================================================
 
+        /// <summary>
+        /// 告知当前设备用的是哪个协议。页面在 <see cref="PrepareNew"/> / <see cref="Load"/> 之前调用。
+        /// </summary>
+        /// <param name="protocolId">协议标识，例如 <c>modbus-tcp</c>；不知道时传空串。</param>
+        public void SetProtocol (string protocolId) {
+            _protocolId = protocolId ?? string.Empty;
+            RefreshAddressHint();
+        }
+
+        // 新的输入或设备选择会使前一条异步提示过期。
+        private async void RefreshAddressHint() {
+            int version = ++_hintVersion;
+            if (txtAddressHint == null) return;
+            txtAddressHint.Visibility = Visibility.Collapsed;
+            if (AddressHints == null || string.IsNullOrEmpty(_protocolId)) return;
+            var hint = await AddressHints.DescribeAddressAsync(_protocolId, txtAddress?.Text ?? "");
+            if (version != _hintVersion || string.IsNullOrEmpty(hint.Text)) return;
+            txtAddressHint.Text = hint.Text;
+            txtAddressHint.Foreground = TryFindResource(hint.Warning
+                ? "SF.Brush.Status.Warning" : "SF.Brush.Text.Secondary") as Brush ?? txtAddressHint.Foreground;
+            txtAddressHint.Visibility = Visibility.Visible;
+        }
+
+        private void TxtAddress_TextChanged(object sender, TextChangedEventArgs e) => RefreshAddressHint();
+
         /// <summary>切到新增态：清空表单、隐藏删除按钮、回到「只读 + 状态点 + Bool」的默认。</summary>
         public void PrepareNew () {
             // 清空 Id，保存时走新增
@@ -95,11 +139,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             _access = VariableAccess.ReadOnly;
             _category = "状态点";
             _decimals = 0;
+            // 0 = 让 RefreshLength 按类型带出默认值
+            _length = 0;
             _fromTemplate = false;
             UpdateAccessButtons();
             UpdateCategoryButtons();
             RefreshDataTypeList(preferred: VariableDataType.Bool);
             RefreshDecimals();
+            RefreshLength();
         }
 
         /// <summary>切到编辑态并填入变量。</summary>
@@ -117,7 +164,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 btnSave.Content = "保存";
             // 编辑已有变量时显示删除
             if (btnDelete != null)
-                btnDelete.Visibility = Visibility.Visible;
+                btnDelete.Visibility = v.FromTemplate ? Visibility.Collapsed : Visibility.Visible;
 
             txtName.Text = v.Name ?? "";
             txtAddress.Text = v.Address ?? "";
@@ -127,12 +174,14 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             // 旧数据可能没分类，回落到状态点
             _category = string.IsNullOrEmpty(v.Category) ? "状态点" : v.Category;
             _decimals = v.Decimals;
+            _length = v.Length;
             _fromTemplate = v.FromTemplate;
             UpdateAccessButtons();
             UpdateCategoryButtons();
-            // 尽量保留原数据类型；若与分类不允许则 Refresh 内会回落到允许的第一项
+            // 既有变量的类型交给编辑器回显。
             RefreshDataTypeList(preferred: v.DataType);
             RefreshDecimals();
+            RefreshLength();
         }
 
         /// <summary>从表单构建变量对象。</summary>
@@ -146,12 +195,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 string.IsNullOrWhiteSpace(txtAddress.Text))
                 return null;
 
-            VariableDataType dt = VariableDataType.Bool;
-            // 下拉选中项优先；状态点以外未选时默认 Int16
-            if (cmbDataType.SelectedItem is VariableDataType selected)
-                dt = selected;
-            else if (_category != "状态点")
-                dt = VariableDataType.Int16;
+            VariableDataType dt = CurrentDataType();
 
             var item = new VariableItem {
                 Name = (txtName.Text ?? "").Trim(),
@@ -163,6 +207,9 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 Category = _category,
                 // 类型不支持小数时清零：那一栏已从界面上消失，值却还留着的话仍会生效
                 Decimals = VariableScale.Supports(dt) ? _decimals : 0,
+                // 定长类型由 LengthFor 按类型改写，这里填什么都会被纠正；
+                // 变长类型则必须带着表单上那个值走，否则又回到「只能用默认长度」
+                Length = LocalVariableStore.LengthFor(dt, _length),
             };
 
             // 编辑模式带回原 Id，页面据此走 Update 而不是 Add
@@ -181,7 +228,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         /// 状态点：仅 Bool；其余：数值 + 浮点 + 字符串（不含 Bool，避免状态与数值混用）。
         /// </summary>
         /// <param name="preferred">
-        /// 希望保留的数据类型（编辑既有变量时传原值）。不在允许范围内则回落到第一项。
+        /// 希望保留的数据类型（编辑既有变量时传原值）。历史类型只读展示，允许改选通用类型。
         /// 传 null 表示尽量留住下拉当前的选中项。
         /// </param>
         private void RefreshDataTypeList (VariableDataType? preferred = null) {
@@ -200,17 +247,71 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             foreach (VariableDataType t in allowed)
                 cmbDataType.Items.Add(t);
 
-            // 原类型仍在允许列表里就保住，否则落到第一项（状态点=Bool）
+            // 既有配置可保留历史格式，只有主动改选才转换。
             if (keep is VariableDataType kd && Array.IndexOf(allowed, kd) >= 0)
                 cmbDataType.SelectedItem = kd;
-            else
+            else if (preferred is VariableDataType stored && !VariableDataTypes.Configurable.Contains(stored)) {
+                var existing = new ComboBoxItem { Content = "保留原类型", Tag = stored, IsEnabled = false };
+                cmbDataType.Items.Add(existing);
+                cmbDataType.SelectedItem = existing;
+            } else
                 cmbDataType.SelectedItem = allowed[0];
         }
 
         /// <summary>换了数据类型：小数位那一栏跟着显隐，选项文字与例子也跟着换（整数是换算，浮点只定位数）。</summary>
         /// <param name="sender">事件源。</param>
         /// <param name="e">事件参数。</param>
-        private void CmbDataType_SelectionChanged (object sender, SelectionChangedEventArgs e) => RefreshDecimals();
+        private void CmbDataType_SelectionChanged (object sender, SelectionChangedEventArgs e) {
+            RefreshDecimals();
+            RefreshLength();
+        }
+
+        /// <summary>长度框被手改：只认正整数，输入途中的空串/0 不回写。</summary>
+        /// <remarks>
+        /// 不在这里纠正非法值：人正打到一半时把框里的字改掉，光标会跳走。
+        /// 保存时 <c>LengthFor</c> 会把 0 换成该类型的默认长度，兜得住。
+        /// </remarks>
+        private void TxtLength_TextChanged (object sender, TextChangedEventArgs e) {
+            if (_refreshingLength || txtLength == null) return;
+
+            if (int.TryParse(txtLength.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)
+                && n > 0)
+                _length = n;
+        }
+
+        /// <summary>按当前数据类型重画「读取字节数」一栏。</summary>
+        private void RefreshLength () {
+            // 构造期 InitializeComponent 途中下拉的 SelectionChanged 就会进来，那时这一栏还没生成
+            if (panelLength == null || txtLength == null) return;
+
+            VariableDataType dt = CurrentDataType();
+            string codecType = ValueParser.ToCodecType(dt);
+            bool variable = ValueCodec.IsVariableLength(codecType);
+
+            panelLength.Visibility = variable ? Visibility.Visible : Visibility.Collapsed;
+            if (!variable) return;
+
+            if (_length <= 0)
+                _length = ValueCodec.DefaultLength(codecType);
+
+            _refreshingLength = true;
+            try {
+                txtLength.Text = _length.ToString(CultureInfo.InvariantCulture);
+            } finally {
+                _refreshingLength = false;
+            }
+
+            txtLength.IsEnabled = !_fromTemplate;
+            runLengthNote.Text = _fromTemplate ? "（由模板维护）" : string.Empty;
+            txtLengthHint.Text = LengthHint(dt);
+        }
+
+        /// <summary>长度框下面那行说明。</summary>
+        private static string LengthHint (VariableDataType dataType) => dataType switch {
+            VariableDataType.String => "按设备里那段文本区域的实际字节数填。读回后遇 NUL 即截断。",
+            VariableDataType.Hex => "按需要读取的字节数填，原样以十六进制显示。",
+            _ => "长度按原配置的格式解释。",
+        };
 
         /// <summary>人选了小数位。</summary>
         /// <param name="sender">事件源。</param>
@@ -252,6 +353,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         /// <summary>数据类型下拉当前选中的类型；没选时按分类给默认（状态点 Bool，其余 Int16）。</summary>
         private VariableDataType CurrentDataType () =>
             cmbDataType?.SelectedItem is VariableDataType t ? t
+            : cmbDataType?.SelectedItem is ComboBoxItem { Tag: VariableDataType stored } ? stored
             : _category == "状态点" ? VariableDataType.Bool : VariableDataType.Int16;
 
         /// <summary>某分类下允许的数据类型。</summary>
@@ -263,17 +365,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
                 return new[] { VariableDataType.Bool };
 
             // 监控数据：可读写数值与字符串
-            return new[] {
-                VariableDataType.Int16,
-                VariableDataType.UInt16,
-                VariableDataType.Int32,
-                VariableDataType.UInt32,
-                VariableDataType.Int64,
-                VariableDataType.UInt64,
-                VariableDataType.Float,
-                VariableDataType.Double,
-                VariableDataType.String
-            };
+            return VariableDataTypes.Configurable.Where(type => type != VariableDataType.Bool).ToArray();
         }
 
         /// <summary>读 / 写 / 读写 三选一按钮，目标权限由按钮 Tag 携带。</summary>
@@ -297,8 +389,8 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
         private void BtnCategory_Click (object sender, RoutedEventArgs e) {
             string tag = (sender as FrameworkElement)?.Tag as string;
             // Tag：状态点 / 监控数据 / 轨道宽度
-            if (!string.IsNullOrEmpty(tag))
-                _category = tag;
+            if (string.IsNullOrEmpty(tag) || tag == _category) return;
+            _category = tag;
             // 分类变化后刷新高亮，并重填允许的数据类型
             UpdateCategoryButtons();
             RefreshDataTypeList();

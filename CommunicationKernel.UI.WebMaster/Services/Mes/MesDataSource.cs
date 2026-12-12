@@ -35,6 +35,11 @@ public sealed class MesDataSource : IMesDataSource
     /// <summary>会话，提供路由在线状态。</summary>
     private readonly EngineSession _session;
 
+    /// <summary>日志。只在载入/保存报警记录出问题时用——那是静默失败最伤人的地方。</summary>
+    private readonly AppLogStore _log;
+
+    /// <summary>中断时最后的成功采样时刻，供重连后核对是否收到新的状态。</summary>
+    private readonly Dictionary<string, DateTime> _waitForStateSample = new(StringComparer.Ordinal);
     /// <summary>保护 <see cref="_active"/>。快照可能被多个浏览器会话并发构造。</summary>
     private readonly object _lock = new();
 
@@ -48,6 +53,45 @@ public sealed class MesDataSource : IMesDataSource
     /// 不该继承上一次的确认。
     /// </remarks>
     private readonly Dictionary<string, ActiveAlarm> _active = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 报警记录：已经恢复的报警，新的在前。
+    /// </summary>
+    /// <remarks>
+    /// 落盘到 <c>web-alarm-log.json</c>，重启后还在——报警恢复后才是真正要查它的时候，
+    /// 而那往往已经是下一班了。
+    /// </remarks>
+    private readonly List<MesAlarmLog> _history = new();
+
+    /// <summary>
+    /// 报警记录落盘的位置；为空表示只在内存里（测试用）。
+    /// </summary>
+    private readonly string _historyPath;
+
+    /// <summary>上次真正写盘的时刻，用于限流。</summary>
+    private DateTime _historySavedAt = DateTime.MinValue;
+
+    /// <summary>有没有攒着还没写盘的改动。</summary>
+    private bool _historyDirty;
+
+    /// <summary>
+    /// 两次写盘至少隔这么久。
+    /// </summary>
+    /// <remarks>
+    /// 一条卡在阈值上下抖动的规则，每个轮询周期都会「成立→不成立」一轮，
+    /// 不限流的话一秒能把这份文件重写五遍。
+    /// 攒下的改动由下一次快照补写，最多丢两秒——丢的是追溯信息，不是生产数据。
+    /// </remarks>
+    private static readonly TimeSpan HistorySaveGap = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// 记录保留多少条。
+    /// </summary>
+    /// <remarks>
+    /// 不设上限的话，一条一直在抖的规则（读值卡在阈值上下）能在一个班里塞进几万条，
+    /// 内存和界面都受不了。200 条够覆盖一个班的常见故障，再往前翻意义也不大。
+    /// </remarks>
+    private const int HistoryCap = 200;
 
     /// <summary>
     /// 各产线的停机计时状态，按产线 Id 索引。
@@ -83,13 +127,49 @@ public sealed class MesDataSource : IMesDataSource
     /// <param name="vars">变量表。</param>
     /// <param name="devices">设备配置。</param>
     /// <param name="session">会话。</param>
+    /// <param name="log">日志，载入报警记录失败时要说一声。</param>
+    /// <param name="historyPath">
+    /// 报警记录落盘位置。传空串表示只在内存里——测试这么用，
+    /// 否则每跑一次用例都会往真实的 config 目录里塞记录。
+    /// </param>
     public MesDataSource(
-        WebLineStore lines, WebVariableStore vars, WebDeviceStore devices, EngineSession session)
+        WebLineStore lines, WebVariableStore vars, WebDeviceStore devices, EngineSession session,
+        AppLogStore log, string historyPath)
     {
         _lines = lines;
         _vars = vars;
         _devices = devices;
         _session = session;
+        _log = log;
+        _historyPath = historyPath ?? string.Empty;
+
+        LoadHistory();
+    }
+
+    /// <summary>载入上次留下的报警记录。</summary>
+    /// <remarks>
+    /// 读坏了就把原文件挪去存档再以空表启动：否则空表的下一次保存会把它整个盖掉，
+    /// 连人工抢救的机会都没有。
+    /// </remarks>
+    private void LoadHistory()
+    {
+        if (_historyPath.Length == 0) return;
+
+        List<MesAlarmLog> saved = JsonFileStore.Load<MesAlarmLog>(_historyPath, out string? error);
+
+        if (error is not null)
+        {
+            string kept = ConfigQuarantine.MoveAside(_historyPath);
+            _log.Error("Mes", "载入报警记录失败，将以空记录启动: " + error + kept);
+            return;
+        }
+
+        lock (_lock)
+        {
+            _history.Clear();
+            // 存盘时已经是新的在前；多截一道，防着手改过的文件
+            _history.AddRange(saved.Take(HistoryCap));
+        }
     }
 
     /// <summary>一条正在成立的报警的状态。</summary>
@@ -98,6 +178,8 @@ public sealed class MesDataSource : IMesDataSource
     {
         /// <summary>是否已确认。确认只表示「人看到并接手了」，不清除报警。</summary>
         public bool Acked { get; set; }
+        public required WebVariable Trigger { get; set; }
+        public DateTime? WaitThrough { get; set; }
     }
 
 
@@ -138,7 +220,36 @@ public sealed class MesDataSource : IMesDataSource
             DateTime.Now.ToString("HH:mm:ss"),
             FeedOf(used),
             // 取读成功的时刻；空集合上 Max 得 null，正是「一次都没读到过」
-            used.Where(v => v.Polling).Select(v => v.LastGoodAt).Max());
+            used.Where(v => v.Polling).Select(v => v.LastGoodAt).Max(),
+            // 拷一份出去：记录会被下一帧继续写，页面拿着原列表遍历会撞上并发修改
+            HistorySnapshot());
+    }
+
+    /// <summary>取报警记录的一份拷贝，顺带把攒着的改动写盘。</summary>
+    private List<MesAlarmLog> HistorySnapshot()
+    {
+        List<MesAlarmLog> copy;
+        bool flush = false;
+
+        lock (_lock)
+        {
+            copy = new List<MesAlarmLog>(_history);
+
+            if (_historyDirty && _historyPath.Length > 0
+                && DateTime.Now - _historySavedAt >= HistorySaveGap)
+            {
+                _historyDirty = false;
+                _historySavedAt = DateTime.Now;
+                flush = true;
+            }
+        }
+
+        // 写盘放在锁外：JsonFileStore 要落临时文件再原子替换，
+        // 持着锁做磁盘 I/O 会把所有浏览器会话的快照一起卡住
+        if (flush && !JsonFileStore.Save(_historyPath, copy, out string? error))
+            _log.Error("Mes", "保存报警记录失败: " + error);
+
+        return copy;
     }
 
     /// <inheritdoc />
@@ -189,16 +300,24 @@ public sealed class MesDataSource : IMesDataSource
             CollectAlarms(st.Alarms, vars, line.Id, lineName, i, stName, dev, alarms, st.RelatedVariableIds);
             int mine = alarms.Count - before;
 
+            // 这一站里有没有「严重」。徽标据此选红还是橙——
+            // 两种级别一个颜色，配了级别等于白配
+            bool critical = false;
+            for (int k = before; k < alarms.Count; k++)
+                if (alarms[k].Severity == MesSeverity.Critical) { critical = true; break; }
+
+            var stationState = StationState(st, line, vars);
             stations.Add(new MesStation(
                 Id: line.Id + ":" + i,
                 Index: i,
                 Name: stName,
                 Model: dev is null ? "设备已删除" : dev.ProtocolId,
-                State: StationState(st, line, vars),
+                State: stationState,
                 Online: _session.IsRouteOnline(st.RouteId),
-                SubText: SubText(st, line, vars),
+                SubText: SubText(st, line, vars, stationState),
                 Controls: Controls(st.Start, st.Stop, st.Reset, st.RouteId, vars),
-                AlarmCount: mine));
+                AlarmCount: mine,
+                AlarmCritical: critical));
         }
 
         MesState state = LineState(line, stations, vars);
@@ -320,80 +439,54 @@ public sealed class MesDataSource : IMesDataSource
             MesControlGuard.Check(reset, Lookup(reset.VariableId, vars), online));
     }
 
-    /// <summary>
-    /// 工站状态。
-    /// </summary>
-    /// <remarks>
-    /// <b>OFFLINE 只表示一件事：这台设备连不上。</b>
-    /// <para>
-    /// 别的「读不出状态」一律给 STOP（待机）。设备卡上写着在线、工站却显示
-    /// OFFLINE，是两个指标在说同一台设备的两件事，而操作员只会读成「它掉线了」，
-    /// 然后去查一条根本没毛病的网线。连得上就不是离线；连得上但说不清在不在跑，
-    /// 那就是待机——这是三档里最保守的一档，既不谎称运行，也不谎称掉线。
-    /// </para>
-    /// <para>
-    /// 「说不清」的几种原因不会被吞掉，它们会写在卡片状态下面那行（见 SubText）：
-    /// 没绑点位、读取失败、读值陈旧、值不在状态映射里，各有各的说法。
-    /// 状态格保持保守，原因放在旁边——而不是把两件事挤进同一个格子。
-    /// </para>
-    /// </remarks>
+    /// <summary>工站离线时显示通信中断。在线时仅用新鲜且有映射的状态读数判定状态。</summary>
     private MesState StationState(WebStation st, WebLine line, Dictionary<string, WebVariable> vars)
     {
-        // 连不上。此刻状态点位上的值是上一次读到的，拿它判 RUN 就是在用过期数据下结论
-        if (!_session.IsRouteOnline(st.RouteId)) return MesState.Offline;
-
-        // 以下都是「连得上，但状态说不清」——一律待机
-        if (!st.State.Bound) return MesState.Stop;
-
-        WebVariable? v = Lookup(st.State.VariableId, vars);
-        if (v is null || v.IsError || IsStale(v)) return MesState.Stop;
-
-        WebStateMap map = st.StateMap ?? line.StateMap;
-        return Translate(v.DisplayValue, map);
+        return ReadState(Lookup(st.State.VariableId, vars), _session.IsRouteOnline(st.RouteId),
+            st.StateMap ?? line.StateMap);
     }
 
-    /// <summary>
-    /// 整线状态。
-    /// </summary>
-    /// <remarks>
-    /// 优先用整线控制器上那个状态点位——那是 PLC 自己的判断，最权威。
-    /// 没绑的话由工站推导：有一个报警就是报警，全部离线就是离线，
-    /// 有人在跑就算运行，否则停止。推导出来的结论不如点位准，
-    /// 但比什么都不显示强。
-    /// </remarks>
+    /// <summary>优先使用整线状态点位。未绑定时按工站汇总，所有工站都停止才推定停机。</summary>
     private MesState LineState(
         WebLine line, List<MesStation> stations, Dictionary<string, WebVariable> vars)
     {
-        if (line.State.Bound && _session.IsRouteOnline(line.ControllerRouteId))
-        {
-            WebVariable? v = Lookup(line.State.VariableId, vars);
-            if (v is not null && !v.IsError && !IsStale(v))
-                return Translate(v.DisplayValue, line.StateMap);
-        }
+        if (line.State.Bound)
+            return ReadState(Lookup(line.State.VariableId, vars), _session.IsRouteOnline(line.ControllerRouteId), line.StateMap);
 
         if (stations.Count == 0) return MesState.Offline;
         if (stations.Any(s => s.State == MesState.Alarm)) return MesState.Alarm;
         if (stations.All(s => s.State == MesState.Offline)) return MesState.Offline;
         if (stations.Any(s => s.State == MesState.Run)) return MesState.Run;
 
-        return MesState.Stop;
+        return stations.All(s => s.State == MesState.Stop) ? MesState.Stop : MesState.Unknown;
     }
 
-    /// <summary>按状态映射把读值翻成 RUN / STOP / ALARM。</summary>
-    /// <remarks>
-    /// 三条都对不上时给 OFFLINE 而不是随便挑一个：
-    /// 映射填错时就该在界面上显示成「读不出状态」，而不是装成正在运行。
-    /// </remarks>
+    /// <summary>通信中断后等待该状态点新的成功采样，再恢复状态判断和自动保持。</summary>
+    private MesState ReadState(WebVariable? v, bool online, WebStateMap map)
+    {
+        if (v is null) return online ? MesState.Unknown : MesState.Offline;
+        lock (_lock)
+        {
+            if (!online || IsStale(v) || !IsFreshGood(v))
+            {
+                if (v.LastGoodAt is { } last) _waitForStateSample[v.Id] = last;
+                return online ? MesState.Unknown : MesState.Offline;
+            }
+            if (_waitForStateSample.TryGetValue(v.Id, out var previous) && v.LastGoodAt <= previous)
+                return MesState.Unknown;
+            _waitForStateSample.Remove(v.Id);
+            return Translate(v.DisplayValue, map);
+        }
+    }
+
+    /// <summary>将配置值映射为运行、停止或报警，其他值保留为未知。</summary>
     private static MesState Translate(string value, WebStateMap map)
     {
         if (Same(value, map.Alarm)) return MesState.Alarm;
         if (Same(value, map.Run)) return MesState.Run;
         if (Same(value, map.Stop)) return MesState.Stop;
 
-        // 三条都对不上：映射填错了，或者 PLC 上出现了没配过的状态码。
-        // 给待机而不是 OFFLINE——设备明明连得上，说它掉线是错的；
-        // 也不给 RUN，那才是真正危险的猜测。具体是哪个值对不上，写在副值那行
-        return MesState.Stop;
+        return MesState.Unknown;
     }
 
     /// <summary>状态值比对，复用报警那套数值/文本双路比较。</summary>
@@ -404,14 +497,14 @@ public sealed class MesDataSource : IMesDataSource
     /// 卡片状态下方那行。
     /// </summary>
     /// <remarks>
-    /// 状态格只有四档，装不下「为什么说不清」。那句话放在这里：
-    /// 工站显示成待机时，这一行要回答「是本来就没配，还是读不上来，
-    /// 还是读到了一个没见过的值」——否则一屏待机全长一个样，无从查起。
+    /// 状态格无法说明「为什么说不清」。那句话放在这里：
+    /// 工站状态未知时，这一行要回答「是本来就没配，还是读不上来，
+    /// 还是读到了一个没见过的值」——否则无法区分原因，无从查起。
     /// <para>
     /// 设备连得上、状态也读得好时，这一行才让位给操作员配的那个副值。
     /// </para>
     /// </remarks>
-    private string SubText(WebStation st, WebLine line, Dictionary<string, WebVariable> vars)
+    private string SubText(WebStation st, WebLine line, Dictionary<string, WebVariable> vars, MesState state)
     {
         // 连不上时状态格已经写着 OFFLINE，这一行不必重复
         if (!_session.IsRouteOnline(st.RouteId)) return SubValue(st, vars);
@@ -424,15 +517,14 @@ public sealed class MesDataSource : IMesDataSource
         if (IsStale(sv)) return sv.Polling ? "状态已陈旧" : "状态点位未开轮询";
 
         WebStateMap map = st.StateMap ?? line.StateMap;
-        if (Translate(sv.DisplayValue, map) == MesState.Stop
-            && !Same(sv.DisplayValue, map.Stop))
+        if (Translate(sv.DisplayValue, map) == MesState.Unknown)
         {
             // 读到了，但三条映射都对不上。把那个值写出来——
             // 不写的话，映射填错和设备真停着长得一模一样
             return "状态值 " + sv.DisplayValue + " 不在映射中";
         }
 
-        return SubValue(st, vars);
+        return state == MesState.Unknown ? "等待新状态采样" : SubValue(st, vars);
     }
 
     /// <summary>操作员配的那个副值。</summary>
@@ -473,34 +565,15 @@ public sealed class MesDataSource : IMesDataSource
     // =========================================================================
 
     /// <summary>取四项 KPI 与停机时长。</summary>
-    private MesKpi BuildKpi(WebLine line, Dictionary<string, WebVariable> vars, string downtime) => new(
+    private MesKpi BuildKpi(WebLine line, Dictionary<string, WebVariable> vars, (string Stopped, string Unobserved) duration) => new(
         Kpi(line.Output, vars),
         Kpi(line.Target, vars),
         Kpi(line.Yield, vars),
         Kpi(line.Cycle, vars),
-        downtime);
+        duration.Stopped) { UnobservedText = duration.Unobserved };
 
-    /// <summary>
-    /// 这条线距上次确认在运行有多久。
-    /// </summary>
-    /// <remarks>
-    /// 说的是<b>「上一次看见它 RUN 是多久以前」</b>，不是 OEE 意义上的班次停机累计——
-    /// 后者要有班次边界，而这份配置里没有班次这个概念。写成累计值会让人拿它去算稼动率，
-    /// 那个数会是错的。
-    /// <para>
-    /// 只从<b>观察到的</b> RUN → 非 RUN 变迁开始计时，因此必须先见过它 RUN。
-    /// 程序刚起来就看见一条停着的线时给短横——从启动时刻算起的话，
-    /// 那个数看着像「已停机 30 分钟」，实际只是本程序开了 30 分钟。
-    /// 一条从没配过控制器的线更是永远不该有停机时长。
-    /// </para>
-    /// <para>
-    /// 代价是重启之后要等它跑过一次才有数。这是有意的：
-    /// 停机时长宁可缺着，也不能是个编出来的数——那种数字会被拿去算稼动率。
-    /// </para>
-    /// OFFLINE 同样计入——读不到就是没确认在跑。这一点对现场是有用的：
-    /// 「这条线我已经十分钟没看见它动了」正是要抓的那件事。
-    /// </remarks>
-    private string Downtime(string lineId, MesState state)
+    /// <summary>本次运行中断内按有效状态与缺失数据分别计时。</summary>
+    private (string Stopped, string Unobserved) Downtime(string lineId, MesState state)
     {
         lock (_lock)
         {
@@ -510,7 +583,7 @@ public sealed class MesDataSource : IMesDataSource
                 _track[lineId] = t;
             }
 
-            return t.Tick(state == MesState.Run, DateTime.Now);
+            return t.Tick(state, DateTime.Now);
         }
     }
 
@@ -569,15 +642,7 @@ public sealed class MesDataSource : IMesDataSource
     // 报警
     // =========================================================================
 
-    /// <summary>
-    /// 逐条判定规则，把成立的那些追加进 <paramref name="into"/>。
-    /// </summary>
-    /// <remarks>
-    /// 判不了的（读不到值、位号填错、类型对不上）<b>不算成立</b>，但也不是「正常」——
-    /// 它们会在产线配置页显示成未选择或类型不符。这里的取舍是：
-    /// 宁可漏报也不误报。一条凭空冒出来的报警会让人去查一台好设备，
-    /// 而真出事时状态点位本身也会跟着变。
-    /// </remarks>
+    /// <summary>新鲜读数触发或解除报警。失去有效观测时，保留活动报警和确认状态。</summary>
     private void CollectAlarms(
         List<WebAlarmRule> rules,
         Dictionary<string, WebVariable> vars,
@@ -592,27 +657,44 @@ public sealed class MesDataSource : IMesDataSource
         foreach (WebAlarmRule r in rules)
         {
             WebVariable? v = Lookup(r.VariableId, vars);
-            if (v is null) continue;
-
-            bool? hit = AlarmOpInfo.Evaluate(r.Op, r.Operand, v.DisplayValue);
-            if (hit != true)
-            {
-                // 不成立就把状态清掉：下次再成立算新的一次，不继承上回的确认
-                lock (_lock) _active.Remove(r.Id);
-                continue;
-            }
+            string observation = v is null ? "点位缺失，恢复待确认"
+                : !_session.IsRouteOnline(v.RouteId) ? "通信中断，恢复待确认"
+                : v.IsError || IsStale(v) || !IsFreshGood(v) ? "采集无效，恢复待确认" : "";
+            bool? hit = observation.Length == 0
+                ? AlarmOpInfo.Evaluate(r.Op, r.Operand, v!.DisplayValue) : null;
+            if (hit is null && observation.Length == 0) observation = "值不可判定，恢复待确认";
 
             ActiveAlarm state;
             lock (_lock)
             {
-                if (!_active.TryGetValue(r.Id, out ActiveAlarm? existing))
+                _active.TryGetValue(r.Id, out var existing);
+                if (existing is null)
                 {
-                    existing = new ActiveAlarm(DateTime.Now);
-                    _active[r.Id] = existing;
+                    if (hit != true) continue;
+                    state = new ActiveAlarm(DateTime.Now) { Trigger = v! };
+                    _active[r.Id] = state;
                 }
-                state = existing;
+                else
+                {
+                    state = existing;
+                    if (hit is null)
+                        state.WaitThrough = v?.LastGoodAt ?? state.Trigger.LastGoodAt ?? DateTime.MinValue;
+                    else if (v!.LastGoodAt <= state.WaitThrough)
+                        observation = "等待新采样，恢复待确认";
+                    else if (hit == false)
+                    {
+                        _active.Remove(r.Id);
+                        Log(r, state, lineName, stationName, v, "条件不再成立");
+                        continue;
+                    }
+                    else
+                    {
+                        state.Trigger = v!;
+                        state.WaitThrough = null;
+                    }
+                }
             }
-
+            v ??= state.Trigger;
             TimeSpan dur = DateTime.Now - state.RaisedAt;
 
             into.Add(new MesAlarm(
@@ -628,7 +710,7 @@ public sealed class MesDataSource : IMesDataSource
                 r.Code,
                 r.Advice.Length > 0 ? r.Advice : "配置里没有填写描述。到「产线配置」补上，现场排查时会用得上。",
                 Facts(r, v, lineName, stationName, dev, dur),
-                Related(relatedIds, vars, v),
+                Related(relatedIds, vars, v, observation.Length == 0),
                 Advice(r.Advice),
                 new List<MesTimelineItem>
                 {
@@ -636,9 +718,45 @@ public sealed class MesDataSource : IMesDataSource
                         "条件成立 · " + v.Name + " " + AlarmOpInfo.Text(r.Op, r.Operand)),
                 })
             {
+                Observation = observation,
                 Acked = state.Acked,
             });
         }
+    }
+
+    /// <summary>
+    /// 往报警记录里写一条。调用方必须已持有 <c>_lock</c>。
+    /// </summary>
+    /// <param name="r">规则。</param>
+    /// <param name="ending">正在结束的那条活动报警。</param>
+    /// <param name="lineName">产线名。</param>
+    /// <param name="stationName">工站名。</param>
+    /// <param name="v">触发变量，用于在没填名称时拼一句。</param>
+    /// <param name="reason">怎么结束的。</param>
+    private void Log(
+        WebAlarmRule r, ActiveAlarm ending, string lineName, string stationName,
+        WebVariable v, string reason)
+    {
+        DateTime now = DateTime.Now;
+
+        _history.Insert(0, new MesAlarmLog(
+            r.Id,
+            r.Title.Length > 0 ? r.Title : stationName + " " + AlarmOpInfo.Text(r.Op, r.Operand),
+            r.Critical ? MesSeverity.Critical : MesSeverity.Warning,
+            lineName,
+            stationName,
+            ending.RaisedAt,
+            now,
+            Duration(now - ending.RaisedAt),
+            r.Code,
+            reason));
+
+        // 从尾部删：新的在前，超出的那些是最旧的
+        if (_history.Count > HistoryCap)
+            _history.RemoveRange(HistoryCap, _history.Count - HistoryCap);
+
+        // 真正写盘由 HistorySnapshot 限流后做，这里只标脏
+        _historyDirty = true;
     }
 
     /// <summary>详情弹窗上方那六个事实格。</summary>
@@ -662,11 +780,11 @@ public sealed class MesDataSource : IMesDataSource
     /// 打开详情第一眼要看的就是「到底是哪个值不对」。
     /// </remarks>
     private static List<MesRelatedValue> Related(
-        List<string>? ids, Dictionary<string, WebVariable> vars, WebVariable trigger)
+        List<string>? ids, Dictionary<string, WebVariable> vars, WebVariable trigger, bool observed)
     {
         List<MesRelatedValue> rows = new()
         {
-            new(trigger.Name, trigger.Address, trigger.DisplayValue, trigger.Unit, Abnormal: true),
+            new(trigger.Name, trigger.Address, observed ? trigger.DisplayValue : "—", observed ? trigger.Unit : "", Abnormal: observed),
         };
 
         foreach (string id in ids ?? new List<string>())

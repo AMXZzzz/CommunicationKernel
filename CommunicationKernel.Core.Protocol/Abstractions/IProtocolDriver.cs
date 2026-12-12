@@ -73,6 +73,9 @@ public interface IProtocolDriver {
     /// </param>
     Task<OperationResult<byte[]>> ReadAsync(ITransportClient client, string address, int length, CancellationToken cancellationToken);
 
+    /// <summary>物理连接重建后、下一次协议事务之前，清除上一连接的会话状态。</summary>
+    void OnConnectionReopened() { }
+
     /// <summary>执行一次完整写操作（含发送、响应校验）。</summary>
     Task<OperationResult> WriteAsync(ITransportClient client, string address, byte[] payload, CancellationToken cancellationToken);
 

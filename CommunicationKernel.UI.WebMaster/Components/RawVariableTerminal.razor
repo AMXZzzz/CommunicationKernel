@@ -1,0 +1,305 @@
+@* Components/RawVariableTerminal.razor · Web 变量配置。操作员开始收发后才独占设备或共享串口。 *@
+@implements IDisposable
+@inject EngineSession Session
+@inject WebVariableStore Store
+@inject WebDeviceStore Devices
+@inject IRawChannelClient Channels
+
+<ModalFrame Label="自由协议收发" ContentClass="raw-dialog" Centered="true" OnCancel="Close">
+    <div class="form-hd">
+        <h3 id="raw-title">@Variable.Name · 自由协议</h3>
+        <button class="close-btn" type="button" aria-label="关闭收发" @onclick="Close">×</button>
+    </div>
+    <div class="vars-hd">
+        <span class="mono">@RouteId</span>
+        <span role="status">@(_status ?? (Online ? "未开始收发" : "设备未连接"))</span>
+        @if (_selection is null)
+        {
+            <button class="btn primary" type="button" disabled="@(!Online || _stopping)" @onclick="OpenChannel">开始收发</button>
+        }
+        else
+        {
+            <button class="btn ghost" type="button" @onclick="StopAsync">停止收发</button>
+        }
+        <span class="hint">@ScopeHint</span>
+        <span class="status-error" role="status">@_saveError</span>
+    </div>
+    <datalist id="raw-markers">
+        <option value="02">STX</option><option value="03">ETX</option>
+        <option value="0D">CR</option><option value="0A">LF</option><option value="0D 0A">CR LF</option>
+    </datalist>
+    <div class="raw-workspace">
+        <section class="raw-panel" aria-labelledby="raw-receive">
+            <div class="toolbar">
+                <h3 class="raw-title" id="raw-receive">接收</h3>
+                <select class="toolbar-select" aria-label="接收格式" @bind="_receiveFormat" @bind:after="SettingsChanged">
+                    <option value="text">UTF-8 文本</option><option value="hex">HEX</option>
+                </select>
+                <label><input type="checkbox" @bind="_lines" @bind:after="SettingsChanged" />按分隔符分条</label>
+                <span class="spacer"></span>
+                <span class="hint">本次已收 @_total 字节</span>
+                <button class="btn ghost" type="button" disabled="@(_total == 0 && _display.Length == 0)" @onclick="ClearDisplay">清空显示</button>
+            </div>
+            <div class="toolbar raw-delimiters" aria-label="接收分隔符">
+                <label>起始符 <input class="toolbar-select" aria-label="接收起始符" list="raw-markers" placeholder="无" @bind="_rxStart" @bind:after="SettingsChanged" /></label>
+                <label>结束符 <input class="toolbar-select" aria-label="接收结束符" list="raw-markers" placeholder="无" @bind="_rxEnd" @bind:after="SettingsChanged" /></label>
+                <span class="hint" role="status">@(_rxError ?? "HEX 字节或 text:文本，留空表示无")</span>
+            </div>
+            <pre class="raw-received">@_display</pre>
+        </section>
+        <section class="raw-panel" aria-labelledby="raw-send">
+            <div class="toolbar">
+                <h3 class="raw-title" id="raw-send">发送</h3>
+                <select class="toolbar-select" aria-label="发送格式" @bind="_sendFormat" @bind:after="SettingsChanged">
+                    <option value="text">UTF-8 文本</option><option value="hex">HEX</option>
+                </select>
+                <span class="hint" role="status">@_sendStatus</span>
+                <span class="spacer"></span>
+                <button class="btn primary" type="button" disabled="@(_channel is null || _sending || _txError is not null)" @onclick="SendAsync">发送</button>
+            </div>
+            <div class="toolbar raw-delimiters" aria-label="发送分隔符">
+                <label>起始符 <input class="toolbar-select" aria-label="发送起始符" list="raw-markers" placeholder="无" @bind="_txStart" @bind:after="SettingsChanged" /></label>
+                <label>结束符 <input class="toolbar-select" aria-label="发送结束符" list="raw-markers" placeholder="无" @bind="_txEnd" @bind:after="SettingsChanged" /></label>
+                <span class="hint" role="status">@(_txError ?? "HEX 字节或 text:文本，留空表示无")</span>
+            </div>
+            <textarea class="raw-payload" aria-label="待发送数据" @bind="_payload" @bind:event="oninput" @onchange="SettingsChanged"></textarea>
+        </section>
+    </div>
+</ModalFrame>
+
+@code {
+    [Parameter, EditorRequired] public WebVariable Variable { get; set; } = default!;
+    [Parameter, EditorRequired] public string RouteId { get; set; } = string.Empty;
+    [Parameter] public EventCallback Close { get; set; }
+
+    private bool Online => Session.Online && Session.IsRouteOnline(RouteId)
+        && Session.Routes.Any(r => string.Equals(r.RouteId, RouteId, StringComparison.OrdinalIgnoreCase));
+    private string ScopeHint
+    {
+        get
+        {
+            var route = Session.Routes.FirstOrDefault(r => string.Equals(r.RouteId, RouteId, StringComparison.OrdinalIgnoreCase));
+            var config = route is null ? Devices.Get(RouteId) : null;
+            return string.Equals(route?.TransportKind ?? config?.TransportKind, "Serial", StringComparison.OrdinalIgnoreCase)
+                ? $"收发期间，串口 {route?.SerialPort ?? config?.SerialPort} 上所有设备的常规读写暂停。"
+                : "收发期间，本设备的常规读写暂停。";
+        }
+    }
+
+    private long _lastFrameEnd;
+    // 留住上一条完整报文，半帧不覆盖它。一次新的收发会话从干净的分帧缓冲开始。
+    private string _previousFrame = "";
+    private bool _stopping;
+    private DateTime? _observedRead;
+
+    private string? _status;
+    private string _sendStatus = "", _payload = "", _display = "";
+    private string _receiveFormat = "text", _sendFormat = "text";
+    private bool _sending, _lines = true, _disposed;
+    private string _rxStart = "", _rxEnd = "0D 0A", _txStart = "", _txEnd = "";
+    private string? _rxError, _txError, _saveError;
+    private byte[] _receiveStart = [], _receiveEnd = [13, 10], _sendStart = [], _sendEnd = [];
+    private long _total;
+    private RawTrafficBuffer _buffer = new();
+    private RawVariableOptions _saved = new();
+    private CancellationTokenSource? _selection;
+    private RawDeviceChannel? _channel;
+    private Task _reader = Task.CompletedTask;
+
+    protected override void OnInitialized()
+    {
+        _saved = Variable.RawOptions ?? new();
+        ShowOptions(_saved);
+        Session.Changed += DevicesChanged;
+    }
+
+    private RawVariableOptions EditedOptions => new(_rxStart, _rxEnd, _txStart, _txEnd,
+        _lines, _receiveFormat == "hex", _sendFormat == "hex", _payload);
+
+    protected override void OnParametersSet()
+    {
+        // 浏览状态也能看到另一个会话收到的新报文；清空显示后只接受更新的时间戳。
+        if (Variable.LastGoodAt is { } at && !Variable.IsError && _observedRead != at)
+        {
+            _observedRead = at;
+            if (_selection is null && !_stopping) _display = _previousFrame = Variable.DisplayValue;
+        }
+        // 另一窗口改了配置时更新本终端，同时保留正在输入的发送正文。
+        if (Variable.RawOptions is { } current && current != _saved)
+        {
+            var options = current.ApplyEdits(_saved, EditedOptions);
+            _saved = current;
+            ShowOptions(options);
+        }
+    }
+
+    private void ShowOptions(RawVariableOptions settings)
+    {
+        (_rxStart, _rxEnd, _txStart, _txEnd, _lines) =
+            (settings.ReceiveStart, settings.ReceiveEnd, settings.SendStart, settings.SendEnd, settings.Split);
+        _receiveFormat = settings.ReceiveHex ? "hex" : "text";
+        _sendFormat = settings.SendHex ? "hex" : "text";
+        _payload = settings.Payload;
+        ParseSettings();
+        Refresh();
+    }
+
+    private void DevicesChanged() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+        if (_selection is not null && !Online)
+        {
+            StopSelection();
+            _status = null;
+        }
+        StateHasChanged();
+    });
+
+    private void StopSelection()
+    {
+        var previous = _selection;
+        _selection = null;
+        _channel = null;
+        _sending = false;
+        previous?.Cancel();
+    }
+
+    private void OpenChannel()
+    {
+        if (!Online) { _status = "设备未连接，请先在设备管理中连接"; return; }
+        if (_stopping || _selection is not null || !Store.OwnsRawRow(Variable, RouteId)) return;
+        _previousFrame = _display;
+        _buffer = new();
+        _lastFrameEnd = 0;
+        Refresh();
+        _sendStatus = "";
+        _selection = new CancellationTokenSource();
+        _status = "正在打开收发";
+        _reader = MonitorAsync(_reader, RouteId, _selection);
+    }
+
+    private async Task StopAsync()
+    {
+        _stopping = true;
+        _status = "正在停止收发";
+        StopSelection();
+        try { await _reader; }
+        finally
+        {
+            _stopping = false;
+            _status = null;
+        }
+    }
+
+    private async Task MonitorAsync(Task previous, string id, CancellationTokenSource selection)
+    {
+        try
+        {
+            await previous;
+            selection.Token.ThrowIfCancellationRequested();
+            using var channel = await Channels.OpenRawChannelAsync(id, selection.Token);
+            selection.Token.ThrowIfCancellationRequested();
+            _channel = channel;
+            _status = "收发中";
+            StateHasChanged();
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+            while (await timer.WaitForNextTickAsync(selection.Token))
+            {
+                var bytes = await channel.ReceiveAsync();
+                selection.Token.ThrowIfCancellationRequested();
+                if (bytes.Length == 0) continue;
+                _buffer.Append(bytes);
+                var view = Refresh();
+                if (view.Latest is not null && view.CompleteThrough > _lastFrameEnd && (!_lines || _rxError is null))
+                {
+                    _lastFrameEnd = view.CompleteThrough;
+                    Store.ApplyRead(Variable.Id, view.Latest, error: false, rawSource: Variable, rawRoute: id);
+                }
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (selection.IsCancellationRequested) { }
+        catch (IOException ex) { if (_selection == selection) _status = ex.Message; }
+        finally
+        {
+            if (_selection == selection)
+            {
+                StopSelection();
+                if (!_disposed) StateHasChanged();
+            }
+            selection.Dispose();
+        }
+    }
+
+    private void SettingsChanged()
+    {
+        ParseSettings();
+        Refresh();
+        if (_rxError is not null || _txError is not null) return;
+        var edited = EditedOptions;
+        _saveError = Store.SaveRawOptions(Variable, RouteId, _saved, edited);
+        if (_saveError is null && Variable.RawOptions is { } saved)
+        {
+            _saved = saved;
+            if (saved != edited) ShowOptions(saved);
+        }
+    }
+
+    private void ParseSettings()
+    {
+        _rxError = ParseDelimiters(_rxStart, _rxEnd, out _receiveStart, out _receiveEnd);
+        _txError = ParseDelimiters(_txStart, _txEnd, out _sendStart, out _sendEnd);
+    }
+
+    private static string? ParseDelimiters(string startText, string endText, out byte[] start, out byte[] end)
+    {
+        start = end = [];
+        try { start = RawTrafficBuffer.Delimiter(startText); }
+        catch (FormatException) { return "起始符格式错误，请输入完整 HEX 字节或 text:文本"; }
+        try { end = RawTrafficBuffer.Delimiter(endText); }
+        catch (FormatException) { return "结束符格式错误，请输入完整 HEX 字节或 text:文本"; }
+        return null;
+    }
+
+    private RawTrafficView Refresh()
+    {
+        var view = _buffer.View(_receiveFormat == "hex",
+            _lines ? _receiveStart : [], _lines ? _receiveEnd : []);
+        _display = _lines && _rxError is not null ? _previousFrame : view.Latest ?? _previousFrame;
+        _total = view.Total;
+        return view;
+    }
+
+    private void ClearDisplay()
+    {
+        _previousFrame = "";
+        _buffer = new();
+        _lastFrameEnd = 0;
+        Refresh();
+    }
+
+    private async Task SendAsync()
+    {
+        var channel = _channel;
+        if (channel is null || _sending || !Store.OwnsRawRow(Variable, RouteId)) return;
+        _sending = true;
+        try
+        {
+            var bytes = RawTrafficBuffer.BuildMessage(_payload, _sendFormat == "hex", _sendStart, _sendEnd);
+            if (bytes.Length == 0) { _sendStatus = "请输入待发送数据"; return; }
+            await channel.SendAsync(bytes);
+            if (_channel == channel) _sendStatus = $"已发送 {bytes.Length} 字节";
+        }
+        catch (FormatException) { _sendStatus = "HEX 每字节需两位十六进制数，可用空格分隔"; }
+        catch (OperationCanceledException) { }
+        catch (IOException ex) { if (_channel == channel) _sendStatus = ex.Message; }
+        finally { if (_channel == channel) _sending = false; }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Session.Changed -= DevicesChanged;
+        StopSelection();
+    }
+}

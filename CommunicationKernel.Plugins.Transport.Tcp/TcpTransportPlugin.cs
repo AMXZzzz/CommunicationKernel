@@ -84,7 +84,7 @@ public sealed class TcpTransportFactory : ITransportFactory
 /// <summary>
 /// TCP 传输客户端，封装 <see cref="System.Net.Sockets.TcpClient"/>。
 /// </summary>
-public sealed class TcpTransportClient : ITransportClient
+public sealed class TcpTransportClient : ITransportClient, IRawByteTransport
 {
     // -------------------------------------------------------------------------
     // 常量
@@ -195,6 +195,10 @@ public sealed class TcpTransportClient : ITransportClient
 
         try
         {
+            // 重复 Connect（调用方没先 Disconnect）时先释放旧套接字，
+            // 否则旧 TcpClient 泄漏且 FrameReader 里还留着上一条连接的残留字节
+            DisposeInternals();
+
             // NoDelay=true 关闭 Nagle，避免小帧（如 Modbus 请求）被延迟合并
             _tcp = new TcpClient { NoDelay = true };
             await _tcp.ConnectAsync(endpoint.Address, endpoint.Port, cancellationToken)
@@ -300,6 +304,49 @@ public sealed class TcpTransportClient : ITransportClient
             // 请求已发出但没读完响应：标记失步，下次收发直接要求重连。
             // 放在 finally 里而不是各个 catch 分支：将来新增退出路径也不会漏掉。
             if (requestSent) _desynced = true;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<OperationResult<byte[]>> ReadAvailableAsync(int limit, CancellationToken ct)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (limit <= 0)
+                return OperationResult<byte[]>.Fail("读取长度必须为正数", KernelErrorCode.InvalidArgument);
+            if (!IsConnectionAlive || _tcp is null || _stream is null)
+                return OperationResult<byte[]>.Fail("TCP 对端已断开", KernelErrorCode.TransportUnavailable);
+            int count = Math.Min(limit, _tcp.Available);
+            if (count == 0) return OperationResult<byte[]>.Ok(Array.Empty<byte>());
+
+            // Available 只表示此刻可读长度；以实际读取数为准，不等待凑满一帧。
+            byte[] data = new byte[count];
+            int n = await _stream.ReadAsync(data.AsMemory(), ct).ConfigureAwait(false);
+            if (n == 0) return OperationResult<byte[]>.Fail("TCP 对端已关闭", KernelErrorCode.TransportUnavailable);
+            if (n != count) Array.Resize(ref data, n);
+            return OperationResult<byte[]>.Ok(data);
+        }
+        catch (OperationCanceledException) { return OperationResult<byte[]>.Fail("读取已取消", KernelErrorCode.Cancelled); }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            return OperationResult<byte[]>.Fail(ex.Message, KernelErrorCode.TransportIoError);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<OperationResult> SendBytesAsync(byte[] bytes, CancellationToken ct)
+    {
+        try
+        {
+            if (_stream is null) return OperationResult.Fail("TCP 未连接", KernelErrorCode.TransportUnavailable);
+            await _stream.WriteAsync(bytes.AsMemory(), ct).ConfigureAwait(false);
+            return OperationResult.Ok;
+        }
+        catch (OperationCanceledException) { return OperationResult.Fail("发送已取消", KernelErrorCode.Cancelled); }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            return OperationResult.Fail(ex.Message, KernelErrorCode.TransportIoError);
         }
     }
 

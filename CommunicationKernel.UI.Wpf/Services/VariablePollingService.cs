@@ -36,7 +36,18 @@ namespace CommunicationKernel.UI.Wpf.Services
         // =========================================================================
 
         /// <summary>变量未指定 ScanRateMs 时使用的默认轮询周期（毫秒）。</summary>
-        private const int DefaultScanRateMs = 1000;
+        private const int DefaultScanRateMs = 200;
+
+        /// <summary>
+        /// 这条变量真正要向设备读取的字节数。
+        /// </summary>
+        /// <remarks>
+        /// 绝大多数类型就是声明的长度本身，唯独松下 <c>STRING[n]</c> 不是：
+        /// 它在 PLC 里前面还有 2 个字的长度头，少读这 4 个字节就会丢掉末尾两个字符，
+        /// 而且读取本身是成功的，不会有任何报错。换算在 <c>ValueCodec.ReadLength</c>。
+        /// </remarks>
+        private static int WireLength(VariableItem item) =>
+            ValueCodec.ReadLength(ValueParser.ToCodecType(item.DataType), item.Length);
 
         /// <summary>连续失败时退避延迟的上限（毫秒）。</summary>
         private const int MaxBackoffMs = 60_000;
@@ -110,6 +121,12 @@ namespace CommunicationKernel.UI.Wpf.Services
         /// </remarks>
         public event Action<VariableReadUpdate> ValueUpdated;
 
+        internal const string RawChannelInUse = "自由协议收发中";
+        internal static string IoError(string code, string message) =>
+            string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase) && message?.Contains("自由协议") == true
+                ? RawChannelInUse
+                : string.IsNullOrEmpty(code) ? message : $"{code}: {message}";
+
         /// <summary>发布一次读取结果。</summary>
         /// <param name="variableId">变量 Id。</param>
         /// <param name="value">显示值；null 表示不改动已显示的值。</param>
@@ -118,6 +135,83 @@ namespace CommunicationKernel.UI.Wpf.Services
             => ValueUpdated?.Invoke(new VariableReadUpdate {
                 VariableId = variableId, Value = value, Error = error,
             });
+
+        /// <summary>
+        /// 立即读取某个变量一次，结果同样经 <see cref="ValueUpdated"/> 发布。
+        /// </summary>
+        /// <param name="variableId">变量 Id。</param>
+        /// <param name="ct">取消令牌。</param>
+        /// <remarks>
+        /// <para>
+        /// 轮询之外必须留一个手动入口：调试点位时常常只想确认一次当前值，
+        /// 为此开轮询会在总线上留下一条持续的周期流量，串口尤其吃不消。
+        /// </para>
+        /// <para>
+        /// 刻意放在本服务而不是变量存储里——解码（字节序、小数位换算）和回填
+        /// 这两步必须与轮询走同一份实现。另写一份的话，手动读和轮询读会在
+        /// 字节序或小数位上给出不同的值，而这种不一致极难被发现。
+        /// </para>
+        /// <para>
+        /// 不走退避、不碰路由对账：那些是长期轮询才需要的策略，
+        /// 一次性读取失败就如实报错，由人决定下一步。
+        /// </para>
+        /// </remarks>
+        public async Task<bool> ReadOnceAsync(string variableId, CancellationToken ct)
+        {
+            // 无 Id 时无从读起
+            if (string.IsNullOrEmpty(variableId)) return false;
+
+            VariableItem item = null;
+            foreach (VariableItem v in _variableService.Variables)
+            {
+                if (v != null && v.Id == variableId) { item = v; break; }
+            }
+
+            // 变量已被删除
+            if (item == null) return false;
+
+            // 只写点位回读恒为 0，读出来的数字是假的——照实说，不要给一个看着正常的值
+            if (!item.CanRead)
+            {
+                Publish(variableId, value: null, "只写点位读不出有效值");
+                return false;
+            }
+
+            try
+            {
+                ReadResultDto result = await _client
+                    .ReadAsync(item.DeviceId, item.Address, WireLength(item), ct)
+                    .ConfigureAwait(false);
+
+                if (result.Success)
+                {
+                    // 字节序取自设备配置，小数位按工程量整理——与轮询完全一致
+                    bool parsed = ValueParser.TryParseBytes(
+                        item.DataType, result.Data, out string display,
+                        ValueCodec.ParseOrder(_devices.Get(item.DeviceId)?.ByteOrder));
+
+                    Publish(variableId,
+                        parsed ? VariableScale.Display(display, item.DataType, item.Decimals) : "?",
+                        parsed ? string.Empty : "返回数据无法按变量类型解码");
+                    return parsed;
+                }
+                else
+                {
+                    string errText = IoError(result.ErrorCode, result.ErrorMessage);
+
+                    Publish(variableId, value: null, errText);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 调用方取消：不是错误，不要在界面上留一条红字
+            }
+            catch (Exception ex)
+            {
+                Publish(variableId, value: null, ex.Message);
+            }
+            return false;
+        }
 
         // =========================================================================
         // 构造函数
@@ -210,9 +304,14 @@ namespace CommunicationKernel.UI.Wpf.Services
             Dictionary<string, int> desired = new Dictionary<string, int>();
             foreach (VariableItem item in snapshot)
             {
-                // 跳过无效或未启用轮询的变量
+                // 跳过无效或未启用轮询的变量。
+                //
+                // CanRead 这一条不能省：只写点位（脉冲指令）PLC 收到就动作并自行清零，
+                // 回读恒为 0。界面已经禁掉了它的轮询开关，但存量配置里可能留着
+                // 早先勾上的记录——只拦界面不拦这里，那些行会一直刷出一列假零。
                 if (item == null
                     || !item.IsPollingEnabled
+                    || !item.CanRead
                     || string.IsNullOrEmpty(item.Id)
                     || string.IsNullOrEmpty(item.DeviceId)
                     || string.IsNullOrEmpty(item.Address))
@@ -328,16 +427,17 @@ namespace CommunicationKernel.UI.Wpf.Services
                     break;
                 }
 
-                if (!item.IsPollingEnabled)
+                if (!item.IsPollingEnabled || !item.CanRead)
                 {
-                    // 变量轮询已被禁用（Update 修改了标志）：退出，等待下次 VariablesChanged 重建
+                    // 轮询被关掉，或访问权限被改成了「只写」（Update 改的）：
+                    // 退出循环，等下次 VariablesChanged 重建轮询集合
                     break;
                 }
 
                 try
                 {
                     ReadResultDto result = await _client
-                        .ReadAsync(item.DeviceId, item.Address, item.Length, ct)
+                        .ReadAsync(item.DeviceId, item.Address, WireLength(item), ct)
                         .ConfigureAwait(false);
 
                     if (result.Success)
@@ -399,9 +499,7 @@ namespace CommunicationKernel.UI.Wpf.Services
                     {
                         // 读取业务失败（PLC 拒绝）：累计失败次数，触发退避
                         consecutiveFails++;
-                        string errText = string.IsNullOrEmpty(result.ErrorCode)
-                            ? result.ErrorMessage
-                            : string.Format("{0}: {1}", result.ErrorCode, result.ErrorMessage);
+                        string errText = IoError(result.ErrorCode, result.ErrorMessage);
 
                         Publish(variableId, value: null, errText);
                     }

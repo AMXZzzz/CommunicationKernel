@@ -18,8 +18,8 @@
   UI → Hosting.Sdk / Hosting.App（gRPC）→ EngineRuntime → RouterOrchestrator
   → IProtocolDriver（插件 DLL）→ ITransportClient（Tcp / Serial 插件）。
   协议层来自 DLL 插件，外层一律禁知帧格式与地址语义。
-  UI.WebMaster 把 Hosting.App 带进同一进程，HostingClient 打 127.0.0.1:5000；
-  不要再给 Web 做「切换远端 Host 地址」——拆开时只改客户端目标。
+  UI.WebMaster 的内嵌 gRPC 只接受专用本机回环端口的连接（默认 5000），Web 监听端口只服务浏览器；
+  远程 WPF / SDK 指向独立宿主的 HTTPS 地址。宿主配置可信服务端证书和 Hosting__RemoteAccessToken，客户端配置同源 CK_GRPC_SERVER 和匹配的 CK_GRPC_TOKEN。
   UI.Wpf 在地址是本机回环时也在进程内带起引擎（`EmbeddedEngineHost`，只绑回环）；本机已有引擎或地址指向别处时只连接。
   两个 UI 即使与引擎同进程，也一律经 gRPC 回环访问，**不直接调引擎类型**。
 

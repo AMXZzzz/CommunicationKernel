@@ -112,7 +112,9 @@ public sealed class DeviceReconciler : IDisposable
     /// </remarks>
     private async Task<ReconcilePass?> RunCoreAsync (CancellationToken ct) {
         try {
-            IReadOnlyList<RouteDto> live = await _client.QueryRoutesAsync(ct: ct).ConfigureAwait(false);
+            var snapshot = await _client.QueryRouteSnapshotAsync(ct).ConfigureAwait(false);
+            Ledger.ApplyHostPauses(snapshot.PausedRouteIds);
+            IReadOnlyList<RouteDto> live = snapshot.Routes;
             HashSet<string> present = new(live.Select(r => r.RouteId), StringComparer.OrdinalIgnoreCase);
             bool registered = false;
 
@@ -136,6 +138,7 @@ public sealed class DeviceReconciler : IDisposable
 
                 registered = true;
                 var (ok, code, msg, _) = await _client.RegisterRouteAsync(
+                    new RouteConnectOptions(rec.Parity, rec.DataBits, rec.StopBits),
                     rec.RouteId,
                     rec.ProtocolId,
                     rec.TransportKind,
@@ -153,7 +156,18 @@ public sealed class DeviceReconciler : IDisposable
                 // 当成功的话它永远不在宿主上、又永远不退避，每一拍都去真机上建一次链再回滚
                 bool busy = string.Equals(code, "RouteBusy", StringComparison.OrdinalIgnoreCase);
 
-                if (ok && Ledger.IsHeld(rec.RouteId)) {
+                // RouteRegistering = 另一次注册（多半是人刚点了「连接」）正卡在建链上。
+                // 这一拍什么都没做成，也什么都没证明，所以两边都不记：
+                // 记成功会把该有的退避清零，下一拍又去撞一次；
+                // 记失败会给一台可能正连得好好的设备平白加上退避。下一拍再看。
+                if (string.Equals(code, "RouteRegistering", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (code == "RoutePaused") {
+                    Ledger.Hold(rec.RouteId);
+                    continue;
+                }
+                if (ok && !Ledger.HostTracksPauses && Ledger.IsHeld(rec.RouteId)) {
                     // 注册还在路上时人点了「断开」：那一下注销扑了空（路由还没建好），
                     // 等这里注册完成它又在宿主上了。替人把它撤掉，断开才算数
                     await _client.RemoveRouteAsync(rec.RouteId, ct).ConfigureAwait(false);
@@ -166,7 +180,7 @@ public sealed class DeviceReconciler : IDisposable
                             "已连接 " + rec.RouteId + (tries > 0 ? "（自动重试第 " + (tries + 1) + " 次）" : string.Empty));
                     }
                 } else {
-                    int failures = Ledger.NoteFailure(rec.RouteId);
+                    int failures = Ledger.NoteFailure(rec.RouteId, string.IsNullOrWhiteSpace(msg) ? code : msg);
                     if (RouteAutoConnectTracker.ShouldLog(failures)) {
                         _log.Warn(
                             "Reconcile",

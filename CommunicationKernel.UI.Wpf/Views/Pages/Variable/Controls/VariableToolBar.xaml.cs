@@ -71,7 +71,7 @@ namespace CommunicationKernel.UI.Wpf.Views.Pages.Variable.Controls {
             }
 
             var all = _vars.Variables;
-            int polling = all.Count(v => v != null && v.IsPollingEnabled);
+            int polling = all.Count(v => v != null && v.CanRead && v.IsPollingEnabled);
 
             txtCount.Text = all.Count + " 个变量";
 

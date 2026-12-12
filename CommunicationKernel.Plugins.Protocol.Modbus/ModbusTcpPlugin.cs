@@ -49,6 +49,9 @@ public sealed class ModbusTcpProtocolDriverFactory : IProtocolDriverFactory {
     };
 
     /// <inheritdoc />
+    public ProtocolAddressHint DescribeAddress(string address) => ModbusAddress.Describe(address);
+
+    /// <inheritdoc />
     public IProtocolDriver CreateDriver(ProtocolDriverContext? context = null) =>
         // 选定 MBAP 封装；站号从设备级配置解析，空则回落 1
         new ModbusProtocolDriver(

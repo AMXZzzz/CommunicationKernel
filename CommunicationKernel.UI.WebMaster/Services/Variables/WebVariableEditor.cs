@@ -58,7 +58,9 @@ public sealed record VariableDraft(
     int ScanRateMs,
     VariableAccess Access,
     string Note,
-    string Unit);
+    string Unit,
+    RawVariableOptions? InitialRawOptions = null,
+    RawVariableOptions? OriginalRawOptions = null);
 
 /// <summary>保存的结局。</summary>
 public enum VariableSaveStatus
@@ -104,7 +106,7 @@ public sealed record TemplateSyncResult(bool Found, string TemplateName, int Cha
 /// <summary>导入前的预检。</summary>
 /// <param name="Count">文件里的变量条数。</param>
 /// <param name="Error">读不懂的原因；读得懂时为空串。</param>
-public sealed record VariableImportPreview(int Count, string Error);
+public sealed record VariableImportPreview(int Count, string Error, int MatchingRoute = 0);
 
 /// <summary>批量改地址的预览。</summary>
 /// <param name="Changes">真正会变化的条目。</param>
@@ -158,7 +160,7 @@ public interface IWebVariableEditor
     string ExportJson();
 
     /// <summary>导入前的预检：读得懂吗、有几条。不改动变量表。</summary>
-    VariableImportPreview PreviewImport(string json);
+    VariableImportPreview PreviewImport(string json, string? routeId = null);
 
     /// <summary>按范围导入。</summary>
     /// <param name="json">变量表 JSON。</param>
@@ -293,6 +295,18 @@ public sealed class WebVariableEditor : IWebVariableEditor
         return map.Values.ToList();
     }
 
+    internal static Dictionary<string, string> RouteLabels(IReadOnlyList<VariableRouteChoice> routes)
+    {
+        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in routes.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            bool duplicate = group.Count() > 1;
+            foreach (var route in group)
+                labels[route.RouteId] = duplicate ? $"{route.Name}（{route.RouteId}）" : route.Name;
+        }
+        return labels;
+    }
+
     // ========================================================================
     // 增改删
     // ========================================================================
@@ -306,47 +320,26 @@ public sealed class WebVariableEditor : IWebVariableEditor
     {
         ArgumentNullException.ThrowIfNull(draft);
 
-        // 三个必填项：没有名字无法辨认，没有路由和地址则根本无法读写
-        if (string.IsNullOrWhiteSpace(draft.Name)
-            || string.IsNullOrWhiteSpace(draft.RouteId)
-            || string.IsNullOrWhiteSpace(draft.Address))
+        if (string.IsNullOrWhiteSpace(draft.Name) || string.IsNullOrWhiteSpace(draft.RouteId))
+            return new(VariableSaveStatus.Invalid, string.Empty, "名称、路由为必填");
+        if (draft.DataType != WebVariable.RawType && string.IsNullOrWhiteSpace(draft.Address))
+            return new(VariableSaveStatus.Invalid, string.Empty, "普通变量的地址为必填");
+
+        if (draft.DataType == WebVariable.RawType && draft.InitialRawOptions?.Problem() is { } problem)
+            return new(VariableSaveStatus.Invalid, string.Empty, problem);
+
+        return _store.SaveDefinition(draft, row =>
         {
-            return new VariableSaveResult(VariableSaveStatus.Invalid, string.Empty, "名称、路由、地址为必填");
-        }
-
-        string name = draft.Name.Trim();
-
-        if (string.IsNullOrEmpty(draft.EditingId))
-        {
-            WebVariable fresh = new() { Access = draft.Access, Note = draft.Note.Trim() };
-            ApplyDefinition(fresh, draft);
-            _store.Add(fresh);
-            return new VariableSaveResult(VariableSaveStatus.Added, name, string.Empty);
-        }
-
-        WebVariable? existing = _store.GetAll().FirstOrDefault(v => v.Id == draft.EditingId);
-
-        // 表单打开期间该变量可能已被另一处删除（同一浏览器多标签页）
-        if (existing is null)
-            return new VariableSaveResult(VariableSaveStatus.Gone, name, string.Empty);
-
-        ApplyDefinition(existing, draft);
-
-        // 模板行的备注与读写方向都归模板所有，本页不写回——
-        // 写了也会被下次「重新同步模板」覆盖，白改一次还找不到原因
-        if (!existing.FromTemplate)
-        {
-            existing.Note = draft.Note.Trim();
-            existing.Access = draft.Access;
-        }
-
-        // 地址 / 类型变了，旧的显示值就不再对应当前定义——
-        // 留着会让人以为那是刚读回来的新值
-        existing.DisplayValue = "--";
-        existing.IsError = false;
-
-        _store.Update(existing);
-        return new VariableSaveResult(VariableSaveStatus.Updated, name, string.Empty);
+            ApplyDefinition(row, draft);
+            if (!row.FromTemplate)
+            {
+                row.Note = draft.Note.Trim();
+                row.Access = draft.Access;
+            }
+            row.DisplayValue = "--";
+            row.IsError = false;
+            if (row.IsRaw) row.LastReadAt = row.LastGoodAt = null;
+        });
     }
 
     /// <summary>
@@ -366,12 +359,24 @@ public sealed class WebVariableEditor : IWebVariableEditor
     {
         v.Name = d.Name.Trim();
         v.RouteId = d.RouteId.Trim();
-        v.Address = d.Address.Trim();
         v.DataType = d.DataType;
-        v.Length = Math.Max(1, d.Length);
+        v.Address = v.IsRaw ? string.Empty : d.Address.Trim();
+        if (v.IsRaw)
+        {
+            if (d.OriginalRawOptions is { } original && d.InitialRawOptions is { } edited && v.RawOptions is { } current)
+                v.RawOptions = current.ApplyEdits(original, edited);
+            else
+                v.RawOptions ??= d.InitialRawOptions ?? new();
+            v.Polling = false;
+        }
+        else
+        {
+            v.RawOptions = null;
+        }
+        v.Length = v.IsRaw ? 0 : Math.Max(1, d.Length);
         v.Decimals = VariableScale.Supports(d.DataType) ? d.Decimals : 0;
         v.ScanRateMs = Math.Max(MinScanRateMs, d.ScanRateMs);
-        v.Unit = d.Unit.Trim();
+        v.Unit = v.IsRaw ? string.Empty : d.Unit.Trim();
     }
 
     /// <inheritdoc />
@@ -381,7 +386,7 @@ public sealed class WebVariableEditor : IWebVariableEditor
     public void TogglePolling(string id)
     {
         WebVariable? row = _store.GetAll().FirstOrDefault(v => v.Id == id);
-        if (row is null) return;
+        if (row is null || !row.CanRead) return;
 
         row.Polling = !row.Polling;
         _store.Update(row);
@@ -450,14 +455,15 @@ public sealed class WebVariableEditor : IWebVariableEditor
     public string ExportJson() => _store.ExportJson();
 
     /// <inheritdoc />
-    public VariableImportPreview PreviewImport(string json)
+    public VariableImportPreview PreviewImport(string json, string? routeId = null)
     {
         try
         {
-            int n = _store.CountInImport(json);
-            return n == 0
+            var rows = WebVariableStore.ReadExchangeFile(json);
+            return rows.Count == 0
                 ? new VariableImportPreview(0, "文件里没有变量")
-                : new VariableImportPreview(n, string.Empty);
+                : new VariableImportPreview(rows.Count, string.Empty,
+                    rows.Count(v => string.Equals(v.RouteId, routeId, StringComparison.OrdinalIgnoreCase)));
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException or ArgumentException)
         {
@@ -489,7 +495,7 @@ public sealed class WebVariableEditor : IWebVariableEditor
     {
         if (string.IsNullOrEmpty(find)) return AddressRewritePreview.Empty;
 
-        IEnumerable<WebVariable> scope = _store.GetAll();
+        IEnumerable<WebVariable> scope = _store.GetAll().Where(v => !v.IsRaw);
         if (!string.IsNullOrEmpty(scopeRouteId))
             scope = scope.Where(v => string.Equals(v.RouteId, scopeRouteId, StringComparison.OrdinalIgnoreCase));
 

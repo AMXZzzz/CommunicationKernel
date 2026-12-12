@@ -148,7 +148,7 @@ public sealed class SerialPortTransportFactory : ITransportFactory, ISerialPortE
 /// <summary>
 /// 串口传输客户端，封装 <see cref="System.IO.Ports.SerialPort"/>。
 /// </summary>
-public sealed class SerialPortTransportClient : ITransportClient
+public sealed partial class SerialPortTransportClient : ITransportClient, IRawByteTransport
 {
     // -------------------------------------------------------------------------
     // 常量
@@ -243,6 +243,10 @@ public sealed class SerialPortTransportClient : ITransportClient
 
         try
         {
+            // 重复 Connect（调用方没先 Disconnect）时先关旧口：串口句柄独占，
+            // 不释放就会让新一次 Open 报「端口被占用」，而占用者正是我们自己
+            DisposeInternals();
+
             // Properties 可覆盖校验/数据位/停止位，缺省 8N1
             Parity   parity   = ParseParity(endpoint);
             int      dataBits = ParseDataBits(endpoint);
@@ -394,11 +398,11 @@ public sealed class SerialPortTransportClient : ITransportClient
         if (!ep.Properties.TryGetValue("StopBits", out string? val))
             return StopBits.One;
 
-        return val switch
+        return val.Trim().ToUpperInvariant() switch
         {
             "1"   => StopBits.One,
-            "1.5" => StopBits.OnePointFive,
-            "2"   => StopBits.Two,
+            "1.5" or "ONEPOINTFIVE" => StopBits.OnePointFive,
+            "2" or "TWO" => StopBits.Two,
             _     => StopBits.One
         };
     }
@@ -416,6 +420,9 @@ public sealed class SerialPortTransportClient : ITransportClient
             _port.Dispose();
             _port = null;
         }
+
+        // 断链后残留字节属于上一条连接，必须丢弃，否则重连后首帧被污染（与 TCP 侧一致）
+        _frameReader.DiscardResidual();
 
         // 失步标记随串口一起清掉：重开的串口上没有欠着的响应。
         // 忘了清会让这条路由重连之后仍然每次失败，表现为设备再也连不上。

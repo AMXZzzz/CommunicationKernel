@@ -159,6 +159,103 @@ public sealed class EngineRuntimeLifecycleTests
     }
 
     // =========================================================================
+    // 占位被占着的两种情况：结论相反，必须分开报
+    // =========================================================================
+
+    /// <summary>
+    /// 这条路由<b>此刻就在</b>宿主上 → RouteBusy。调用方按成功处理是对的。
+    /// </summary>
+    [TestMethod]
+    public async Task RegisterRoute_WhenAlreadyRegistered_ReportsBusy()
+    {
+        var runtime = new EngineRuntime(new SlowFakeAssemblyService(0), NewOrchestrator());
+
+        Assert.IsTrue((await runtime.RegisterRouteAsync(
+            NewCommand("route-A"), CancellationToken.None)).Success);
+
+        OperationResult<string> again = await runtime.RegisterRouteAsync(
+            NewCommand("route-A"), CancellationToken.None);
+
+        Assert.IsFalse(again.Success);
+        Assert.AreEqual(KernelErrorCode.RouteBusy, again.ErrorCode,
+            "路由确实在宿主上，这种占位冲突才允许被当成「已经连上了」");
+    }
+
+    /// <summary>
+    /// 另一次注册<b>正卡在建链上</b> → RouteRegistering，不是 RouteBusy。
+    /// </summary>
+    /// <remarks>
+    /// 这是现场那条 bug 的回归测试：后台对账正在试一台连不通的 PLC，占位被拿着，
+    /// 这一瞬间人点了「连接」。两种占位冲突曾共用 RouteBusy，而 RouteBusy 各处
+    /// 按成功处理，于是界面报「已连接」——那次后台尝试随后失败，设备从未上过宿主，
+    /// 横幅说已连接、卡片说离线。
+    /// </remarks>
+    [TestMethod]
+    public async Task RegisterRoute_WhileAnotherIsAssembling_ReportsRegistering()
+    {
+        // ============================================================================
+        // Arrange — 把第一次注册按在建链那一步，占位已拿、登记表还空着
+        // ============================================================================
+        var assembly = new SlowFakeAssemblyService(0) {
+            Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var runtime = new EngineRuntime(assembly, NewOrchestrator());
+
+        Task<OperationResult<string>> inFlight =
+            runtime.RegisterRouteAsync(NewCommand("route-A"), CancellationToken.None);
+
+        // 等它真的走进装配，而不是 sleep 一段时间赌它进去了
+        await assembly.Entered.Task;
+
+        // ============================================================================
+        // Act — 这一瞬间有人点了「连接」
+        // ============================================================================
+        OperationResult<string> second = await runtime.RegisterRouteAsync(
+            NewCommand("route-A"), CancellationToken.None);
+
+        // ============================================================================
+        // Assert
+        // ============================================================================
+        Assert.IsFalse(second.Success);
+        Assert.AreEqual(KernelErrorCode.RouteRegistering, second.ErrorCode,
+            "那一次还没出结果，报成 RouteBusy 就等于替它保证会成功");
+
+        assembly.Gate!.SetResult();
+        Assert.IsTrue((await inFlight).Success);
+    }
+
+    /// <summary>
+    /// 并发那次最终<b>失败</b>时，被拒的调用方不能已经被告知「连上了」。
+    /// </summary>
+    /// <remarks>
+    /// 这是谎报的完整链路：第二个调用方拿到的码，决定了界面说什么。
+    /// 跑完之后宿主上一条路由都没有——当时界面却是绿的。
+    /// </remarks>
+    [TestMethod]
+    public async Task RegisterRoute_WhenInFlightAttemptFails_SecondCallerIsNotToldItConnected()
+    {
+        var assembly = new SlowFakeAssemblyService(0) {
+            Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            FailAssembly = true,   // 这台 PLC 连不通
+        };
+        var runtime = new EngineRuntime(assembly, NewOrchestrator());
+
+        Task<OperationResult<string>> inFlight =
+            runtime.RegisterRouteAsync(NewCommand("route-A"), CancellationToken.None);
+        await assembly.Entered.Task;
+
+        OperationResult<string> second = await runtime.RegisterRouteAsync(
+            NewCommand("route-A"), CancellationToken.None);
+
+        assembly.Gate!.SetResult();
+        Assert.IsFalse((await inFlight).Success, "这台连不通，那一次注册该是失败的");
+
+        Assert.AreEqual(KernelErrorCode.RouteRegistering, second.ErrorCode);
+        Assert.IsEmpty(runtime.SnapshotRoutes(),
+            "两次都没成，宿主上不该有任何路由——界面当时却报了「已连接」");
+    }
+
+    // =========================================================================
     // 注销与重注册
     // =========================================================================
 
@@ -333,6 +430,17 @@ public sealed class EngineRuntimeLifecycleTests
         /// <summary>置 true 时所有装配请求返回失败。</summary>
         public bool FailAssembly { get; set; }
 
+        /// <summary>
+        /// 装配进来后要等的闸门；为 null 时不等。
+        /// 用来把一次注册<b>按住</b>在建链这一步——真机上那是「TCP 连一台连不通的 PLC，
+        /// 等到超时」，几秒起步，占位在这期间一直被拿着。
+        /// </summary>
+        public TaskCompletionSource? Gate { get; set; }
+
+        /// <summary>有请求走进装配时完成，供测试确认「占位已经被拿走了」，不必靠 sleep 猜。</summary>
+        public TaskCompletionSource Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         /// <summary>记录每次装配创建的传输客户端，用于校验回滚是否释放。</summary>
         public ConcurrentBag<TrackedTransportClient> CreatedClientsBag { get; } = new();
 
@@ -352,8 +460,13 @@ public sealed class EngineRuntimeLifecycleTests
         public async Task<OperationResult<RouteAssemblyResult>> AssembleAsync(
             RegisterRouteCommand command, CancellationToken cancellationToken)
         {
+            Entered.TrySetResult();
+
             if (_assembleDelayMs > 0)
                 await Task.Delay(_assembleDelayMs, cancellationToken).ConfigureAwait(false);
+
+            if (Gate is not null)
+                await Gate.Task.ConfigureAwait(false);
 
             if (FailAssembly)
                 return OperationResult<RouteAssemblyResult>.Fail(

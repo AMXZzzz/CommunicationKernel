@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 原生字节协议。独立收发经可选的 IRawByteTransport 契约执行。 -->
+  <PropertyGroup>
+    <AssemblyName>CommunicationKernel.Plugins.Protocol.FreeProtocol</AssemblyName>
+    <RootNamespace>CommunicationKernel.Plugins.Protocol.FreeProtocol</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CommunicationKernel.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CommunicationKernel.Core.Abstractions\CommunicationKernel.Core.Abstractions.csproj" />
+    <ProjectReference Include="..\CommunicationKernel.Core.Protocol\CommunicationKernel.Core.Protocol.csproj" />
+    <ProjectReference Include="..\CommunicationKernel.Core.Transport\CommunicationKernel.Core.Transport.csproj" />
+    <ProjectReference Include="..\CommunicationKernel.Plugin.Context\CommunicationKernel.Plugin.Context.csproj" />
+  </ItemGroup>
+</Project>

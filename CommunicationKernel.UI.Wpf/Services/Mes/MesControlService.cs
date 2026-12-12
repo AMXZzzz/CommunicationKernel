@@ -1005,11 +1005,11 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                     // 或者工站被从产线配置里删掉
                     if (h.Desired.IsEmpty) { ending = "已无保持中的工站"; break; }
 
-                    if (due.Count == 0)
+                    if (names.Count == 0)
                     {
                         NoteSettled(h);
                     }
-                    else if (h.Round > 0)
+                    else if (due.Count > 0 && h.Round > 0)
                     {
                         // 第 0 圈不下发：ExecuteAsync 刚刚已经发过一遍，这里只负责
                         // 把「谁还没到位」算出来摆到界面上。紧接着再发一遍等于连点。
@@ -1113,6 +1113,11 @@ namespace CommunicationKernel.UI.Wpf.Services.Mes
                 if (!Holdable(st, kv.Value)) continue;
 
                 // 已经到位。到位<b>不</b>撤销保持：下一次掉出去还要把它拉回来
+                if (s.State is MesState.Unknown or MesState.Offline)
+                {
+                    pending.Add(s.Name + "→等待状态读回");
+                    continue;
+                }
                 if (Satisfied(kv.Value, s.State)) continue;
 
                 // 报警的工站<b>退出</b>启动保持，不是这一轮先跳过、等报警清了再接着发。
